@@ -147,7 +147,11 @@ import org.batfish.datamodel.Interface.Dependency;
 import org.batfish.datamodel.Interface.DependencyType;
 import org.batfish.datamodel.InterfaceType;
 import org.batfish.datamodel.NetworkConfigurations;
+import org.batfish.datamodel.OspfExternalRoute;
+import org.batfish.datamodel.OspfRoute;
 import org.batfish.datamodel.Prefix;
+import org.batfish.datamodel.Route;
+import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.SubRange;
 import org.batfish.datamodel.SwitchportMode;
 import org.batfish.datamodel.Topology;
@@ -801,8 +805,22 @@ public class Batfish extends PluginConsumer implements IBatfish {
         }
       };
 
-  // added by yongzheng2024 for print ebgp-v4 routes (aspath and communities)
-  public DataPlaneAnswerElement computeDataPlane(NetworkSnapshot snapshot, PrintWriter writer) {
+  /** Compute the dataplane and print all BGPv4 routes. */
+  public DataPlaneAnswerElement computeDataPlane(
+      NetworkSnapshot snapshot, PrintWriter bgpRouteWriter) {
+    return computeDataPlaneWithRouteWriters(snapshot, bgpRouteWriter, null);
+  }
+
+  /** Compute the dataplane and print all BGPv4 and OSPF routes to separate writers. */
+  public DataPlaneAnswerElement computeDataPlane(
+      NetworkSnapshot snapshot, PrintWriter bgpRouteWriter, PrintWriter ospfRouteWriter) {
+    return computeDataPlaneWithRouteWriters(snapshot, bgpRouteWriter, ospfRouteWriter);
+  }
+
+  private DataPlaneAnswerElement computeDataPlaneWithRouteWriters(
+      NetworkSnapshot snapshot,
+      PrintWriter bgpRouteWriter,
+      @Nullable PrintWriter ospfRouteWriter) {
     // If already present, invalidate a dataplane for this snapshot.
     // (unlikely, only when devs force recomputation)
     _cachedDataPlanes.invalidate(snapshot);
@@ -813,50 +831,131 @@ public class Batfish extends PluginConsumer implements IBatfish {
     _cachedDataPlanes.invalidate(DUMMY_SNAPSHOT);
 
     ComputeDataPlaneResult result = getDataPlanePlugin().computeDataPlane(snapshot);
-
-    // Define table header format and header (column widths)
-    String format = "%-12s %-10s %-20s %-30s %-30s %-10s %-10s%n";
-    String header = String.format(format, "Node", "VRF", "Network", "ASPath", "Communities", "Localpreference", "Med");
-
-    // Print column headers
-    writer.print(header);
-    // Print a horizontal divider line
-    writer.println(repeatChar('=', header.length()));
-
-    // Get BGP routes (try to get ALL routes if possible, otherwise just received routes)
-    Table<String, String, Set<Bgpv4Route>> bgpRoutes = result._dataPlane.getBgpRoutes();
-    if (result._dataPlane instanceof IncrementalDataPlane) {
-        bgpRoutes = ((IncrementalDataPlane) result._dataPlane).getBgpRoutesAll();
-    }
-
-    // Iterate over each route entry and print fields (default VRF only)
-    for (Table.Cell<String, String, Set<Bgpv4Route>> route : bgpRoutes.cellSet()) {
-      String hostname = route.getRowKey();
-      String vrfname = route.getColumnKey();
-      if (!Configuration.DEFAULT_VRF_NAME.equals(vrfname)) {
-        continue;
+    DataPlane dataplane = result._dataPlane;
+    printBgpRoutes(dataplane, bgpRouteWriter);
+    if (ospfRouteWriter != null) {
+      if (!(dataplane instanceof IncrementalDataPlane)) {
+        throw new IllegalStateException("OSPF route output requires the incremental dataplane");
       }
-      for (Bgpv4Route r : route.getValue()) {
-        String network = r.getNetwork().toString();
-        String asPath = r.getAsPath().toString();
-        String communities = r.getCommunities().getCommunities().toString();
-        Long localPreference = r.getLocalPreference();
-        Long med = r.getMetric();
-        writer.printf(format, hostname, vrfname, network, asPath, communities, localPreference, med);
-      }
+      printOspfRoutes((IncrementalDataPlane) dataplane, ospfRouteWriter);
     }
-
-    // Flush and close the writer
-    writer.flush();
-    writer.close();
 
     DataPlaneAnswerElement answerElement = result._answerElement;
-    DataPlane dataplane = result._dataPlane;
     TopologyContainer topologyContainer = result._topologies;
     result = null; // let it be garbage collected.
 
     saveDataPlane(snapshot, dataplane, topologyContainer);
     return answerElement;
+  }
+
+  private static void printBgpRoutes(DataPlane dataplane, PrintWriter writer) {
+    String format = "%-12s %-10s %-20s %-10s %-15s %-30s %-30s %-15s %-10s %-10s%n";
+    String header =
+        String.format(
+            format,
+            "Node",
+            "VRF",
+            "Network",
+            "Protocol",
+            "NextHop",
+            "ASPath",
+            "Communities",
+            "LocalPreference",
+            "Med",
+            "Weight");
+    writer.print(header);
+    writer.println(repeatChar('=', header.length()));
+
+    Table<String, String, Set<Bgpv4Route>> bgpRoutes = dataplane.getBgpRoutes();
+    if (dataplane instanceof IncrementalDataPlane) {
+      bgpRoutes = ((IncrementalDataPlane) dataplane).getBgpRoutesAll();
+    }
+    for (Table.Cell<String, String, Set<Bgpv4Route>> cell : bgpRoutes.cellSet()) {
+      String vrfName = cell.getColumnKey();
+      if (!Configuration.DEFAULT_VRF_NAME.equals(vrfName)) {
+        continue;
+      }
+      for (Bgpv4Route route : cell.getValue()) {
+        String nextHop =
+            route.getNextHopIp().equals(Route.UNSET_ROUTE_NEXT_HOP_IP)
+                ? "-"
+                : route.getNextHopIp().toString();
+        writer.printf(
+            format,
+            cell.getRowKey(),
+            vrfName,
+            route.getNetwork(),
+            route.getProtocol(),
+            nextHop,
+            route.getAsPath(),
+            route.getCommunities().getCommunities(),
+            route.getLocalPreference(),
+            route.getMetric(),
+            route.getWeight());
+      }
+    }
+    writer.flush();
+  }
+
+  private static void printOspfRoutes(IncrementalDataPlane dataplane, PrintWriter writer) {
+    String format = "%-12s %-10s %-20s %-8s %-10s %-10s %-10s %-15s%n";
+    String header =
+        String.format(
+            format,
+            "Node",
+            "VRF",
+            "Network",
+            "Type",
+            "Area",
+            "Metric",
+            "PathCost",
+            "NextHop");
+    writer.print(header);
+    writer.println(repeatChar('=', header.length()));
+
+    for (Table.Cell<String, String, Set<OspfRoute>> cell : dataplane.getOspfRoutes().cellSet()) {
+      String vrfName = cell.getColumnKey();
+      if (!Configuration.DEFAULT_VRF_NAME.equals(vrfName)) {
+        continue;
+      }
+      for (OspfRoute route : cell.getValue()) {
+        String area = route.getArea() == OspfRoute.NO_AREA ? "-" : Long.toString(route.getArea());
+        long pathCost =
+            route instanceof OspfExternalRoute
+                ? ((OspfExternalRoute) route).getCostToAdvertiser()
+                : route.getMetric();
+        String nextHop =
+            route.getNextHopIp().equals(Route.UNSET_ROUTE_NEXT_HOP_IP)
+                ? "-"
+                : route.getNextHopIp().toString();
+        writer.printf(
+            format,
+            cell.getRowKey(),
+            vrfName,
+            route.getNetwork(),
+            ospfRouteType(route.getProtocol()),
+            area,
+            route.getMetric(),
+            pathCost,
+            nextHop);
+      }
+    }
+    writer.flush();
+  }
+
+  private static String ospfRouteType(RoutingProtocol protocol) {
+    switch (protocol) {
+      case OSPF:
+        return "O";
+      case OSPF_IA:
+        return "OIA";
+      case OSPF_E1:
+        return "E1";
+      case OSPF_E2:
+        return "E2";
+      default:
+        return protocol.toString();
+    }
   }
 
   @Override

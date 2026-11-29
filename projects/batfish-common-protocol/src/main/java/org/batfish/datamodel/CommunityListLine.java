@@ -88,8 +88,8 @@ public class CommunityListLine implements Serializable {
   private boolean _enableSmtVariable;
   private String _configVarPrefix;
 
-  private transient BoolExpr _configLineEnable;
   private transient BoolExpr _configVarAction;
+  // private transient BoolExpr _configLineEnable;
 
   public void initSmtVariable(
       Context context, Solver solver, String configVarPrefix, boolean isTrue,
@@ -138,17 +138,18 @@ public class CommunityListLine implements Serializable {
       }
     }
 
-    // _configLineEnable = context.mkBoolConst(configVarPrefix + "enable");
-    _configVarAction = context.mkBoolConst(configVarPrefix + "action");
-
     _matchCondition.initSmtVariable(context, solver, configVarPrefix, isTrue, commsIndex, commsWidth);
 
     // add relevant configuration constant constraint
-    // BoolExpr configLineEnableConstraint = context.mkEq(_configLineEnable, context.mkTrue());
+    _configVarAction = context.mkBoolConst(configVarPrefix + "action");
     BoolExpr configVarActionConstraint = context.mkEq(
         _configVarAction, context.mkBool(_action == LineAction.PERMIT));
-    // solver.add(configLineEnableConstraint);
     solver.add(configVarActionConstraint);
+
+    // add the line enable flag, and default configure to true
+    // _configLineEnable = context.mkBoolConst(configVarPrefix + "enable");
+    // BoolExpr configLineEnableConstraint = context.mkEq(_configLineEnable, context.mkTrue());
+    // solver.add(configLineEnableConstraint);
 
     // configure the smt variable enable flag to true
     _enableSmtVariable = true;
@@ -169,11 +170,11 @@ public class CommunityListLine implements Serializable {
     return _configVarPrefix;
   }
 
-  // public BoolExpr getConfigLineEnable() {
-  //   return _configLineEnable;
-  // }
-
   public BoolExpr getConfigVarAction() {
     return _configVarAction;
   }
+
+  // public BoolExpr getConfigLineEnable() {
+  //   return _configLineEnable;
+  // }
 }

@@ -31,11 +31,6 @@ filegroup(
 )
 
 filegroup(
-    name = "Stanford_backbone",
-    srcs = glob(["Stanford_backbone/**"]),
-)
-
-filegroup(
     name = "all",
     srcs = glob(["**"]),
 )

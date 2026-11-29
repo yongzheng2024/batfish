@@ -90,7 +90,7 @@ public final class SetCommunity extends Statement {
   private boolean _enableSmtVariable;
   private String _configVarPrefix;
 
-  private transient BoolExpr _configLineEnable;
+  // private transient BoolExpr _configLineEnable;
 
   public void initSmtVariable(
       Context context, Solver solver, String configVarPrefix, boolean isTrue,

@@ -5,16 +5,12 @@ import static com.google.common.base.Preconditions.checkState;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
-import com.google.common.cache.CacheBuilder;
-import com.google.common.cache.CacheLoader;
-import com.google.common.cache.LoadingCache;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Solver;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BitVecExpr;
 
-import java.io.ObjectStreamException;
 import java.io.Serializable;
 import java.util.Comparator;
 import javax.annotation.Nonnull;
@@ -26,12 +22,6 @@ import org.batfish.common.BatfishException;
 /** An IP wildcard consisting of a IP address and a wildcard (also expressed as an IP address) */
 @ParametersAreNonnullByDefault
 public final class IpWildcard implements Serializable, Comparable<IpWildcard> {
-  // Soft values: let it be garbage collected in times of pressure.
-  // Maximum size 2^20: Just some upper bound on cache size, well less than GiB.
-  //   (16 bytes seems smallest possible entry (long), would be 16 MiB total).
-  private static final LoadingCache<IpWildcard, IpWildcard> CACHE =
-      CacheBuilder.newBuilder().softValues().maximumSize(1 << 20).build(CacheLoader.from(x -> x));
-
   @Nonnull private final Ip _ip;
   // Set bits are "don't care" bits
   private final long _wildcardMask;
@@ -74,10 +64,7 @@ public final class IpWildcard implements Serializable, Comparable<IpWildcard> {
    * <p>Bits that are set in the {@code wildcardMask} are "don't care" bits.
    */
   public static IpWildcard ipWithWildcardMask(Ip address, long wildcardMask) {
-    IpWildcard wildcard = new IpWildcard(address, wildcardMask);
-    // NOTE: commented CACHE by yongzheng on 20250409
-    // return CACHE.getUnchecked(wildcard);
-    return wildcard;
+    return new IpWildcard(address, wildcardMask);
   }
 
   /**
@@ -245,11 +232,6 @@ public final class IpWildcard implements Serializable, Comparable<IpWildcard> {
 
     // initialize SMT variable flag to false
     _enableSmtVariable = false;
-  }
-
-  /** Cache after deserialization. */
-  private Object readResolve() throws ObjectStreamException {
-    return CACHE.getUnchecked(this);
   }
 
   /** Add configuration constant - SMT symbolic variable */

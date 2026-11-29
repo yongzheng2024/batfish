@@ -98,7 +98,7 @@ public final class MatchPrefixSet extends BooleanExpr {
   private boolean _enableSmtVariable;
   private String _configVarPrefix;
 
-  private transient BoolExpr _configLineEnable;
+  // private transient BoolExpr _configLineEnable;
 
   public void initSmtVariable(Context context, Solver solver, String configVarPrefix) {
     // assert that the ip wildcard is not shared object

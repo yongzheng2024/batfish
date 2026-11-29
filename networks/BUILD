@@ -14,13 +14,3 @@ filegroup(
     name = "hybrid-cloud-aws",
     srcs = glob(["hybrid-cloud-aws/**"]),
 )
-
-filegroup(
-    name = "userstudy_networks",
-    srcs = glob(["userstudy_networks/**"]),
-)
-
-filegroup(
-    name = "all",
-    srcs = glob(["**"]),
-)

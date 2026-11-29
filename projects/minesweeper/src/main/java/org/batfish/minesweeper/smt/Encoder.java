@@ -12,6 +12,7 @@ import com.microsoft.z3.Status;
 import com.microsoft.z3.Tactic;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.graph.EndpointPair;
 
 import java.io.*;
 import java.math.BigInteger;
@@ -30,6 +31,7 @@ import java.util.TreeSet;
 import javax.annotation.Nullable;
 import org.batfish.common.BatfishException;
 import org.batfish.datamodel.*;
+import org.batfish.datamodel.ospf.OspfNeighborConfigId;
 import org.batfish.minesweeper.CommunityVar;
 import org.batfish.minesweeper.Graph;
 import org.batfish.minesweeper.GraphEdge;
@@ -91,6 +93,8 @@ import org.batfish.datamodel.routing_policy.communities.CommunitySetDifference;
 import org.batfish.datamodel.bgp.community.Community;
 
 import org.batfish.common.util.SymbolicUtil;
+
+
 
 
 /**
@@ -287,16 +291,13 @@ public class Encoder {
   static final Boolean ENABLE_DEBUGGING = false;
   static final String MAIN_SLICE_NAME = "SLICE-MAIN_";
   private static final boolean ENABLE_UNSAT_CORE = false;
-  // Encoder object identifier, the default configuration is 0
+  // Encoder object identifier, the default value is 0
   private int _encodingId;
-  // the default configuration is true
+  // the default value is true
   private boolean _modelIgp;
 
   private HeaderQuestion _question;
-  // NOTE: <HostName, EncoderSlice>
   private Map<String, EncoderSlice> _slices;
-  // NOTE: <HostName, Map<OtherHostName, BoolExpr>>
-  // TODO: annotated by yongzheng on 20250318
   private Map<String, Map<String, BoolExpr>> _sliceReachability;
 
   private Encoder _previousEncoder;
@@ -313,28 +314,33 @@ public class Encoder {
 
   private UnsatCore _unsatCore;
 
-  // NOTE: added by yongzheng2024
+  // routing-policy sequence number and line number
+  private Integer _seqNumber;
+  private Integer _lineNumber;
+
   // support destination ports without peer (i.e. null peer)
   private Set<GraphEdge> _destPorts;
 
   // the output directory name and relevant print writer
   private String _outputDirectoryName;
   PrintWriter _smtWriter;
+  PrintWriter _bgpPeersWriter;
+  PrintWriter _ospfPeersWriter;
+  PrintWriter _hostnamesWriter;
+  PrintWriter _interfacesWriter;
+  PrintWriter _dstIpsWriter;
   PrintWriter _modelIgpWriter;
-  PrintWriter _hostnameWriter;
-  PrintWriter _interfaceWriter;
-  PrintWriter _ebgpneighborWriter;
-  PrintWriter _commsIndexWriter;
-  PrintWriter _dstipsWriter;
-  PrintWriter _usedOverallBestWriter;
-  PrintWriter _unusedCfwdWriter;
-  PrintWriter _historyEnumWriter;
-  PrintWriter _propertiesVarWriter;
-  PrintWriter _keyPrefixlistWriter;
+  PrintWriter _historyEnumsWriter;
+  PrintWriter _commIndexesWriter;
+  PrintWriter _overallAttrsWriter;
+  PrintWriter _cfwdIgnoresWriter;
+  PrintWriter _propertyWriter;
+  PrintWriter _propertyVarsWriter;
+  PrintWriter _keyPrefixlistsWriter;
+  PrintWriter _emptyCommunitiesWriter;
 
   private Map<String, Map<String, Set<String>>> _communityToConfigVars;
   private Set<String> _matchedCommunities;
-  PrintWriter _unmatchedCommunitiesWriter;
   private Map<String, String> _formattedToMatchString;
   private List<String> _warnings;
 
@@ -413,6 +419,9 @@ public class Encoder {
     _formattedToMatchString = new HashMap<>();
     _warnings = new ArrayList<>();
 
+    _seqNumber = 0;
+    _lineNumber = 0;
+
     HashMap<String, String> cfg = new HashMap<>();
 
     // allows for unsat core when debugging
@@ -437,7 +446,6 @@ public class Encoder {
         Tactic t5 = _ctx.mkTactic("smt");
         Tactic t = _ctx.then(t1, t2, t3, t4, t5);
         _solver = _ctx.mkSolver(t);
-        // System.out.println("Help: \n" + _solver.getHelp());
       }
     } else {
       _solver = solver;
@@ -467,7 +475,7 @@ public class Encoder {
     // initialize configuration constant - SMT symbolic variable
     initConfigurationConstants();
     long end = System.currentTimeMillis();
-    System.out.println("[Time for initializing configuration constants: " + (end - start) + " ms]");
+    System.out.printf("SPECLENS_CONFIGURATION_ENCODING_MS=%d%n", end - start);
 
     // initialize _symbolicFailures and _allVariables, which involving
     //   + all GraphEdge getPeer() == null according to _edgeMap  (_failedEdgeLinks)
@@ -537,12 +545,12 @@ public class Encoder {
   private void initSlices(HeaderSpace h, Graph g) {
     if (g.getIbgpNeighbors().isEmpty() || !_modelIgp) {
       _slices.put(MAIN_SLICE_NAME,
-          new EncoderSlice(this, h, g, "", _unusedCfwdWriter, _historyEnumWriter));
+          new EncoderSlice(this, h, g, "", _cfwdIgnoresWriter, _historyEnumsWriter));
       // Write a flag indicating that we are NOT modeling IGP
       _modelIgpWriter.println("0");
     } else {
       _slices.put(MAIN_SLICE_NAME,
-          new EncoderSlice(this, h, g, MAIN_SLICE_NAME, _unusedCfwdWriter, _historyEnumWriter));
+          new EncoderSlice(this, h, g, MAIN_SLICE_NAME, _cfwdIgnoresWriter, _historyEnumsWriter));
       // Write a flag indicating that we are modeling IGP
       _modelIgpWriter.println("1");
     }
@@ -585,7 +593,7 @@ public class Encoder {
           Graph gNew = new Graph(g.getBatfish(), g.getSnapshot(), null, g.getDomain(router));
           String sliceName = "SLICE-" + router + "_";
           EncoderSlice slice =
-              new EncoderSlice(this, hs, gNew, sliceName, _unusedCfwdWriter, _historyEnumWriter);
+              new EncoderSlice(this, hs, gNew, sliceName, _cfwdIgnoresWriter, _historyEnumsWriter);
           _slices.put(sliceName, slice);
 
           // TODO: annotated by yongzheng on 20250319
@@ -1117,20 +1125,14 @@ public class Encoder {
       simplifiedSolver.add(simplifiedAssertion);
     }
 
-    // System.out.println("<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<");
-    // System.out.println(simplifiedSolver.toString());
     _smtWriter.println(simplifiedSolver.toString());
     _smtWriter.println("(check-sat)");
     _smtWriter.println(";(get-model)");
     _smtWriter.flush();
     _smtWriter.close();
-    // System.out.println(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>");
 
-    long start = System.currentTimeMillis();
-    // NOTE: Temporarily set status to UNSATISFIABLE for generating SMT file only
     Status status = Status.UNSATISFIABLE;
     // Status status = _solver.check();
-    long time = System.currentTimeMillis() - start;
 
     VerificationStats stats = null;
     if (_question.getBenchmark()) {
@@ -1147,9 +1149,6 @@ public class Encoder {
       stats.setAvgNumConstraints(numConstraints);
       stats.setMaxNumConstraints(numConstraints);
       stats.setMinNumConstraints(numConstraints);
-      stats.setAvgSolverTime(time);
-      stats.setMaxSolverTime(time);
-      stats.setMinSolverTime(time);
     }
 
     if (status == Status.UNSATISFIABLE) {
@@ -1227,64 +1226,70 @@ public class Encoder {
     }
 
     for (String attr : overallBestAttrs) {
-      _usedOverallBestWriter.println(attr);
+      _overallAttrsWriter.println(attr);
     }
 
     // flush and close file print writer
-    _usedOverallBestWriter.flush();
-    _usedOverallBestWriter.close();
-    _unusedCfwdWriter.flush();
-    _unusedCfwdWriter.close();
-    _historyEnumWriter.flush();
-    _historyEnumWriter.close();
+    _overallAttrsWriter.flush();
+    _overallAttrsWriter.close();
+    _cfwdIgnoresWriter.flush();
+    _cfwdIgnoresWriter.close();
+    _historyEnumsWriter.flush();
+    _historyEnumsWriter.close();
   }
 
   private void initOutput() {
     // _outputDirectoryName = createOutputDirectory();
     _outputDirectoryName = searchOutputDirectory();
 
-    String outputSmtFileName = _outputDirectoryName + "/smt_encoding.smt2";
-    String outputModelIgpName = _outputDirectoryName + "/0_model_igp.txt";
-    String outputHostnameFileName = _outputDirectoryName + "/0_hostnames.txt";
-    String outputInterfaceFileName = _outputDirectoryName + "/0_interfaces.txt";
-    String outputEbgpNeighborFileName = _outputDirectoryName + "/0_ebgp_neighbors.txt";
-    String outputCommsIndexFileName = _outputDirectoryName + "/0_communities_index.txt";
-    String outputDstipsFileName = _outputDirectoryName + "/0_dst_ips.txt";
-    String outputUsedOverallBestFileName = _outputDirectoryName + "/0_used_overall_best.txt";
-    String outputUnusedCfwdFileName = _outputDirectoryName + "/0_unused_control_forwarding.txt";
-    String outputHistoryEnumFileName = _outputDirectoryName + "/0_overall_history_enum.txt";
-    String outputPropertiesVarFileName = _outputDirectoryName + "/0_properties_variables.txt";
-    String outputKeyPrefixlistFileName = _outputDirectoryName + "/0_key_prefixlists.txt";
-    String outputUnmatchedCommunitiesFileName = _outputDirectoryName + "/0_unmatched_communities.txt";
+    String outputSmtEncodingFileName        = _outputDirectoryName + "/smt_encoding.smt2";
+    String outputBgpPeersFileName           = _outputDirectoryName + "/0_sim_bgp_peers.txt";
+    String outputOspfPeersFileName          = _outputDirectoryName + "/0_sim_ospf_peers.txt";
+    String outputHostnamesFileName          = _outputDirectoryName + "/0_all_hostnames.txt";
+    String outputInterfacesFileName         = _outputDirectoryName + "/0_all_interfaces.txt";
+    String outputDstIpsFileName             = _outputDirectoryName + "/0_all_dst_ips.txt";
+    String outputModelIgpName               = _outputDirectoryName + "/0_all_model_igp.txt";
+    String outputHistoryEnumsFileName       = _outputDirectoryName + "/0_smt_history_enums.txt";
+    String outputCommunityIndexesFileName   = _outputDirectoryName + "/0_smt_community_indexes.txt";
+    String outputOverallAttributesFileName  = _outputDirectoryName + "/0_smt_overall_attributes.txt";
+    String outputControlFwdIgnoresFileName  = _outputDirectoryName + "/0_smt_controlfwd_ignores.txt";
+    String outputPropertyFileName           = _outputDirectoryName + "/0_smt_property.txt";
+    String outputPropertyVariablesFileName  = _outputDirectoryName + "/0_smt_property_variables.txt";
+    String outputKeyPrefixListsFileName     = _outputDirectoryName + "/0_opt_key_prefixlists.txt";
+    String outputEmptyCommunitiesFileName   = _outputDirectoryName + "/0_opt_empty_communities.txt";
 
-    File outputSmtFile = new File(outputSmtFileName);
-    File outputModelIgpFile = new File(outputModelIgpName);
-    File outputHostnameFile = new File(outputHostnameFileName);
-    File outputInterfaceFile = new File(outputInterfaceFileName);
-    File outputEbgpNeighborFile = new File(outputEbgpNeighborFileName);
-    File outputCommsIndexFile = new File(outputCommsIndexFileName);
-    File outputDstipsFile = new File(outputDstipsFileName);
-    File outputUsedOverallBestFile = new File(outputUsedOverallBestFileName);
-    File outputUnusedCfwdFile = new File(outputUnusedCfwdFileName);
-    File outputHistoryEnumFile = new File(outputHistoryEnumFileName);
-    File outputPropertiesVarFile = new File(outputPropertiesVarFileName);
-    File outputKeyPrefixlistFile = new File(outputKeyPrefixlistFileName);
-    File outputUnmatchedCommunitiesFile = new File(outputUnmatchedCommunitiesFileName);
+    File outputSmtEncodingFile              = new File(outputSmtEncodingFileName);
+    File outputBgpPeersFile                 = new File(outputBgpPeersFileName);
+    File outputOspfPeersFile                = new File(outputOspfPeersFileName);
+    File outputHostnamesFile                = new File(outputHostnamesFileName);
+    File outputInterfacesFile               = new File(outputInterfacesFileName);
+    File outputDstIpsFile                   = new File(outputDstIpsFileName);
+    File outputModelIgpFile                 = new File(outputModelIgpName);
+    File outputHistoryEnumsFile             = new File(outputHistoryEnumsFileName);
+    File outputCommunityIndexesFile         = new File(outputCommunityIndexesFileName);
+    File outputOverallAttributesFile        = new File(outputOverallAttributesFileName);
+    File outputControlFwdIgnoresFile        = new File(outputControlFwdIgnoresFileName);
+    File outputPropertyFile                 = new File(outputPropertyFileName);
+    File outputPropertyVariablesFile        = new File(outputPropertyVariablesFileName);
+    File outputKeyPrefixListsFile           = new File(outputKeyPrefixListsFileName);
+    File outputEmptyCommunitiesFile         = new File(outputEmptyCommunitiesFileName);
 
     try {
-      _smtWriter = new PrintWriter(new FileWriter(outputSmtFile, true), true);
-      _modelIgpWriter = new PrintWriter(new FileWriter(outputModelIgpFile, true), true);
-      _hostnameWriter = new PrintWriter(new FileWriter(outputHostnameFile, true), true);
-      _interfaceWriter = new PrintWriter(new FileWriter(outputInterfaceFile, true), true);
-      _ebgpneighborWriter = new PrintWriter(new FileWriter(outputEbgpNeighborFile, true), true);
-      _commsIndexWriter = new PrintWriter(new FileWriter(outputCommsIndexFile, true), true);
-      _dstipsWriter = new PrintWriter(new FileWriter(outputDstipsFile, true), true);
-      _usedOverallBestWriter = new PrintWriter(new FileWriter(outputUsedOverallBestFile, true), true);
-      _unusedCfwdWriter = new PrintWriter(new FileWriter(outputUnusedCfwdFile, true), true);
-      _historyEnumWriter = new PrintWriter(new FileWriter(outputHistoryEnumFile, true), true);
-      _propertiesVarWriter = new PrintWriter(new FileWriter(outputPropertiesVarFile, true), true);
-      _keyPrefixlistWriter = new PrintWriter(new FileWriter(outputKeyPrefixlistFile, true), true);
-      _unmatchedCommunitiesWriter = new PrintWriter(new FileWriter(outputUnmatchedCommunitiesFile, true), true);
+      _smtWriter                            = new PrintWriter(new FileWriter(outputSmtEncodingFile, true), true);
+      _bgpPeersWriter                       = new PrintWriter(new FileWriter(outputBgpPeersFile, true), true);
+      _ospfPeersWriter                      = new PrintWriter(new FileWriter(outputOspfPeersFile, true), true);
+      _hostnamesWriter = new PrintWriter(new FileWriter(outputHostnamesFile, true), true);
+      _interfacesWriter = new PrintWriter(new FileWriter(outputInterfacesFile, true), true);
+      _dstIpsWriter                         = new PrintWriter(new FileWriter(outputDstIpsFile, true), true);
+      _modelIgpWriter                       = new PrintWriter(new FileWriter(outputModelIgpFile, true), true);
+      _historyEnumsWriter                   = new PrintWriter(new FileWriter(outputHistoryEnumsFile, true), true);
+      _commIndexesWriter                    = new PrintWriter(new FileWriter(outputCommunityIndexesFile, true), true);
+      _overallAttrsWriter                   = new PrintWriter(new FileWriter(outputOverallAttributesFile, true), true);
+      _cfwdIgnoresWriter                    = new PrintWriter(new FileWriter(outputControlFwdIgnoresFile, true), true);
+      _propertyWriter                       = new PrintWriter(new FileWriter(outputPropertyFile, true), true);
+      _propertyVarsWriter                   = new PrintWriter(new FileWriter(outputPropertyVariablesFile, true), true);
+      _keyPrefixlistsWriter                 = new PrintWriter(new FileWriter(outputKeyPrefixListsFile, true), true);
+      _emptyCommunitiesWriter               = new PrintWriter(new FileWriter(outputEmptyCommunitiesFile, true), true);
 
     } catch (IOException e) {
       System.err.println("Error: Unable to create file: " + e.getMessage());
@@ -1449,58 +1454,141 @@ public class Encoder {
   private void initNetworkTopology() {
     // write all host names
     for (String hostname : _graph.getConfigurations().keySet()) {
-      _hostnameWriter.println(hostname);
+      _hostnamesWriter.println(hostname);
     }
-    _hostnameWriter.flush();
-    _hostnameWriter.close();
+    _hostnamesWriter.flush();
+    _hostnamesWriter.close();
 
     // write all interfaces
     for (GraphEdge edge : _graph.getAllEdges()) {
-      _interfaceWriter.println(edge.getRouter() + "," + edge.getStart().getName());
+      _interfacesWriter.println(edge.getRouter() + "," + edge.getStart().getName());
     }
-    _interfaceWriter.flush();
-    _interfaceWriter.close();
+    _interfacesWriter.flush();
+    _interfacesWriter.close();
 
-    // write all eBGP neighbor pairs (with as-number)
-    for (Map.Entry<GraphEdge, BgpActivePeerConfig> entry : _graph.getEbgpNeighbors().entrySet()) {
-      GraphEdge ge = entry.getKey();
-      BgpActivePeerConfig bgpConfig = entry.getValue();
+    Map<String, SortedSet<String>> ospfPeers = getDefaultVrfOspfPeers();
+    Map<String, SortedSet<String>> ebgpPeers = groupBgpPeers(_graph.getEbgpNeighbors());
+    Map<String, SortedSet<String>> ibgpPeers = groupBgpPeers(_graph.getIbgpNeighbors());
 
-      // skip destination port without peer
-      if (null == ge.getPeer() || null == ge.getEnd()) {
-        continue;
-      }
-
-      String ebgpNeighborPair =
-          ge.getRouter() + "," + ge.getStart().getName() + " (" + bgpConfig.getLocalAs() + ") -> " +
-          ge.getPeer() + "," + ge.getEnd().getName() + " (" + bgpConfig.getRemoteAsns() + ")";
-      _ebgpneighborWriter.println(ebgpNeighborPair);
+    // Write default-VRF OSPF, eBGP, and iBGP peers in one device traversal.
+    for (String hostname : _graph.getConfigurations().keySet()) {
+      writePeers(_ospfPeersWriter, ospfPeers.get(hostname));
+      writePeers(_bgpPeersWriter, ebgpPeers.get(hostname));
+      writePeers(_bgpPeersWriter, ibgpPeers.get(hostname));
     }
-    _ebgpneighborWriter.flush();
-    _ebgpneighborWriter.close();
+    _ospfPeersWriter.flush();
+    _ospfPeersWriter.close();
+    _bgpPeersWriter.flush();
+    _bgpPeersWriter.close();
 
     // write all communities and related indexes (exclude other community type now)
     ImmutableMap<CommunityVar, Integer> allCommsIndex = _graph.getAllCommunitiesIndex();
-    _commsIndexWriter.println(allCommsIndex.size());
+    _commIndexesWriter.println(allCommsIndex.size());
     for (Map.Entry<CommunityVar, Integer> entry : allCommsIndex.entrySet()) {
       CommunityVar comm = entry.getKey();
       int index = entry.getValue();
       if (CommunityVar.Type.EXACT == comm.getType()) {
         Community literal = comm.getLiteralValue();
         assert literal != null;
-        _commsIndexWriter.println(literal.toString() + ": " + index);
+        _commIndexesWriter.println(literal.toString() + ": " + index);
       }
     }
-    _commsIndexWriter.flush();
-    _commsIndexWriter.close();
+    _commIndexesWriter.flush();
+    _commIndexesWriter.close();
 
     // write all dst-ips
     SortedSet<IpWildcard> dstIps = _question.getDstIps();
     for (IpWildcard dstIp : dstIps) {
-      _dstipsWriter.println(dstIp);
+      _dstIpsWriter.println(dstIp);
     }
-    _dstipsWriter.flush();
-    _dstipsWriter.close();
+    _dstIpsWriter.flush();
+    _dstIpsWriter.close();
+  }
+
+  private static void writePeers(PrintWriter writer, @Nullable Set<String> peers) {
+    if (peers != null) {
+      peers.forEach(writer::println);
+    }
+  }
+
+  private Map<String, SortedSet<String>> getDefaultVrfOspfPeers() {
+    return _graph
+        .getBatfish()
+        .getTopologyProvider()
+        .getInitialOspfTopology(_graph.getSnapshot())
+        .getGraph()
+        .edges()
+        .stream()
+        .filter(
+            edge ->
+                Configuration.DEFAULT_VRF_NAME.equals(edge.source().getVrfName())
+                    && Configuration.DEFAULT_VRF_NAME.equals(edge.target().getVrfName()))
+        .collect(
+            Collectors.groupingBy(
+                edge -> edge.source().getHostname(),
+                Collectors.mapping(Encoder::formatOspfPeer, Collectors.toCollection(TreeSet::new))));
+  }
+
+  private static String formatOspfPeer(EndpointPair<OspfNeighborConfigId> edge) {
+    OspfNeighborConfigId local = edge.source();
+    OspfNeighborConfigId remote = edge.target();
+    return local.getHostname()
+        + ","
+        + local.getInterfaceName()
+        + " -> "
+        + remote.getHostname()
+        + ","
+        + remote.getInterfaceName();
+  }
+
+  private static Map<String, SortedSet<String>> groupBgpPeers(
+      Map<GraphEdge, BgpActivePeerConfig> neighbors) {
+    return neighbors.entrySet().stream()
+        .filter(entry -> entry.getKey().getPeer() != null && entry.getKey().getEnd() != null)
+        .collect(
+            Collectors.groupingBy(
+                entry -> entry.getKey().getRouter(),
+                Collectors.mapping(Encoder::formatBgpPeer, Collectors.toCollection(TreeSet::new))));
+  }
+
+  private static String formatBgpPeer(Map.Entry<GraphEdge, BgpActivePeerConfig> entry) {
+    GraphEdge edge = entry.getKey();
+    BgpActivePeerConfig peerConfig = entry.getValue();
+    return edge.getRouter()
+        + ","
+        + edge.getStart().getName()
+        + " ("
+        + peerConfig.getLocalAs()
+        + ") -> "
+        + edge.getPeer()
+        + ","
+        + edge.getEnd().getName()
+        + " ("
+        + peerConfig.getRemoteAsns()
+        + ")";
+  }
+
+  private void routingPolicySeqNumber(@Nullable String comment) {
+    if (comment != null) {
+      String[] parts = comment.split("~", -1);
+      if (parts.length > 1) {
+        try {
+          _seqNumber = Integer.parseInt(parts[parts.length - 2]);
+          return;
+        } catch (NumberFormatException e) {
+          // Non-Cisco policies use descriptive term names instead of numeric sequence comments.
+        }
+      }
+    }
+    _seqNumber++;
+  }
+
+  private void incrementRoutingPolicyEntryLineNumber() {
+    _lineNumber++;
+  }
+
+  private void cleanRoutingPolicyEntryLineNumber() {
+    _lineNumber = 0;
   }
 
   static void initConfigurationConstantsComm(
@@ -1547,6 +1635,8 @@ public class Encoder {
 
           String configVarPrefix =
               "Config_" + hostName + "_CommunityList_" + SymbolicUtil.format(communityListName) + "_";
+          // NOTE: Improve SMT variable names compatibility with line numbers
+          // configVarPrefix += "_Line0__";
 
           communityList.initSmtVariable(
               _ctx, _solver, configVarPrefix,
@@ -1567,7 +1657,7 @@ public class Encoder {
         String configVarPrefix =
             "Config_" + hostName + "_RoutingPolicy_" + SymbolicUtil.format(policyName) + "_";
         // NOTE: Improve SMT variable names compatibility with line numbers
-        configVarPrefix += "_Line0__";
+        // configVarPrefix += "_Line0__";
         initConfigurationConstants(statements, configVarPrefix);
       }
 
@@ -1611,7 +1701,7 @@ public class Encoder {
               Prefix queryPrefix = ipw.toPrefix();
               RouteFilterRuleInfo bestMatch = trie.match(queryPrefix);
               if (bestMatch != null) {
-                _keyPrefixlistWriter.println(bestMatch.getConfigVarLinePrefix());
+                _keyPrefixlistsWriter.println(bestMatch.getConfigVarLinePrefix());
               }
             }
             // Match blacklist IPs
@@ -1619,7 +1709,7 @@ public class Encoder {
               Prefix queryPrefix = ipw.toPrefix();
               RouteFilterRuleInfo bestMatch = trie.match(queryPrefix);
               if (bestMatch != null) {
-                _keyPrefixlistWriter.println(bestMatch.getConfigVarLinePrefix());
+                _keyPrefixlistsWriter.println(bestMatch.getConfigVarLinePrefix());
               }
             }
           }
@@ -1678,13 +1768,9 @@ public class Encoder {
         // ELSE
         //   falseStatement
         If i = (If) stmt;
-        // NOTE: Directly increment line number suffix Linei, not append inline line number
-        //       suffix Linej to distinguish different parts of configurations
-        configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
+        routingPolicySeqNumber(i.getComment());
         initConfigurationConstants(i.getGuard(), configVarPrefix);
-        configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
         initConfigurationConstants(i.getTrueStatements(), configVarPrefix);
-        configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
         initConfigurationConstants(i.getFalseStatements(), configVarPrefix);
 
       } else if (stmt instanceof SetDefaultPolicy) {
@@ -1694,8 +1780,10 @@ public class Encoder {
       } else if (stmt instanceof SetMetric) {
         SetMetric sm = (SetMetric) stmt;
         String metricValue = sm.getMetric().getLiteralLongString();
-        configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
-        sm.initSmtVariable(_ctx, _solver, configVarPrefix + "set_metric_" + metricValue);
+        incrementRoutingPolicyEntryLineNumber();
+        String configVarPrefixUpdated =
+            SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
+        sm.initSmtVariable(_ctx, _solver, configVarPrefixUpdated + "set_metric_" + metricValue);
 
       } else if (stmt instanceof SetOspfMetricType) {
         // TODO: implement me
@@ -1704,9 +1792,11 @@ public class Encoder {
       } else if (stmt instanceof SetLocalPreference) {
         SetLocalPreference slp = (SetLocalPreference) stmt;
         String localPreferenceValue = slp.getLocalPreference().getLiteralLongString();
-        configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
+        incrementRoutingPolicyEntryLineNumber();
+        String configVarPrefixUpdated =
+            SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         slp.initSmtVariable(_ctx, _solver,
-            configVarPrefix + "set_localpreference_" + localPreferenceValue);
+            configVarPrefixUpdated + "set_localpreference_" + localPreferenceValue);
 
       } else if (stmt instanceof AddCommunity) {
         AddCommunity ac = (AddCommunity) stmt;
@@ -1715,9 +1805,11 @@ public class Encoder {
         }
         // symbolic configuration
         CommunitySetExpr communitySetExpr = ac.getExpr();
-        configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
+        incrementRoutingPolicyEntryLineNumber();
+        String configVarPrefixUpdated =
+            SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         ac.initSmtVariable(
-            _ctx, _solver, configVarPrefix + "add_community_", true,
+            _ctx, _solver, configVarPrefixUpdated + "add_community_", true,
             _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
 
         // support static analysis for more exact community subspecs
@@ -1757,9 +1849,11 @@ public class Encoder {
         }
         // symbolic configuration
         CommunitySetExpr communitySetExpr = sc.getExpr();
-        configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
+        incrementRoutingPolicyEntryLineNumber();
+        String configVarPrefixUpdated =
+            SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         sc.initSmtVariable(
-            _ctx, _solver, configVarPrefix + "set_community_", true,
+            _ctx, _solver, configVarPrefixUpdated + "set_community_", true,
             _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
         // support static analysis for more exact community subspecs
         if (communitySetExpr instanceof LiteralCommunitySet) {
@@ -1768,7 +1862,7 @@ public class Encoder {
           for (Community community : communities) {
             String communityString = SymbolicUtil.format(community.getCommunityString());
             String matchString = community.matchString();
-            String configVarName = configVarPrefix + "set_community_" + communityString + "_community";
+            String configVarName = configVarPrefixUpdated + "set_community_" + communityString + "_community";
             _formattedToMatchString.put(communityString, matchString);
             _communityToConfigVars
                     .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1778,9 +1872,9 @@ public class Encoder {
         } else if (communitySetExpr instanceof LiteralCommunity) {
           LiteralCommunity lc = (LiteralCommunity) communitySetExpr;
           String communityString = SymbolicUtil.format(lc.getCommunity().getCommunityString());
-          configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
+          incrementRoutingPolicyEntryLineNumber();
           String matchString = lc.getCommunity().matchString();
-          String configVarName = configVarPrefix + "set_community_" + communityString + "_community";
+          String configVarName = configVarPrefixUpdated + "set_community_" + communityString + "_community";
           _formattedToMatchString.put(communityString, matchString);
           _communityToConfigVars
               .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1798,14 +1892,19 @@ public class Encoder {
           dc = new DeleteCommunity(dc.getExpr());
         }
         // symbolic configuration
+        incrementRoutingPolicyEntryLineNumber();
+        String configVarPrefixUpdated =
+            SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         dc.initSmtVariable(
-            _ctx, _solver, configVarPrefix + "delete_community_", false,
+            _ctx, _solver, configVarPrefixUpdated + "delete_community_", false,
             _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
 
       } else if (stmt instanceof PrependAsPath) {
         PrependAsPath pap = (PrependAsPath) stmt;
-        configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
-        pap.initSmtVariable(_ctx, _solver, configVarPrefix + "prepend_aspath_");
+        incrementRoutingPolicyEntryLineNumber();
+        String configVarPrefixUpdated =
+            SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
+        pap.initSmtVariable(_ctx, _solver, configVarPrefixUpdated + "prepend_aspath_");
 
       } else if (stmt instanceof SetOrigin) {
         // TODO: implement me
@@ -1819,7 +1918,9 @@ public class Encoder {
         SetCommunities scs = (SetCommunities) stmt;
         org.batfish.datamodel.routing_policy.communities.CommunitySetExpr communitySetExpr =
             scs.getExpr();
-        configVarPrefix = SymbolicUtil.incrementLineSuffix(configVarPrefix);
+        incrementRoutingPolicyEntryLineNumber();
+        String configVarPrefixUpdated =
+            SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         if (communitySetExpr instanceof InputCommunities) {
           // TODO: implement me
           {}  // do nothing
@@ -1846,9 +1947,12 @@ public class Encoder {
         throw new BatfishException(msg);
       }
     }
+
+    cleanRoutingPolicyEntryLineNumber();
   }
 
-  private void initConfigurationConstants(BooleanExpr expr, String configVarPrefix) {
+  private void initConfigurationConstants(
+      BooleanExpr expr, String configVarPrefix) {
     if (expr instanceof MatchIpv4) {
       // TODO: implement me
       {}  // do nothing
@@ -1917,6 +2021,8 @@ public class Encoder {
       if (mps.getEnableSmtVariable()) {
         mps = new MatchPrefixSet(mps.getPrefix(), mps.getPrefixSet());
       }
+      incrementRoutingPolicyEntryLineNumber();
+      configVarPrefix = SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
       mps.initSmtVariable(_ctx, _solver, configVarPrefix + "match_prefixlist_");
 
       // write smt symbolic variables name to configs_to_variables file
@@ -1975,6 +2081,9 @@ public class Encoder {
         // mcs.initSmtVariable(_ctx, _solver, configVarPrefix + "unimplemented_community_");
         throw new BatfishException("Unimplemented feature: " + expr.getClass().getName());
       }
+
+      incrementRoutingPolicyEntryLineNumber();
+      configVarPrefix = SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
       mcs.initSmtVariable(
           _ctx, _solver, configVarPrefix + "match_community_list_",
           _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
@@ -2104,7 +2213,7 @@ public class Encoder {
 
   private void printUnmatchedCommunities() {
     if (_communityToConfigVars == null) {
-      _unmatchedCommunitiesWriter.close();
+      _emptyCommunitiesWriter.close();
       return;
     }
     Set<String> unmatched = new TreeSet<>(_communityToConfigVars.keySet());
@@ -2116,20 +2225,24 @@ public class Encoder {
       if (opMap != null) {
         if (opMap.containsKey("ADD")) {
           for (String var : new TreeSet<>(opMap.get("ADD"))) {
-            _unmatchedCommunitiesWriter.println(var);
+            _emptyCommunitiesWriter.println(var);
           }
         }
         if (opMap.containsKey("SET")) {
           for (String var : new TreeSet<>(opMap.get("SET"))) {
-            _unmatchedCommunitiesWriter.println(var);
+            _emptyCommunitiesWriter.println(var);
           }
         }
       }
     }
-    _unmatchedCommunitiesWriter.close();
+    _emptyCommunitiesWriter.close();
   }
 
-  public PrintWriter getPropertiesVarWriter() {
-    return _propertiesVarWriter;
+  public PrintWriter getPropertyVarsWriter() {
+    return _propertyVarsWriter;
+  }
+
+  public PrintWriter getPropertyWriter() {
+    return _propertyWriter;
   }
 }

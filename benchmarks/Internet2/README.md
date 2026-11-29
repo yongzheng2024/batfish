@@ -1,147 +1,185 @@
-# Internet2
+# Internet2 benchmark
 
-* Removed certain lines within the configuration such that Batfish is
-able to parse it. Use `clean_config.py` to remove most of the unparseable
-lines. The remaining part has to be removed manually by simply checking
-where Batfish fails to parse.
+Production-scale Internet2 core configs adapted for Batfish and Minesweeper.
+Ten Juniper core routers peer with concrete external Cisco CONNECTOR peers; iBGP
+between cores remains disabled.
 
-* There are forwarding equivalence classes that are just forwarded to
-the null interface. These are all due to static routes installed for
-large prefixes. Parts within these prefixes are routed normally.
+## Layout
 
-## Prefixes without "Sink"
+```text
+Internet2/
+  README.md
+  configs/
+    chic.cfg … wash.cfg          # 10 core routers (Juniper)
+    chic-wiscr.cfg …             # 57 external peers (Cisco IOS)
+```
 
-These prefixes appear only at one or two routers as static routes.
-Therefore, there is no connected route and consequently, no sink.
+| Role | Files | Count |
+|------|-------|------:|
+| Core (Juniper) | `{core}.cfg` | 10 |
+| External (Cisco) | `{core}-{peer}.cfg` | 57 |
+| **Total** | | **67** |
 
-195.113.222.88/29 - Static Route at CHIC (to CzechLight for VINI connectivity [10278:45])
-193.251.128.23/32 - Static Route at CHIC (to FranceTelecom mcast-only msdp peer)
-193.251.128.3/32 - Static Route at CHIC (to FranceTelecom mcast-only msdp peer)
-192.73.48.23/32 - Static Route at CHIC
-192.73.48.17/32 - Static Route at SEAT
-171.67.234.0/24 - Static Route at HOUS (Route traffic destined for 100x100 experimental network via nms-oexp:nf2c0)
-162.252.70.128/25 - Static Route at CHIC - part of fragmented 162.252.70.0/24
-162.252.70.0/26 - Static Route at CHIC - part of fragmented 162.252.70.0/24
-149.165.241.10/32 - Static Route at CHIC
-134.55.3.3/32 - Static Route at NEWY
-74.200.179.10/32 - Static Route at ATLA
-64.57.31.144/28 - Static Route at NEWY
-64.57.23.240/28 - Static Route at CHIC (p2p off 0/1/0.70 to CIC oob; higher pref than bgp)
-62.40.122.115/32 - Static Route at NEWY and WASH
-10.60.0.0/24 - Static Route at NEWY
+Core hostnames in Batfish: `chic-re1`, `atla-re1`, …, `wash-re1`.
 
-## Manual Removal
+## Core routers
 
-We had to remove some additional lines, which Minesweeper could not handle. These lines
-concerned always the things: 
-Community matches and prefix list matches from route-maps with external neighbors.
-The prefix-list matches didn't work, because the prefix-lists were empty.
+| Core | Config | Batfish hostname |
+|------|--------|------------------|
+| Chicago | `chic.cfg` | `chic-re1` |
+| Atlanta | `atla.cfg` | `atla-re1` |
+| Cleveland | `clev.cfg` | `clev-re1` |
+| Houston | `hous.cfg` | `hous-re1` |
+| Kansas City | `kans.cfg` | `kans-re1` |
+| Los Angeles | `losa.cfg` | `losa-re1` |
+| New York | `newy32aoa.cfg` | `newy-re1` |
+| Salt Lake City | `salt.cfg` | `salt-re1` |
+| Seattle | `seat.cfg` | `seat-re1` |
+| Washington | `wash.cfg` | `wash-re1` |
 
-The following list is not complete, but contains most of the removed lines.
+**iBGP:** `group INTERNET2` / `INTERNET2-IPv6` blocks are commented out
+(`# [DISABLED iBGP]`) on all cores. Inter-core reachability is not modeled via
+iBGP in this snapshot.
 
-### Router KANS:
-#### community match: 
-    from community BLOCK-TO-EXTERNAL;
-    community [ CONNECTOR-ONLY COMMERCIAL-PEER ];
-    community [ FEDNET NONITN ];
+## External peers (Cisco)
 
-### Router CLEV:
+Each external config is a minimal Cisco IOS router that **reuses an existing
+production CONNECTOR session** from the original snapshot: same interface
+subnet, BGP neighbor IP, and peer AS as on the core. Cores are not given
+synthetic `100.64.x/30` stubs; only the external side is modeled.
 
-#### community match: from 
-    community NLR-TELEPRESENCE;
-    from community BLOCK-TO-EXTERNAL;
+**Pattern** (see `chic-wiscr.cfg`):
 
-#### empty prefix-lists:
-    prefix-list-filter CEN-SPONSORED orlonger;
-    prefix-list-filter CEN-SEGP orlonger;
+- `hostname` = production peer name (must not start with a digit)
+- eBGP to the core on the production /30 or /31
+- **10** `network` statements + matching `ip route … Null0`
+- Empty export communities (tagging happens on core import policies)
 
-### Router HOUS:
+**Per-core external count**
 
-#### community match:
-    community NLR-TELEPRESENCE;
-    from community BLOCK-TO-EXTERNAL;
-    community [ CONNECTOR-ONLY COMMERCIAL-PEER ];
-    community [ ITN NONITN ];
-    community [ FEDNET NONITN ];
-    community [ FEDNET ITN NONITN ];
+| Core | External configs | Notes |
+|------|------------------:|-------|
+| chic | 6 | incl. `chic-wiscr.cfg` (WiscRen) |
+| atla | 6 | incl. `atla-indiana.cfg` |
+| clev | 6 | incl. `clev-psc.cfg`, `clev-psc-pitt.cfg` |
+| hous | 6 | |
+| kans | 6 | |
+| losa | 6 | |
+| newy32aoa | 6 | |
+| salt | 3 | CONNECTOR peers only (`salt-iron`, `salt-uen`, `salt-globalsummit`) |
+| seat | 6 | |
+| wash | 6 | |
 
+**Representative production peerings** (one per core; others follow the same
+template in `{core}-*.cfg` headers):
 
-#### empty prefix-lists:
-    prefix-list-filter MISSION-SEGP orlonger;
-    prefix-list-filter MISSION-SPONSORED orlonger;
-    prefix-list-filter HAWAII-SPONSORED orlonger;
+| Core | Example file | Peer | Subnet | ext IP | core IP | AS |
+|------|--------------|------|--------|--------|---------|-----|
+| chic | `chic-wiscr.cfg` | WiscRen | /30 | 205.213.118.5 | 205.213.118.6 | 2381 |
+| atla | `atla-indiana.cfg` | Indiana Gigapop | /31 | 149.165.254.20 | 149.165.254.21 | 19782 |
+| clev | `clev-psc.cfg` | PSC (3ROX) | /31 | 192.88.115.24 | 192.88.115.25 | 5050 |
+| hous | `hous-learn.cfg` | LEARN | /30 | 74.200.187.10 | 74.200.187.9 | 14085 |
+| kans | `kans-gpn.cfg` | GPN | /30 | 164.113.255.253 | 164.113.255.254 | 11317 |
+| losa | `losa-calren.cfg` | CalREN | /30 | 137.164.26.133 | 137.164.26.134 | 2153 |
+| newy | `newy32aoa-geresearch.cfg` | GE Research | /31 | 198.71.46.189 | 198.71.46.188 | 3921 |
+| salt | `salt-iron.cfg` | IRON | /31 | 64.57.28.207 | 64.57.28.206 | 46435 |
+| seat | `seat-pnwgp.cfg` | PNWGP | /30 | 64.57.28.54 | 64.57.28.53 | 101 |
+| wash | `wash-oarnet.cfg` | OARnet | /30 | 192.88.192.137 | 192.88.192.138 | 3112 |
 
+Import policy on each core is whatever the production `-IN` chain already
+applies to that neighbor (e.g. `WISCREN-IN` on chic, `INDIANAGIGAPOP-IN` on
+atla).
 
-### Router NEWY:
-#### community match:
-    community NLR-TELEPRESENCE;
-    from community BLOCK-TO-EXTERNAL;
-    community [ CONNECTOR-ONLY COMMERCIAL-PEER FEDNET ITN NONITN ];
-    community [ CONNECTOR-ONLY COMMERCIAL-PEER ];
-    community [ FEDNET NONITN ];
-    community [ FEDNET ITN NONITN ];
-    community ITN-PREPEND1;
-    community ITN-PREPEND2;
-    community ITN-PREPEND3;
-    community ITN-PREPEND-ITN;
-    community NETPLUS-CLOUD;
-    community IFTN;
+## BGP announcements (10 prefixes)
 
+All external peers originate the **same 10 /24 prefixes**:
 
-#### empty prefix-lists:
-    prefix-list-filter CEN-SPONSORED orlonger;
-    prefix-list-filter CEN-SEGP orlonger;
-    prefix-list-filter UPENN-SEGP orlonger;
-    prefix-list-filter UPENN-SPONSORED orlonger;
-    prefix-list-filter CAAREN-SEGP orlonger;
+| Prefix | Typical import match | Cores |
+|--------|----------------------|-------|
+| `100.64.10.0/24` | CONNECTOR baseline | all |
+| `205.213.200.0/24` | `WISCREN-PARTICIPANT` | chic |
+| `74.115.8.0/24` | `WISCREN-SEGP` | chic |
+| `128.10.50.0/24` | `INDIANAGIGAPOP-PARTICIPANT` | atla, clev, chic |
+| `63.164.11.0/24` | `SOX-PARTICIPANT` | atla |
+| `128.2.100.0/24` | `PSC-PARTICIPANT` | clev, wash |
+| `128.206.50.0/24` | `GPN-PARTICIPANT` | kans, chic |
+| `128.101.10.0/24` | `NORTHERNLIGHTS-PARTICIPANT` | kans, wash, chic |
+| `63.193.200.0/24` | `CALREN-PARTICIPANT` | hous, losa, seat |
+| `198.48.92.0/24` | `UWSCIENCE-PARTICIPANT` | seat |
 
+On **chic**, the WiscRen session uses
+`import [ SANITY-IN SET-PREF WISCREN-IN CONNECTOR-IN ]`. Prefixes that do not
+match `WISCREN-PARTICIPANT` / `WISCREN-SEGP` fall through the **sponsored**
+term (prefix-list commented out) into `CONNECTOR-IN`.
 
-### Router SEAT:
-#### community match:
-    community NLR-TELEPRESENCE;
-    from community BLOCK-TO-EXTERNAL;
-    from community NETPLUS-BLOCK-OUT;
-    from community NETPLUS-BLOCK-CODE42-OUT;
-    community [ PARTICIPANT FEDNET ];
-    from community NETPLUS-PRE3-CODE42;
-    from community NETPLUS-PRE2-CODE42;
-    from community NETPLUS-PRE1-CODE42;
-    from community NETPLUS-PREPEND3;
-    from community NETPLUS-PREPEND2;
-    from community NETPLUS-PREPEND1;
-    community NETPLUS-CLOUD;
-    community [ CONNECTOR-ONLY COMMERCIAL-PEER ];
-    community [ FEDNET ITN NONITN ];
-    community [ FEDNET NONITN ];
-    community ITN-PREPEND1;
-    community ITN-PREPEND2;
-    community ITN-PREPEND3;
-    from community NETPLUS-BLOCK-AMAZON-OUT;
-    from community NETPLUS-PRE3-AMAZON;
-    from community NETPLUS-PRE2-AMAZON;
-    from community BLOCK-TO-COMMERCIAL;
-    community [ CONNECTOR-ONLY COMMERCIAL-PEER BLOCK-TO-COMMERCIAL ];
+## Minesweeper reachability
 
+Example in `SmtPropertyTest.java` — one case per prefix, all via the chic
+WiscRen peering:
 
-#### empty prefix-lists:
-    prefix-list-filter UWSCIENCE-SPONSORED orlonger;
-    prefix-list-filter UWSCIENCE-SEGP orlonger;
-    prefix-list-filter HAWAII-SPONSORED orlonger;
+```java
+question.setIngressNodeRegex("chic-re1");
+question.setFinalNodeRegex("wiscr");
+question.setDstIps(Set.of(IpWildcard.parse("100.64.10.0/24"))); // … nine others
+```
 
-### Router LOSA:
-#### community match:
-    community NLR-TELEPRESENCE;
-    from community BLOCK-TO-EXTERNAL;
-    community NETPLUS-CLOUD;
-    community [ CONNECTOR-ONLY COMMERCIAL-PEER ];
-    community IFTN;
-    community [ FEDNET ITN NONITN ];
-    community NONITN;
-    community [ FEDNET NONITN ];
-    community ITN-PREPEND1;
-    community ITN-PREPEND2;
-    community ITN-PREPEND3;
-    community ITN-PREPEND-ITN;
+Uncomment **one** block at a time when running the test. This exercises chic
+import + forwarding to external host `wiscr`; it does not validate per-core
+`-IN` policies on other POPs.
 
-#### empty prefix-lists:
-    prefix-list-filter HAWAII-SPONSORED orlonger;
+For a minimal chic + wiscr community-encoding repro, see
+[`../Internet2-lite/README.md`](../Internet2-lite/README.md).
+
+## Config hygiene
+
+Production configs were trimmed so Batfish can parse them. Use `clean_config.py`
+(where available) for bulk removal; remaining unparseable lines were removed
+manually by re-running Batfish until the snapshot loads.
+
+Forwarding equivalence classes that hit `null` are due to static routes for
+large aggregates; more-specific routes inside those aggregates behave normally.
+
+### Prefixes without sink
+
+These prefixes appear only at one or two routers as static routes, so there is
+no connected route and no sink:
+
+| Prefix | Router | Note |
+|--------|--------|------|
+| `195.113.222.88/29` | CHIC | CzechLight / VINI |
+| `193.251.128.23/32` | CHIC | FranceTelecom mcast MSDP |
+| `193.251.128.3/32` | CHIC | FranceTelecom mcast MSDP |
+| `192.73.48.23/32` | CHIC | |
+| `192.73.48.17/32` | SEAT | |
+| `171.67.234.0/24` | HOUS | 100x100 experimental net |
+| `162.252.70.128/25` | CHIC | fragment of `162.252.70.0/24` |
+| `162.252.70.0/26` | CHIC | fragment of `162.252.70.0/24` |
+| `149.165.241.10/32` | CHIC | |
+| `134.55.3.3/32` | NEWY | |
+| `74.200.179.10/32` | ATLA | |
+| `64.57.31.144/28` | NEWY | |
+| `64.57.23.240/28` | CHIC | CIC oob; static beats BGP |
+| `62.40.122.115/32` | NEWY, WASH | |
+| `10.60.0.0/24` | NEWY | |
+
+### Manual policy removals (Minesweeper)
+
+Additional lines were removed because Minesweeper could not handle them:
+community matches and `prefix-list-filter` terms whose prefix-lists were empty.
+
+<details>
+<summary>Per-router removed lines (incomplete list)</summary>
+
+**KANS** — community: `BLOCK-TO-EXTERNAL`, `[ CONNECTOR-ONLY COMMERCIAL-PEER ]`, `[ FEDNET NONITN ]`
+
+**CLEV** — community: `NLR-TELEPRESENCE`, `BLOCK-TO-EXTERNAL`; empty prefix-lists: `CEN-SPONSORED`, `CEN-SEGP`
+
+**HOUS** — community: `NLR-TELEPRESENCE`, `BLOCK-TO-EXTERNAL`, `[ CONNECTOR-ONLY COMMERCIAL-PEER ]`, `[ ITN NONITN ]`, `[ FEDNET NONITN ]`, `[ FEDNET ITN NONITN ]`; empty prefix-lists: `MISSION-SEGP`, `MISSION-SPONSORED`, `HAWAII-SPONSORED`
+
+**NEWY** — community: `NLR-TELEPRESENCE`, `BLOCK-TO-EXTERNAL`, several `CONNECTOR-ONLY` / `FEDNET` / `ITN-PREPEND*`, `NETPLUS-CLOUD`, `IFTN`; empty prefix-lists: `CEN-SPONSORED`, `CEN-SEGP`, `UPENN-SEGP`, `UPENN-SPONSORED`, `CAAREN-SEGP`
+
+**SEAT** — many `NETPLUS-*` and `BLOCK-TO-*` community terms; empty prefix-lists: `UWSCIENCE-SPONSORED`, `UWSCIENCE-SEGP`, `HAWAII-SPONSORED`
+
+**LOSA** — community: `NLR-TELEPRESENCE`, `BLOCK-TO-EXTERNAL`, `NETPLUS-CLOUD`, `[ CONNECTOR-ONLY COMMERCIAL-PEER ]`, `IFTN`, several `FEDNET` / `ITN-PREPEND*`; empty prefix-lists: `HAWAII-SPONSORED`
+
+</details>

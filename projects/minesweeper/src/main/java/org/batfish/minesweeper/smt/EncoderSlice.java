@@ -834,10 +834,6 @@ class EncoderSlice {
                     GraphEdge edge = e.getEdge();
                     Map<GraphEdge, ArrayList<LogicalEdge>> m;
 
-                    // System.out.println("i: " + i);
-                    // System.out.println("proto: " + proto.name());
-                    // System.out.println("edge: " + edge + ", " + e.getEdgeType());
-
                     if (edge.getPeer() != null) {
                       if (e.getEdgeType() == EdgeType.IMPORT) {
                         m = exportInverseMap.get(edge.getPeer()).get(proto);
@@ -1428,14 +1424,14 @@ class EncoderSlice {
         _overallBestAttrs.add(best.getOspfArea().toString());
       }
       if (!equalOspfType.isTrue()) {
-        _overallBestAttrs.add(best.getOspfType().toString());
+        _overallBestAttrs.add(best.getOspfType().getBitVec().toString());
       }
       if (!equalId.isTrue()) {
         _overallBestAttrs.add(best.getRouterId().toString());
       }
-      // if (!equalHistory.isTrue()) {
-      //   _usedOverallBestRecords.add(best.getProtocolHistory().toString());
-      // }
+      if (!equalHistory.isTrue()) {
+        _overallBestAttrs.add(best.getProtocolHistory().getBitVec().toString());
+      }
       if (!equalBgpInternal.isTrue()) {
         _overallBestAttrs.add(best.getBgpInternal().toString());
       }
@@ -1446,7 +1442,6 @@ class EncoderSlice {
         _overallBestAttrs.add(best.getIgpMetric().toString());
       }
       if (!equalCommunities.isTrue()) {
-        // _usedOverallBestRecords.add(best.getCommunities().toString());
         _overallBestAttrs.add(best.getCommunitiesBitVec().toString());
       }
     }
@@ -2200,11 +2195,6 @@ class EncoderSlice {
           // OSPF cost calculated based on incoming interface
           Integer cost = proto.isOspf() ? addedCost(proto, ge) : 0;
 
-          // TODO: annotated by yongzheng on 20250325
-          // call TransferSSA constructor method
-          // call TransferSSA compute method
-          System.out.println();
-          System.out.println("IMPORT FUNCTION: " + router + " " + varsOther.getName());
           TransferSSA f = new TransferSSA(
               this, conf, varsOther, vars, proto, statements, cost, ge, false,
               _logicalGraph.getGraph().getAllCommunitiesIndex());
@@ -2357,12 +2347,6 @@ class EncoderSlice {
         //   varsOther.setLocalPref(mkInt(defaultLocalPref()));
         // }
 
-        System.out.println();
-        System.out.println("EXPORT FUNCTION: " + router + " " + varsOther.getName());
-        for (Statement stmt : statements) {
-          System.out.println(stmt.toString());
-        }
-
         TransferSSA f = new TransferSSA(
             this, conf, varsOther, vars, proto, statements, cost, ge, true,
             _logicalGraph.getGraph().getAllCommunitiesIndex());
@@ -2382,7 +2366,6 @@ class EncoderSlice {
               this, conf, overallBest, ospfRedistribVars, proto, statements, cost, ge, true,
               _logicalGraph.getGraph().getAllCommunitiesIndex());
           BoolExpr acc2 = f.compute();
-          // System.out.println("ADDING: \n" + acc2.simplify());
           add(acc2);
           BoolExpr usable2 =
               mkAnd(active, doExport, ospfRedistribVars.getPermitted(), notFailed, notFailedNode);
