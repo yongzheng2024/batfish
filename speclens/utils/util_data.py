@@ -232,7 +232,7 @@ class RouterPrefixAnalysis:
 
 @dataclass(frozen=True)
 class RouterLevelAnalysisReport:
-    """All router analyses for the supported single target prefix."""
+    """All router analyses for one target region."""
 
     target_prefix: str
     routers: Mapping[str, RouterPrefixAnalysis]
@@ -240,6 +240,22 @@ class RouterLevelAnalysisReport:
     peer_control_variables: Mapping[
         str, Mapping[str, Tuple[str, ...]]
     ] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RouterLevelInterface:
+    """Guarded A/G over one symbolic destination and unchanged route variables.
+
+    Domain, assumptions and guarantees remain separate so a checker can negate
+    the entire guarantee without also negating the domain or assumptions.
+    """
+
+    router: str
+    destination_variable: str
+    regions: Tuple[str, ...]
+    domain: SmtConstraint
+    assumptions: Tuple[SmtConstraint, ...]
+    guarantees: Tuple[SmtConstraint, ...]
 
 
 # Router-local encoding state.

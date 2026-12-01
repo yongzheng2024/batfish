@@ -28,6 +28,7 @@ from utils.util_data import (
     RouteAttributes,
     RouteProtocol,
     RouterLevelAnalysisReport,
+    RouterLevelInterface,
     RouterLevelInputs,
     RouterPrefixAnalysis,
     SmtConstraint,
@@ -48,6 +49,7 @@ from utils.util_file import (
     load_unused_control_forwarding_variables,
     validate_router_level_inputs,
     write_router_level_analysis_report,
+    write_router_level_interfaces,
 )
 from utils.util_log import (
     exit_with_error,
@@ -61,6 +63,10 @@ from utils.util_route_attributes import (
 )
 from utils.util_route_community import CommunityEncoder
 from utils.util_smt import SmtConstraintBuilder, SmtVariableNamer
+from utils.util_router_interface import (
+    compose_router_level_interfaces,
+    validate_ipv4_regions,
+)
 
 
 # These interfaces do not represent control-forwarding decisions.
@@ -203,10 +209,43 @@ class RouterLevelSubspecAnalyzer:
             device_interfaces=load_interfaces(self.work_dir),
         )
         self._validate_device_inventory()
-        self.target_prefix = self._require_one_target_prefix(
-            self.inputs.target_prefixes
+        validate_ipv4_regions(self.inputs.target_prefixes)
+        self.target_prefix = (
+            self._require_one_target_prefix(self.inputs.target_prefixes)
+            if len(self.inputs.target_prefixes) == 1 else None
         )
+        if len(self.inputs.target_prefixes) > 1:
+            self._validate_region_rib_boundaries()
         self._log_input_summary()
+
+    def _validate_region_rib_boundaries(self) -> None:
+        """Do not treat a broad region spanning a more-specific RIB entry as uniform.
+
+        This conservative check is for the new multi-region path. LPM partition
+        generation is separate; reject even potentially redundant specifics rather
+        than silently ignoring them. Existing single-prefix behavior is unchanged.
+        """
+        regions = [self._parse_ipv4_network(p, source=util_keyword.DST_IPS_FILE)
+                   for p in self.inputs.target_prefixes]
+        for route in self.inputs.routes:
+            network = self._parse_ipv4_network(route.network, source=util_keyword.DATA_PLANE_FILE)
+            for region in regions:
+                if network.prefixlen > region.prefixlen and network.subnet_of(region):
+                    raise ValueError(
+                        f"Target region {region} contains more-specific RIB route "
+                        f"{network} on {route.node}; partition the target region first"
+                    )
+
+    def build_interfaces(self) -> Dict[str, RouterLevelInterface]:
+        """Compose all loaded target regions over one existing destination symbol."""
+        validate_ipv4_regions(self.inputs.target_prefixes)
+        self._validate_region_rib_boundaries()
+        reports = [self.build_report_for_prefix(prefix)
+                   for prefix in self.inputs.target_prefixes]
+        return compose_router_level_interfaces(
+            reports,
+            destination_variable=self.namer.name(self.namer.variable_prefix + "dst-ip"),
+        )
 
     def _validate_device_inventory(self) -> None:
         """Validate the authoritative hostname inventory used by stage 1."""
@@ -238,8 +277,19 @@ class RouterLevelSubspecAnalyzer:
         """Analyze every router for the configured target prefix."""
         if self.target_prefix is None:
             raise RuntimeError('Input data must be loaded before route analysis')
+        return self.build_report_for_prefix(self.target_prefix)
 
-        target_prefix = self.target_prefix
+    def build_report_for_prefix(
+        self, target_prefix: str
+    ) -> RouterLevelAnalysisReport:
+        """Analyze one destination region without changing the configured target.
+
+        Inputs must already be loaded or supplied as typed RIB tables. This builds
+        one report only; combining regions and proving joint coverage are separate
+        operations. All prefix-dependent analysis uses this explicit argument.
+        """
+        self._parse_ipv4_network(target_prefix, source=util_keyword.DST_IPS_FILE)
+        self._validate_device_inventory()
         verbose_info(
             self.verbose_flag,
             f'Step 2: Analyzing routes for target prefix: {target_prefix}',
@@ -640,7 +690,7 @@ class RouterLevelSubspecAnalyzer:
         )
         prefix_bounds = (
             self.constraint_builder.prefix_length_bounds(
-                device, self._maximum_target_prefix_length()
+                device, self._maximum_target_prefix_length(target_prefix)
             )
             if attributes.prefix_length is not None
             else ()
@@ -731,11 +781,10 @@ class RouterLevelSubspecAnalyzer:
             )
         return handler.analyze(self, device, selected_routes)
 
-    def _maximum_target_prefix_length(self) -> int:
-        if self.target_prefix is None:
-            raise RuntimeError('Input data must be loaded before route analysis')
-        return self._parse_ipv4_network(
-            self.target_prefix,
+    @classmethod
+    def _maximum_target_prefix_length(cls, target_prefix: str) -> int:
+        return cls._parse_ipv4_network(
+            target_prefix,
             source=util_keyword.DST_IPS_FILE,
         ).prefixlen
 
@@ -878,8 +927,12 @@ def _run_router_level_subspec(work_dir: Path, verbose_flag: bool) -> None:
         verbose_flag=verbose_flag,
     )
     router_level_analyzer.load_inputs()
-    report = router_level_analyzer.build_report()
-    write_router_level_analysis_report(router_level_analyzer.work_dir, report)
+    if len(router_level_analyzer.inputs.target_prefixes) == 1:
+        report = router_level_analyzer.build_report()
+        write_router_level_analysis_report(router_level_analyzer.work_dir, report)
+    else:
+        interfaces = router_level_analyzer.build_interfaces()
+        write_router_level_interfaces(router_level_analyzer.work_dir, interfaces)
 
 
 def main(args: Optional[Sequence[str]] = None) -> None:

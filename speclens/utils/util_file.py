@@ -10,6 +10,7 @@ from typing import (
     FrozenSet,
     Hashable,
     List,
+    Mapping,
     MutableMapping,
     Optional,
     Sequence,
@@ -32,6 +33,7 @@ from utils.util_data import (
     PeerTables,
     Route,
     RouterLevelAnalysisReport,
+    RouterLevelInterface,
     SubspecDirectoryLayout,
 )
 from utils.util_log import get_logger
@@ -1724,21 +1726,23 @@ def update_router_assume_guarantee_declarations(
 
 
 def load_target_dst_ip(work_dir: Path) -> Optional[str]:
-    """Load the first target entry from 0_dst_ips.txt when available."""
+    """Return a sole target for single-prefix normalization, never pick from a union."""
     target_file = work_dir / util_keyword.DST_IPS_FILE
     if not target_file.is_file():
         return None
 
     try:
-        with target_file.open("r", encoding="utf-8") as input_file:
-            target = input_file.readline().strip()
+        targets = load_target_prefixes(work_dir)
     except OSError as exc:
         logger.warning(f"Failed to read {target_file}: {exc}")
         return None
 
-    if target:
+    if len(targets) == 1:
+        target = targets[0]
         logger.info(f"Loaded target_dst_ip from {target_file}: {target}")
         return target
+    if len(targets) > 1:
+        logger.info("Multiple target regions: skip single-prefix normalization")
     return None
 
 
@@ -1896,6 +1900,30 @@ def write_consistency_summary(
         output_file = output_dir / util_keyword.CONSISTENCY_CHECK_FILE
     output_file.write_text("\n".join(lines), encoding="utf-8")
     return output_file
+
+
+def write_router_level_interfaces(
+    work_dir: Path,
+    interfaces: Mapping[str, RouterLevelInterface],
+) -> None:
+    """Write multi-region fragments under the existing per-router file names."""
+    from utils.util_router_interface import render_router_level_interface
+
+    if not interfaces:
+        raise ValueError("No router-level interfaces to write")
+    # Render before replacing existing output, so construction errors preserve it.
+    contents = {
+        assume_guarantee_file_name(router, satisfaction=satisfaction):
+            render_router_level_interface(interface, violation=not satisfaction)
+        for router, interface in sorted(interfaces.items())
+        for satisfaction in (True, False)
+    }
+    output_dir = work_dir / util_keyword.ROUTER_LEVEL_SUBSPEC_DIR
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+    output_dir.mkdir()
+    for name, content in contents.items():
+        write_text(output_dir / name, content)
 
 
 def write_router_level_analysis_report(
