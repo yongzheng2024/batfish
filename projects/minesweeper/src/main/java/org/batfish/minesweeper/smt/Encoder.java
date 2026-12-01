@@ -536,32 +536,90 @@ public class Encoder {
   /*
    * Initialize symbolic variables to represent link failures.
    */
+  private static String failureToken(String value) {
+    StringBuilder token = new StringBuilder();
+    for (byte b : value.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+      token.append(String.format("%02x", b & 0xff));
+    }
+    return token.toString();
+  }
+
   private void initFailedLinkVariables() {
-    // initialize all isNullPeer GraphEdge, i.e. GraphEdge.getPeer() == null
-    for (List<GraphEdge> edges : _graph.getEdgeMap().values()) {
-      for (GraphEdge ge : edges) {
-        if (ge.getPeer() == null) {
-          Interface i = ge.getStart();
-          String name = getId() + "_FAILED-EDGE_" + ge.getRouter() + "_" + i.getName();
-          ArithExpr var = getCtx().mkIntConst(name);
-          _symbolicFailures.getFailedEdgeLinks().put(ge, var);
-          _allVariables.put(var.toString(), var);
-        }
+    Map<String, Set<String>> circuits = new HashMap<>();
+    for (GraphEdge ge : _graph.getAllRealEdges()) {
+      if (ge.getPeer() != null) {
+        String pair =
+            ge.getRouter().compareTo(ge.getPeer()) < 0
+                ? ge.getRouter() + "\0" + ge.getPeer()
+                : ge.getPeer() + "\0" + ge.getRouter();
+        String a = SymbolicFailures.interfaceKey(ge.getRouter(), ge.getStart().getName());
+        String b = SymbolicFailures.interfaceKey(ge.getPeer(), ge.getEnd().getName());
+        circuits
+            .computeIfAbsent(pair, unused -> new HashSet<>())
+            .add(a.compareTo(b) < 0 ? a + "\0" + b : b + "\0" + a);
       }
     }
-
-    // initialize all neighbor node pair, recorded in Graph Map<String, Set<String>> _neighbors
-    for (Entry<String, Set<String>> entry : _graph.getNeighbors().entrySet()) {
-      String router = entry.getKey();
-      Set<String> peers = entry.getValue();
-      for (String peer : peers) {
-        // sort names for unique
-        String pair = (router.compareTo(peer) < 0 ? router + "_" + peer : peer + "_" + router);
-        String name = getId() + "_FAILED-EDGE_" + pair;
-        ArithExpr var = _ctx.mkIntConst(name);
-        _symbolicFailures.getFailedInternalLinks().put(router, peer, var);
+    // LAN attachment failures are shared by every adjacency on that interface. No DIS
+    // router is made a forwarding dependency: this is the converged LAN, after re-election.
+    for (GraphEdge ge : _graph.getAllRealEdges()) {
+      if (ge.isMultiAccess()) {
+        String key = SymbolicFailures.interfaceKey(ge.getRouter(), ge.getStart().getName());
+        ArithExpr var =
+            _symbolicFailures
+                .getInterfaceFailures()
+                .computeIfAbsent(
+                    key,
+                    unused ->
+                        getCtx().mkIntConst(getId() + "_FAILED-INTERFACE_" + failureToken(key)));
+        _symbolicFailures.getFailedEdgeLinks().put(ge, var);
         _allVariables.put(var.toString(), var);
       }
+    }
+    for (GraphEdge ge : _graph.getAllRealEdges()) {
+      if (ge.isNullEdge()) {
+        continue;
+      } // Discard is not a physical failure domain.
+      if (ge.getPeer() == null) {
+        ArithExpr var =
+            getCtx()
+                .mkIntConst(
+                    getId() + "_FAILED-EDGE_" + ge.getRouter() + "_" + ge.getStart().getName());
+        _symbolicFailures.getFailedEdgeLinks().put(ge, var);
+        _allVariables.put(var.toString(), var);
+        continue;
+      }
+      ArithExpr a = _symbolicFailures.getInterfaceFailure(ge.getRouter(), ge.getStart().getName());
+      ArithExpr b = _symbolicFailures.getInterfaceFailure(ge.getPeer(), ge.getEnd().getName());
+      if (a != null || b != null) {
+        _symbolicFailures
+            .getCircuitFailures()
+            .put(
+                ge,
+                getCtx()
+                    .mkAdd(a == null ? getCtx().mkInt(0) : a, b == null ? getCtx().mkInt(0) : b));
+        continue;
+      }
+      String pairKey =
+          ge.getRouter().compareTo(ge.getPeer()) < 0
+              ? ge.getRouter() + "\0" + ge.getPeer()
+              : ge.getPeer() + "\0" + ge.getRouter();
+      boolean parallel = circuits.get(pairKey).size() > 1;
+      String left =
+          failureToken(SymbolicFailures.interfaceKey(ge.getRouter(), ge.getStart().getName()));
+      String right =
+          failureToken(SymbolicFailures.interfaceKey(ge.getPeer(), ge.getEnd().getName()));
+      String label =
+          parallel
+              ? (left.compareTo(right) < 0 ? left + "__" + right : right + "__" + left)
+              : pairKey.replace('\0', '_');
+      ArithExpr var = getCtx().mkIntConst(getId() + "_FAILED-EDGE_" + label);
+      if (parallel) {
+        _symbolicFailures.getCircuitFailures().put(ge, var);
+        _symbolicFailures.getFailedEdgeLinks().put(ge, var);
+      } else {
+        _symbolicFailures.getFailedInternalLinks().put(ge.getRouter(), ge.getPeer(), var);
+      }
+      _allVariables.put(var.toString(), var);
     }
   }
 
@@ -1340,6 +1398,48 @@ public class Encoder {
           "Cannot encode a network that has a static route with a dynamic next hop");
     }
 
+    // BUGFIX: Export the existing terminal-port convention for SpecLens. A terminal connected
+    // interface counts as delivery even for its own IP; other local addresses are absorbed.
+    // This is structural metadata, not a forwarding result inferred from the SMT solution.
+    if (getId() == 0) {
+      try (PrintWriter ports =
+          new PrintWriter(new FileWriter(_outputDirectoryName + "/0_smt_destination_ports.txt"))) {
+        _destPorts.stream()
+            .map(edge -> edge.getRouter() + "," + edge.getStart().getName())
+            .sorted()
+            .forEach(ports::println);
+      } catch (IOException e) {
+        throw new BatfishException("Unable to export destination ports", e);
+      }
+    }
+
+    if (getId() == 0) {
+      // Physical adjacency metadata also resolves connected interfaces on shared LANs. Export
+      // addresses, not solved forwarding values: the tool derives destination-dependent choices.
+      try (PrintWriter hops =
+          new PrintWriter(new FileWriter(_outputDirectoryName + "/0_physical_next_hops.txt"))) {
+        for (List<GraphEdge> edges : getGraph().getEdgeMap().values()) {
+          for (GraphEdge edge : edges) {
+            if (!edge.isAbstract()
+                && edge.getPeer() != null
+                && !getGraph().isHost(edge.getPeer())
+                && getGraph().getOtherEnd().get(edge) != null
+                && edge.getEnd().getConcreteAddress() != null) {
+              hops.println(
+                  edge.getRouter()
+                      + "\t"
+                      + edge.getStart().getName()
+                      + "\t"
+                      + edge.getName()
+                      + "\t"
+                      + edge.getEnd().getConcreteAddress().getIp());
+            }
+          }
+        }
+      } catch (IOException e) {
+        throw new BatfishException("Unable to export physical next hops", e);
+      }
+    }
 
     SortedSet<String> overallBestAttrs = new TreeSet<>();
 
@@ -1742,13 +1842,28 @@ public class Encoder {
         enc.getCtx(), enc.getSolver(), configVarPrefix, true, communityValue, commsWdith);
   }
 
+  private IsisSpfEncoder _isisSpf;
+
+  IsisSpfEncoder getIsisSpf(EncoderSlice slice) {
+    if (_isisSpf == null) {
+      _isisSpf = new IsisSpfEncoder(slice);
+    }
+    return _isisSpf;
+  }
+
   private void initConfigurationConstants() {
+    IsisSpfEncoder.initCosts(_ctx, _solver, _allVariables, _graph);
     for (Map.Entry<String, Configuration> configEntry : _graph.getConfigurations().entrySet()) {
       String hostName = configEntry.getKey();
       Configuration config = configEntry.getValue();
+      IsisRedistributionPolicy isisExport = new IsisRedistributionPolicy(config);
 
       for (Map.Entry<String, RouteFilterList> routeFilterListEntry : config.getRouteFilterLists().entrySet()) {
         String routeFilterListName = routeFilterListEntry.getKey();
+        // Fixed IS-IS export dependencies stay concrete in every consumer, including BGP.
+        if (isisExport.filters.contains(routeFilterListName)) {
+          continue;
+        }
         RouteFilterList routeFilterList = routeFilterListEntry.getValue();
 
         // exclude other router filter list with configuration constants -> SMT symbolic variables
@@ -1792,7 +1907,7 @@ public class Encoder {
         RoutingPolicy routingPolicy = routingPolicyEntry.getValue();
 
         // exclude other routing policy with configuration constants -> SMT symbolic variables
-        if (policyName.contains("default")) {
+        if (policyName.contains("default") || isisExport.policies.contains(policyName)) {
           continue;
         }
 
@@ -1811,6 +1926,9 @@ public class Encoder {
       // TODO: implement prefixes trie-tree main function
       for (Map.Entry<String, RouteFilterList> routeFilterListEntry : config.getRouteFilterLists().entrySet()) {
         String routeFilterListName = routeFilterListEntry.getKey();
+        if (isisExport.filters.contains(routeFilterListName)) {
+          continue;
+        }
         RouteFilterList routeFilterList = routeFilterListEntry.getValue();
 
         // Build custom PrefixRuleTrie to store rule info

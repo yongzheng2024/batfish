@@ -284,6 +284,16 @@ class Optimizations {
               if (!conf.getDefaultVrf().getOspfProcesses().isEmpty()) {
                 protos.add(Protocol.OSPF);
               }
+              if (conf.getDefaultVrf().getIsisProcess() != null) {
+                if (conf.getDefaultVrf().getIsisProcess().getLevel1() != null) {
+                  protos.add(Protocol.ISIS_L1);
+                  protos.add(Protocol.ISIS_EL1);
+                }
+                if (conf.getDefaultVrf().getIsisProcess().getLevel2() != null) {
+                  protos.add(Protocol.ISIS_L2);
+                  protos.add(Protocol.ISIS_EL2);
+                }
+              }
               // TODO: re-evaluate this in the future
               // TODO: do we want to model BGP's impact on IGP in other slices?
               if (conf.getDefaultVrf().getBgpProcess() != null && _encoderSlice.isMainSlice()) {
@@ -407,7 +417,7 @@ class Optimizations {
               // Can be no peer-specific export, which includes dropping due to
               // the neighbor already being the root of the tree.
               for (Protocol proto : getProtocols().get(router)) {
-                if (proto.isConnected() || proto.isStatic()) {
+                if (proto.isConnected() || proto.isStatic() || proto.isIsis()) {
                   map.put(proto, noFailures && Optimizations.ENABLE_EXPORT_MERGE_OPTIMIZATION);
 
                 } else if (proto.isOspf()) {
@@ -484,7 +494,8 @@ class Optimizations {
                     && !_encoderSlice.getEncoder().modelsIbgp()
                     && !proto.isConnected()
                     && !proto.isStatic()
-                    && !proto.isOspf()) {
+                    && !proto.isOspf()
+                    && !proto.isIsis()) {
 
                   for (GraphEdge ge : _encoderSlice.getGraph().getEdgeMap().get(router)) {
 

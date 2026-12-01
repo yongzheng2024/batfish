@@ -75,6 +75,8 @@ class EncoderSlice {
 
   private SymbolicPacket _symbolicPacket;
 
+  private Map<String, Map<GraphEdge, BoolExpr>> _isisForwarding;
+
   private Map<GraphEdge, BoolExpr> _inboundAcls;
 
   private Map<GraphEdge, BoolExpr> _outboundAcls;
@@ -713,6 +715,10 @@ class EncoderSlice {
 
         importEnumMap.put(proto, importGraphEdgeMap);
         exportEnumMap.put(proto, exportGraphEdgeMap);
+        // IS-IS uses the LSDB/SPF, independently of the winning MAIN route.
+        if (proto.isIsis()) {
+          continue;
+        }
 
         for (GraphEdge e : edges) {
           if (getGraph().isEdgeUsed(conf, proto, e)) {
@@ -1035,7 +1041,7 @@ class EncoderSlice {
    * admin distance:      [0,2^8)
    * BGP med, local-pref: [0,2^32)
    * metric cost:         [0,2^8) if environment
-   * metric cost:         [0,2^16) otherwise
+   * metric cost:         [0,2^32) for IS-IS/overall, [0,2^16) for legacy protocols
    */
   private void addBoundConstraints() {
     ArithExpr upperBound4 = mkInt(1L << 4);
@@ -1060,6 +1066,8 @@ class EncoderSlice {
     add(mkGe(_symbolicPacket.getIcmpCode(), zero));
     add(mkLt(_symbolicPacket.getIcmpCode(), upperBound4));
 
+    boolean hasIsis =
+        getProtocols().values().stream().anyMatch(ps -> ps.stream().anyMatch(Protocol::isIsis));
     for (SymbolicRouteBV e : getAllSymbolicRecords()) {
       if (e.getRouterId() != null) {
         add(mkGe(e.getRouterId(), zero));
@@ -1082,7 +1090,9 @@ class EncoderSlice {
         if (e.isEnv()) {
           add(mkLt(e.getMetric(), upperBound8));
         }
-        add(mkLt(e.getMetric(), upperBound16));
+        // IS-IS wide path metrics exceed 16 bits. Overall records must hold them too.
+        boolean wideMetric = e.getProto().isIsis() || (e.getProto().isBest() && hasIsis);
+        add(mkLt(e.getMetric(), wideMetric ? upperBound32 : upperBound16));
       }
       if (e.getIgpMetric() != null) {
         add(mkGe(e.getIgpMetric(), zero));
@@ -1709,6 +1719,24 @@ class EncoderSlice {
       b = mkOr(bgpRankingBetter.get(bgpVar), b);
     }
 
+    if (proto.isIsis() && best.getProtocolHistory() != null) {
+      // At equal prefix/admin, L1 wins over L2 before metric (RFC 1195/5302).
+      if (proto.isIsisL1()) {
+        b =
+            mkAnd(
+                mkNot(
+                    mkOr(
+                        best.getProtocolHistory().checkIfValue(Protocol.ISIS_L2),
+                        best.getProtocolHistory().checkIfValue(Protocol.ISIS_EL2))),
+                b);
+      } else {
+        b =
+            mkOr(
+                best.getProtocolHistory().checkIfValue(Protocol.ISIS_L1),
+                best.getProtocolHistory().checkIfValue(Protocol.ISIS_EL1),
+                b);
+      }
+    }
     b = mkAnd(equalAd, b);
     b = mkOr(betterAd, b);
     b = mkAnd(equalLen, b);
@@ -1787,6 +1815,9 @@ class EncoderSlice {
       Configuration conf = entry.getValue();
 
       for (Protocol proto : getProtocols().get(router)) {
+        if (proto.isIsis()) {
+          continue;
+        }
         SymbolicRouteBV bestVars = _symbolicDecisions.getBestVars(_optimizations, router, proto);
         assert (bestVars != null);
 
@@ -1831,6 +1862,9 @@ class EncoderSlice {
       String router = entry.getKey();
       Configuration conf = entry.getValue();
       for (Protocol proto : getProtocols().get(router)) {
+        if (proto.isIsis()) {
+          continue;
+        }
         SymbolicRouteBV bestVars = _symbolicDecisions.getBestVars(_optimizations, router, proto);
         assert (bestVars != null);
         for (LogicalEdge e : collectAllImportLogicalEdges(router, conf, proto)) {
@@ -1854,20 +1888,26 @@ class EncoderSlice {
     for (Entry<String, Configuration> entry : getGraph().getConfigurations().entrySet()) {
       String router = entry.getKey();
       Configuration conf = entry.getValue();
-      boolean someEdge = false;
 
       SymbolicRouteBV best = _symbolicDecisions.getBestNeighbor().get(router);
       Map<GraphEdge, BoolExpr> cfExprs = new HashMap<>();
 
-      Set<GraphEdge> constrained = new HashSet<>();
-
       for (Protocol proto : getProtocols().get(router)) {
+        if (proto.isIsis()) {
+          SymbolicRouteBV route = _symbolicDecisions.getBestVars(_optimizations, router, proto);
+          BoolExpr selected =
+              mkAnd(route.getPermitted(), equal(conf, proto, best, route, null, true));
+          for (Map.Entry<GraphEdge, BoolExpr> hop :
+              _isisForwarding
+                  .getOrDefault(router + ":" + proto.name(), Collections.emptyMap())
+                  .entrySet()) {
+            BoolExpr sends = mkAnd(selected, hop.getValue());
+            cfExprs.merge(hop.getKey(), sends, this::mkOr);
+          }
+          continue;
+        }
 
         for (LogicalEdge e : collectAllImportLogicalEdges(router, conf, proto)) {
-
-          someEdge = true;
-          constrained.add(e.getEdge());
-
           SymbolicRouteBV vars = correctVars(e);
           BoolExpr choice = _symbolicDecisions.getChoiceVariables().get(router, proto, e);
           BoolExpr isBest = mkAnd(choice, equal(conf, proto, best, vars, e, false));
@@ -1907,52 +1947,15 @@ class EncoderSlice {
         }
       }
 
-      // For edges that are never used, we constraint them to not be forwarded out of
-      for (GraphEdge ge : getGraph().getEdgeMap().get(router)) {
-        if (!constrained.contains(ge)) {
-          BoolExpr cForward = _symbolicDecisions.getControlForwarding().get(router, ge);
-          assert (cForward != null);
-          _unusedCfwdWriter.println(cForward);
-          add(mkNot(cForward));
+      // Both message-based protocols and native SPF contribute to the same physical forwarding.
+      for (GraphEdge edge : getGraph().getEdgeMap().get(router)) {
+        BoolExpr decision = _symbolicDecisions.getControlForwarding().get(router, edge);
+        BoolExpr sends = cfExprs.get(edge);
+        if (sends == null) {
+          _unusedCfwdWriter.println(decision);
+          sends = mkFalse();
         }
-      }
-
-      // Handle the case that the router has no protocol running
-      if (!someEdge) {
-        for (GraphEdge ge : getGraph().getEdgeMap().get(router)) {
-          BoolExpr cForward = _symbolicDecisions.getControlForwarding().get(router, ge);
-          assert (cForward != null);
-          // TODO: write the unused control-forwarding to file
-          _unusedCfwdWriter.println(cForward);
-          add(mkNot(cForward));
-        }
-      } else {
-        // If no best route, then no forwarding
-        Map<Protocol, List<ArrayList<LogicalEdge>>> map =
-            _logicalGraph.getLogicalEdges().get(router);
-
-        Set<GraphEdge> seen = new HashSet<>();
-        for (List<ArrayList<LogicalEdge>> eList : map.values()) {
-          for (ArrayList<LogicalEdge> edges : eList) {
-            for (LogicalEdge le : edges) {
-              GraphEdge ge = le.getEdge();
-              if (seen.contains(ge)) {
-                continue;
-              }
-              seen.add(ge);
-              BoolExpr expr = cfExprs.get(ge);
-              BoolExpr cForward = _symbolicDecisions.getControlForwarding().get(router, ge);
-              assert (cForward != null);
-              if (expr != null) {
-                add(mkImplies(mkNot(expr), mkNot(cForward)));
-              } else {
-                // TODO: write the unused control-forwarding to file
-                _unusedCfwdWriter.println(cForward);
-                add(mkNot(cForward));
-              }
-            }
-          }
-        }
+        add(mkEq(decision, sends));
       }
     }
   }
@@ -2030,7 +2033,19 @@ class EncoderSlice {
           if (acl == null) {
             acl = mkTrue();
           }
-          BoolExpr notBlocked = mkAnd(fwd, acl);
+          // A connected LAN route survives loss of a peer attachment, but packets
+          // cannot cross that failed adjacency. A discard edge never transmits packets.
+          BoolExpr linkUp =
+              ge.isNullEdge()
+                  ? mkFalse()
+                  : mkAnd(
+                      mkEq(getSymbolicFailures().getFailedVariable(ge), mkInt(0)),
+                      mkEq(getSymbolicFailures().getFailedStartVariable(ge), mkInt(0)),
+                      getSymbolicFailures()
+                          .getFailedPeerVariable(ge)
+                          .map(v -> mkEq(v, mkInt(0)))
+                          .orElse(mkTrue()));
+          BoolExpr notBlocked = mkAnd(fwd, acl, linkUp);
           add(mkEq(notBlocked, dForward));
         }
       }
@@ -2073,6 +2088,10 @@ class EncoderSlice {
     // if (true) {
     if (vars.getIsUsed()) {
       if (proto.isConnected()) {
+        ArithExpr attachment = getSymbolicFailures().getInterfaceFailure(router, iface.getName());
+        if (attachment != null) {
+          notFailed = mkEq(attachment, mkInt(0));
+        }
         Prefix p = iface.getConcreteAddress().getPrefix();
         // IF
         //   interface active (ospf enabled if protocol is ospf) /\
@@ -2126,7 +2145,23 @@ class EncoderSlice {
         //   set the symbolicRoute's permitted to false
 
         BoolExpr acc = mkNot(vars.getPermitted());
-        for (StaticRoute sr : srs) {
+        List<StaticRoute> ordered = new ArrayList<>(srs);
+        ordered.sort(
+            java.util.Comparator.comparingInt((StaticRoute r) -> r.getNetwork().getPrefixLength())
+                .thenComparing(
+                    java.util.Comparator.comparingInt(StaticRoute::getAdministrativeCost)
+                        .reversed())
+                .thenComparing(
+                    java.util.Comparator.comparingLong((StaticRoute r) -> r.getMetric())
+                        .reversed()));
+        for (StaticRoute sr : ordered) {
+          // A LAN next-hop IP selects an adjacency, not every neighbor on the interface.
+          if (ge.isMultiAccess()
+              && !sr.getNextHopIp().equals(org.batfish.datamodel.Route.UNSET_ROUTE_NEXT_HOP_IP)
+              && !ge.getEnd().getAllConcreteAddresses().stream()
+                  .anyMatch(a -> a.getIp().equals(sr.getNextHopIp()))) {
+            continue;
+          }
           // FIXME: prefix should symbolic configuration
           Prefix p = sr.getNetwork();
           BoolExpr relevant =
@@ -2139,7 +2174,7 @@ class EncoderSlice {
           BoolExpr len = safeEq(vars.getPrefixLength(), mkInt(p.getPrefixLength()));
           BoolExpr ad = safeEq(vars.getAdminDist(), mkInt(sr.getAdministrativeCost()));
           BoolExpr lp = safeEq(vars.getLocalPref(), mkInt(0));
-          BoolExpr met = safeEq(vars.getMetric(), mkInt(0));
+          BoolExpr met = safeEq(vars.getMetric(), mkInt(sr.getMetric()));
           BoolExpr values = mkAnd(per, len, ad, lp, met);
           acc = mkIf(relevant, values, acc);
         }
@@ -2427,6 +2462,9 @@ class EncoderSlice {
       Configuration conf = entry.getValue();
 
       for (Protocol proto : getProtocols().get(router)) {
+        if (proto.isIsis()) {
+          continue;
+        }
         boolean hasEdge = false;
         boolean usedExport = false;
 
@@ -2617,6 +2655,7 @@ class EncoderSlice {
    * relevant constraints.
    */
   void computeEncoding() {
+    _isisForwarding = _encoder.getIsisSpf(this).encodeRoutes(this);
     addBoundConstraints();
     addCommunityConstraints();
     addTransferFunction();

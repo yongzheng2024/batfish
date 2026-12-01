@@ -23,6 +23,24 @@ class SymbolicFailures {
   private Map<GraphEdge, ArithExpr> _failedEdgeLinks;
 
   private Map<String, ArithExpr> _failedNodes;
+  private final Map<GraphEdge, ArithExpr> _circuitFailures = new HashMap<>();
+  private final Map<String, ArithExpr> _interfaceFailures = new HashMap<>();
+
+  Map<GraphEdge, ArithExpr> getCircuitFailures() {
+    return _circuitFailures;
+  }
+
+  Map<String, ArithExpr> getInterfaceFailures() {
+    return _interfaceFailures;
+  }
+
+  static String interfaceKey(String router, String iface) {
+    return router + "\0" + iface;
+  }
+
+  ArithExpr getInterfaceFailure(String router, String iface) {
+    return _interfaceFailures.get(interfaceKey(router, iface));
+  }
 
   SymbolicFailures(Context ctx) {
     _zero = ctx.mkInt(0);
@@ -45,8 +63,11 @@ class SymbolicFailures {
 
   @Nullable
   ArithExpr getFailedVariable(GraphEdge ge) {
-    if (ge.isAbstract()) {
+    if (ge.isAbstract() || ge.isNullEdge()) {
       return _zero;
+    }
+    if (_circuitFailures.containsKey(ge)) {
+      return _circuitFailures.get(ge);
     }
     if (ge.getPeer() == null) {
       return _failedEdgeLinks.get(ge);

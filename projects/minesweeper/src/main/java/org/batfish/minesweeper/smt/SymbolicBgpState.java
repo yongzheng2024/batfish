@@ -16,8 +16,9 @@ import java.util.Map;
  * The existing configurable Minesweeper ranking is retained; this does not implement all of
  * Batfish's BGP tie breakers (for example, cluster-list length).
  *
- * <p>NEXT_HOP is an IPv4 address. Resolution uses the default-VRF OSPF/static/connected slices;
- * recursive resolution through BGP, other VRFs, and non-IP next-hop types are outside this model.
+ * <p>NEXT_HOP is an IPv4 address. Resolution uses the default-VRF IS-IS/OSPF/static/connected
+ * slices; recursive resolution through BGP, other VRFs, and non-IP next-hop types are outside this
+ * model.
  */
 final class SymbolicBgpState {
   private BitVecExpr _nextHop;

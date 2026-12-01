@@ -363,6 +363,9 @@ public class Graph {
     if (proto.isConnected()) {
       return null;
     }
+    if (proto.isIsis()) {
+      return null; // Native SPF; export-policy support is validated separately.
+    }
     throw new BatfishException("TODO: findCommonRoutingPolicy for " + proto.name());
   }
 
@@ -389,6 +392,18 @@ public class Graph {
    */
   public static Set<Prefix> getOriginatedNetworks(Configuration conf, Protocol proto) {
     Set<Prefix> acc = new HashSet<>();
+
+    if (proto.isIsis()) {
+      for (Interface iface : conf.getAllInterfaces(Configuration.DEFAULT_VRF_NAME).values()) {
+        if (iface.getActive()
+            && iface.getIsis() != null
+            && (proto.isIsisL1() ? iface.getIsis().getLevel1() : iface.getIsis().getLevel2())
+                != null) {
+          iface.getAllConcreteAddresses().forEach(address -> acc.add(address.getPrefix()));
+        }
+      }
+      return acc;
+    }
 
     // collect interface ip prefix address in all OSPF areas
     if (proto.isOspf()) {
@@ -520,25 +535,26 @@ public class Graph {
           graphEdges.add(ge);
         }
         if (!neighborIfaces.isEmpty()) {
-          boolean hasMultipleEnds = (neighborIfaces.size() > 2);
-          if (hasMultipleEnds) {
-            GraphEdge ge = new GraphEdge(i1, null, router, null, false, false);
-            graphEdges.add(ge);
-          } else {
-            for (NodeInterfacePair neighborIface : neighborIfaces) {
-              // Weird inference behavior from Batfish here with a self-loop
-              if (router.equals(neighborIface.getHostname())) {
-                GraphEdge ge = new GraphEdge(i1, null, router, null, false, false);
-                graphEdges.add(ge);
-              }
-              Interface i2 = ifaceMap.get(neighborIface);
-              String neighbor = neighborIface.getHostname();
-              GraphEdge ge1 = new GraphEdge(i1, i2, router, neighbor, false, false);
-              GraphEdge ge2 = new GraphEdge(i2, i1, neighbor, router, false, false);
-              _otherEnd.put(ge1, ge2);
-              graphEdges.add(ge1);
-              neighs.add(neighbor);
+          // Keep real neighbors on a LAN. Collapsing a shared segment to a null peer
+          // destroys its adjacencies and cannot represent per-neighbor forwarding.
+          for (NodeInterfacePair neighborIface : neighborIfaces) {
+            if (router.equals(neighborIface.getHostname())
+                || !ifaceMap.containsKey(neighborIface)) {
+              continue;
             }
+            Interface i2 = ifaceMap.get(neighborIface);
+            String neighbor = neighborIface.getHostname();
+            GraphEdge ge1 = new GraphEdge(i1, i2, router, neighbor, false, false);
+            GraphEdge ge2 = new GraphEdge(i2, i1, neighbor, router, false, false);
+            ge1.setMultiAccess(
+                neighborIfaces.size() > 1
+                    || (i1.getIsis() != null && !i1.getIsis().getPointToPoint()));
+            ge2.setMultiAccess(
+                topology.getNeighbors(neighborIface).size() > 1
+                    || (i2.getIsis() != null && !i2.getIsis().getPointToPoint()));
+            _otherEnd.put(ge1, ge2);
+            graphEdges.add(ge1);
+            neighs.add(neighbor);
           }
         }
       }

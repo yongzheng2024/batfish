@@ -3,9 +3,9 @@ package org.batfish.minesweeper.smt;
 import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BitVecExpr;
 import com.microsoft.z3.BoolExpr;
-import com.microsoft.z3.IntNum;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Expr;
+import com.microsoft.z3.IntNum;
 import com.microsoft.z3.Model;
 import java.io.PrintWriter;
 import java.util.ArrayList;
@@ -44,7 +44,6 @@ import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.StaticRoute;
 import org.batfish.datamodel.answers.AnswerElement;
 import org.batfish.datamodel.questions.smt.EnvironmentType;
-import org.batfish.minesweeper.CommunityVar;
 import org.batfish.minesweeper.Graph;
 import org.batfish.minesweeper.GraphEdge;
 import org.batfish.minesweeper.Protocol;
@@ -85,6 +84,8 @@ public class PropertyChecker {
 
   private Set<GraphEdge> findFinalInterfaces(Graph g, PathRegexes p) {
     Set<GraphEdge> edges = new HashSet<>(PatternUtils.findMatchingEdges(g, p));
+    // A discard interface is an implementation detail of a static route, never delivery.
+    edges.removeIf(GraphEdge::isNullEdge);
     return edges;
   }
 

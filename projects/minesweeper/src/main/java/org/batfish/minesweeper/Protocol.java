@@ -17,7 +17,11 @@ public class Protocol {
     OSPF,
     BGP,
     CONNECTED,
-    STATIC
+    STATIC,
+    ISIS_L1,
+    ISIS_L2,
+    ISIS_EL1,
+    ISIS_EL2
   }
 
   private Type _type;
@@ -34,6 +38,14 @@ public class Protocol {
 
   public static final Protocol CONNECTED = new Protocol(Type.CONNECTED);
 
+  public static final Protocol ISIS_L1 = new Protocol(Type.ISIS_L1);
+
+  public static final Protocol ISIS_L2 = new Protocol(Type.ISIS_L2);
+
+  public static final Protocol ISIS_EL1 = new Protocol(Type.ISIS_EL1);
+
+  public static final Protocol ISIS_EL2 = new Protocol(Type.ISIS_EL2);
+
   public static final Protocol BEST = new Protocol(Type.BEST);
 
   @Nullable
@@ -48,6 +60,14 @@ public class Protocol {
         return Protocol.BGP;
       case OSPF:
         return Protocol.OSPF;
+      case ISIS_EL1:
+        return Protocol.ISIS_EL1;
+      case ISIS_EL2:
+        return Protocol.ISIS_EL2;
+      case ISIS_L1:
+        return Protocol.ISIS_L1;
+      case ISIS_L2:
+        return Protocol.ISIS_L2;
       default:
         return null;
     }
@@ -59,6 +79,14 @@ public class Protocol {
         return RoutingProtocol.BGP;
       case OSPF:
         return RoutingProtocol.OSPF;
+      case ISIS_EL1:
+        return RoutingProtocol.ISIS_EL1;
+      case ISIS_EL2:
+        return RoutingProtocol.ISIS_EL2;
+      case ISIS_L1:
+        return RoutingProtocol.ISIS_L1;
+      case ISIS_L2:
+        return RoutingProtocol.ISIS_L2;
       case CONNECTED:
         return RoutingProtocol.CONNECTED;
       case STATIC:
@@ -74,6 +102,21 @@ public class Protocol {
 
   public boolean isOspf() {
     return _type == Type.OSPF;
+  }
+
+  public boolean isIsis() {
+    return _type == Type.ISIS_L1
+        || _type == Type.ISIS_L2
+        || _type == Type.ISIS_EL1
+        || _type == Type.ISIS_EL2;
+  }
+
+  public boolean isIsisL1() {
+    return _type == Type.ISIS_L1 || _type == Type.ISIS_EL1;
+  }
+
+  public boolean isIsisExternal() {
+    return _type == Type.ISIS_EL1 || _type == Type.ISIS_EL2;
   }
 
   public boolean isConnected() {

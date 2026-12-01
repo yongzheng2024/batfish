@@ -142,7 +142,12 @@ public abstract class SymbolicRouteBase {
     boolean hasOspf = slice.getProtocols().get(router).contains(Protocol.OSPF);
     boolean hasBgp = slice.getProtocols().get(router).contains(Protocol.BGP);
     boolean multipleProtos = slice.getProtocols().get(router).size() > 1;
-    boolean modelAd = !_isEnv && ((_isBestOverall && multipleProtos) || opts.getKeepAdminDist());
+    boolean modelAd =
+        !_isEnv
+            && ((_isBestOverall
+                    && (multipleProtos
+                        || slice.getProtocols().get(router).contains(Protocol.STATIC)))
+                || opts.getKeepAdminDist());
     boolean modelIbgp = slice.isMainSlice() && opts.getNeedBgpInternal().contains(router);
     boolean modelLp =
         slice.isMainSlice()
@@ -186,9 +191,10 @@ public abstract class SymbolicRouteBase {
       _ospfType = null;
 
     } else if (proto.isStatic()) {
-      _metric = null;
+      // Static preference and metric are configured per route, not protocol constants.
+      _metric = ctx.mkIntConst(_name + "_metric");
       _localPref = null;
-      _adminDist = null;
+      _adminDist = ctx.mkIntConst(_name + "_adminDist");
       _med = null;
       _bgpInternal = null;
       _ospfArea = null;
@@ -217,6 +223,11 @@ public abstract class SymbolicRouteBase {
       if (opts.getKeepOspfType()) {
         _ospfType = new SymbolicOspfType(slice, _name + "_ospfType");
       }
+    }
+
+    if (proto.isIsis()) {
+      _metric = ctx.mkIntConst(_name + "_metric");
+      _adminDist = modelAd ? ctx.mkIntConst(_name + "_adminDist") : null;
     }
 
     boolean bestAndNeedId =

@@ -41,6 +41,8 @@ public class GraphEdge {
   // the default configuration is false
   private boolean _isNullEdge;
 
+  private boolean _multiAccess;
+
   @JsonCreator
   public GraphEdge(
       @JsonProperty(START_VAR) Interface start,
@@ -60,7 +62,26 @@ public class GraphEdge {
   /** Stable encoding label; overlay sessions override this instead of inventing an interface. */
   @JsonIgnore
   public String getName() {
-    return _start.getName();
+    return !_multiAccess
+        ? _start.getName()
+        : _start.getName() + "@" + hex(_peer) + "@" + hex(_end.getName());
+  }
+
+  @JsonIgnore
+  public boolean isMultiAccess() {
+    return _multiAccess;
+  }
+
+  public void setMultiAccess(boolean multiAccess) {
+    _multiAccess = multiAccess;
+  }
+
+  private static String hex(String value) {
+    StringBuilder result = new StringBuilder();
+    for (byte b : value.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+      result.append(String.format("%02x", b & 0xff));
+    }
+    return result.toString();
   }
 
   @JsonProperty(START_VAR)

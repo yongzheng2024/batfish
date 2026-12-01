@@ -264,9 +264,22 @@ public class IbgpEncodingTest {
   }
 
   private void exportSpecLens(boolean overlay, boolean ospfUnderlay) throws Exception {
+    exportSpecLens(overlay, ospfUnderlay, false);
+  }
+
+  @Test
+  public void exportIsisUnderlayForSpecLens() throws Exception {
+    exportSpecLens(true, false, true);
+  }
+
+  private void exportSpecLens(boolean overlay, boolean ospfUnderlay, boolean isisUnderlay)
+      throws Exception {
     SortedMap<String, Configuration> configs = network(true, false, null);
     if (ospfUnderlay) {
       configureOspfUnderlay(configs);
+    }
+    if (isisUnderlay) {
+      configureIsisUnderlay(configs);
     }
     if (!overlay) {
       configs.remove("b");
@@ -284,6 +297,8 @@ public class IbgpEncodingTest {
     Path output = exportDir == null ? folder.newFolder().toPath() : Paths.get(exportDir);
     if (!overlay) {
       output = output.resolve("legacy");
+    } else if (isisUnderlay) {
+      output = output.resolve("isis");
     } else if (ospfUnderlay) {
       output = output.resolve("ospf");
     }
@@ -702,6 +717,56 @@ public class IbgpEncodingTest {
     SortedMap<String, Configuration> configs = network(true, false, null);
     configureOspfUnderlay(configs);
     compare(configs, A, "ca");
+  }
+
+  @Test
+  public void igpCostResolvesNextHopAtReceiverOverIsis() throws Exception {
+    SortedMap<String, Configuration> configs = network(true, false, null);
+    configureIsisUnderlay(configs);
+    compare(configs, A, "ca");
+  }
+
+  private void configureIsisUnderlay(SortedMap<String, Configuration> configs) {
+    int id = 1;
+    for (String router : ImmutableList.of("a", "b", "c")) {
+      Configuration c = configs.get(router);
+      c.getDefaultVrf().setStaticRoutes(ImmutableSortedSet.of());
+      org.batfish.datamodel.isis.IsisProcess.builder()
+          .setVrf(c.getDefaultVrf())
+          .setNetAddress(
+              new org.batfish.datamodel.IsoAddress(
+                  String.format("49.0001.0000.0000.%04d.00", id++)))
+          .setLevel2(
+              org.batfish.datamodel.isis.IsisLevelSettings.builder()
+                  .setWideMetricsOnly(true)
+                  .build())
+          .build();
+      c.getAllInterfaces()
+          .values()
+          .forEach(
+              iface -> {
+                if (iface.getName().equals("external")) {
+                  return;
+                }
+                String name = iface.getName();
+                long cost =
+                    name.equals("ac") || name.equals("ca")
+                        ? 7
+                        : name.equals("ab") || name.equals("ba") ? 3 : 11;
+                iface.setIsis(
+                    org.batfish.datamodel.isis.IsisInterfaceSettings.builder()
+                        .setPointToPoint(true)
+                        .setLevel2(
+                            org.batfish.datamodel.isis.IsisInterfaceLevelSettings.builder()
+                                .setCost(cost)
+                                .setMode(
+                                    name.equals("Loopback0")
+                                        ? org.batfish.datamodel.isis.IsisInterfaceMode.PASSIVE
+                                        : org.batfish.datamodel.isis.IsisInterfaceMode.ACTIVE)
+                                .build())
+                        .build());
+              });
+    }
   }
 
   private void configureOspfUnderlay(SortedMap<String, Configuration> configs) {

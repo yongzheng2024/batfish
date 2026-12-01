@@ -5,9 +5,9 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSortedSet;
 import com.microsoft.z3.ArithExpr;
-import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.BitVecExpr;
 import com.microsoft.z3.BitVecNum;
+import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Expr;
 import com.microsoft.z3.Model;
 import java.util.ArrayList;
@@ -21,7 +21,7 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import org.apache.commons.lang3.StringUtils;
-import org.batfish.datamodel.AclLine;
+import org.batfish.common.BatfishException;
 import org.batfish.datamodel.AsPath;
 import org.batfish.datamodel.AsSet;
 import org.batfish.datamodel.BgpActivePeerConfig;
@@ -49,7 +49,6 @@ import org.batfish.minesweeper.answers.FlowHistory;
 import org.batfish.minesweeper.answers.FlowTrace;
 import org.batfish.minesweeper.answers.FlowTraceHop;
 import org.batfish.minesweeper.utils.Tuple;
-import org.batfish.common.BatfishException;
 
 class CounterExample {
 
@@ -404,11 +403,34 @@ class CounterExample {
         } else if (isTrue(controlExpr)) {
           // dataForwardingExpr is False but controlExpr is True
           hops.add(buildFlowTraceHop(graphEdge, route));
+          if (graphEdge.isNullEdge()) {
+            return new Tuple<>(
+                flow, new FlowTrace(FlowDisposition.NULL_ROUTED, hops, "NULL_ROUTED"));
+          }
+          SymbolicFailures failures = encoder.getSymbolicFailures();
+          boolean failed =
+              intVal(failures.getFailedVariable(graphEdge)) != 0
+                  || intVal(failures.getFailedStartVariable(graphEdge)) != 0
+                  || failures
+                      .getFailedPeerVariable(graphEdge)
+                      .map(v -> intVal(v) != 0)
+                      .orElse(false);
+          if (failed) {
+            return new Tuple<>(
+                flow,
+                new FlowTrace(
+                    FlowDisposition.NEIGHBOR_UNREACHABLE,
+                    hops,
+                    "NEIGHBOR_UNREACHABLE (failed circuit or endpoint)"));
+          }
           Interface interf = graphEdge.getStart();
           IpAccessList acl = interf.getOutgoingFilter();
           FilterResult filterResult = acl.filter(flow, null, ImmutableMap.of(), ImmutableMap.of());
-          AclLine line = acl.getLines().get(filterResult.getMatchLine());
-          String note = String.format("DENIED_OUT{%s}{%s}", acl.getName(), line.getName());
+          String line =
+              filterResult.getMatchLine() == null
+                  ? "default deny"
+                  : acl.getLines().get(filterResult.getMatchLine()).getName();
+          String note = String.format("DENIED_OUT{%s}{%s}", acl.getName(), line);
           FlowTrace flowTrace = new FlowTrace(FlowDisposition.DENIED_OUT, hops, note);
           return new Tuple<>(flow, flowTrace);
         }
