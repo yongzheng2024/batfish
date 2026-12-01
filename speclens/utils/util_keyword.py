@@ -19,6 +19,7 @@ DST_IPS_FILE                        = "0_all_dst_ips.txt"
 MODEL_IGP_FILE                      = "0_all_model_igp.txt"
 
 HISTORY_ENUMS_FILE                  = "0_smt_history_enums.txt"
+CLUSTER_INDEXES_FILE                = "0_smt_cluster_indexes.txt"
 COMMUNITY_INDEXES_FILE              = "0_smt_community_indexes.txt"
 OVERALL_ATTRIBUTES_FILE             = "0_smt_overall_attributes.txt"
 CONTROLFWD_IGNORES_FILE             = "0_smt_controlfwd_ignores.txt"
@@ -108,6 +109,10 @@ ATTR_HISTORY                        = "history"
 ATTR_BGP_INTERNAL                   = "bgpInternal"
 ATTR_CLIENT_ID                      = "clientId"
 ATTR_IGP_METRIC                     = "igpMetric"
+ATTR_NEXT_HOP                       = "nextHop"
+ATTR_ORIGINATOR                     = "originator"
+ATTR_CLUSTERS                       = "clusters"
+ATTR_RECEIVED_FROM_CLIENT           = "receivedFromClient"
 ATTR_COMMUNITY                      = "community"
 
 SMT_ZERO_TOKEN                      = "0"
@@ -173,6 +178,10 @@ OVERALL_BEST_ATTRIBUTES = frozenset(
         ATTR_BGP_INTERNAL,
         ATTR_CLIENT_ID,
         ATTR_IGP_METRIC,
+        ATTR_NEXT_HOP,
+        ATTR_ORIGINATOR,
+        ATTR_CLUSTERS,
+        ATTR_RECEIVED_FROM_CLIENT,
         ATTR_COMMUNITY,
     }
 )
@@ -181,7 +190,9 @@ OVERALL_BEST_ATTRIBUTES_BY_PROTOCOL = {
     PROTOCOL_EBGP: {
         ATTR_PREFIX_LENGTH  : True,
         ATTR_ADMIN_DIST     : True,
+        ATTR_LOCAL_PREF     : True,
         ATTR_METRIC         : True,
+        ATTR_MED            : True,
         ATTR_HISTORY        : True,
         ATTR_COMMUNITY      : True,
         ATTR_OSPF_AREA      : False,

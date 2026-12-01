@@ -1,0 +1,33 @@
+{
+  "properties": [
+    {
+      "description": "iBGP public reachability (study task 1/3)",
+      "type": "reachability",
+      "ingressNodeRegex": "r3",
+      "finalNodeRegex": "isp1",
+      "dstIps": [
+        "198.51.100.0/24"
+      ]
+    },
+    {
+      "description": "iBGP private-prefix isolation (study task 2)",
+      "type": "reachability",
+      "ingressNodeRegex": "r3",
+      "finalNodeRegex": "isp1",
+      "dstIps": [
+        "192.168.128.0/24"
+      ],
+      "negate": true
+    },
+    {
+      "description": "iBGP no-transit (study task 4)",
+      "type": "reachability",
+      "ingressNodeRegex": "isp2",
+      "finalNodeRegex": "isp1",
+      "dstIps": [
+        "198.51.100.0/24"
+      ],
+      "negate": true
+    }
+  ]
+}

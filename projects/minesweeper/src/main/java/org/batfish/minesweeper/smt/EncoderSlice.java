@@ -23,6 +23,7 @@ import java.util.TreeSet;
 import javax.annotation.Nullable;
 import org.batfish.common.BatfishException;
 import org.batfish.datamodel.BgpActivePeerConfig;
+import org.batfish.datamodel.BgpProcess;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.HeaderSpace;
 import org.batfish.datamodel.Interface;
@@ -399,7 +400,9 @@ class EncoderSlice {
     for (ArrayList<LogicalEdge> es : les) {
       for (LogicalEdge le : es) {
         // Skip loopback interfaces
-        if (le.getEdge().getStart().getName().startsWith("Loopback")) {
+        if (!proto.isConnected()
+            && !le.getEdge().isAbstract()
+            && le.getEdge().getStart().getName().startsWith("Loopback")) {
           continue;
         }
 
@@ -604,7 +607,7 @@ class EncoderSlice {
       String router = entry.getKey();
       List<GraphEdge> edges = entry.getValue();
       for (GraphEdge edge : edges) {
-        String iface = edge.getStart().getName();
+        String iface = edge.getName();
         String cName =
             _encoder.getId() + "_" + _sliceName + "CONTROL-FORWARDING_" + router + "_" + iface;
         BoolExpr cForward = getCtx().mkBoolConst(cName);
@@ -719,7 +722,7 @@ class EncoderSlice {
             exportGraphEdgeMap.put(e, exportEdgeList);
 
             for (int len = 0; len <= BITS; len++) {
-              String ifaceName = e.getStart().getName();
+              String ifaceName = e.getName();
 
               if (!proto.isConnected() && !proto.isStatic()) {
                 // If we use a single set of export variables, then make sure
@@ -731,7 +734,12 @@ class EncoderSlice {
                     String name =
                         String.format(
                             "%d_%s%s_%s_%s_%s",
-                            _encoder.getId(), _sliceName, router, proto.name(), "SINGLE-EXPORT", "");
+                            _encoder.getId(),
+                            _sliceName,
+                            router,
+                            proto.name(),
+                            "SINGLE-EXPORT",
+                            "");
                     ev1 =
                         new SymbolicRouteBV(
                             this, name, router, proto, _optimizations, null, e.isAbstract());
@@ -936,7 +944,12 @@ class EncoderSlice {
                     String name =
                         String.format(
                             "%d_%s%s_%s_%s_%s",
-                            _encoder.getId(), _sliceName, router, proto.name(), "EXPORT", ifaceName);
+                            _encoder.getId(),
+                            _sliceName,
+                            router,
+                            proto.name(),
+                            "EXPORT",
+                            ifaceName);
                     SymbolicRouteBV vars =
                         new SymbolicRouteBV(
                             this, name, router, proto, _optimizations, null, ge.isAbstract());
@@ -1323,6 +1336,71 @@ class EncoderSlice {
     return equalId;
   }
 
+  private BoolExpr equalBgpState(SymbolicRouteBV best, SymbolicRouteBV candidate) {
+    SymbolicBgpState state = best.getBgpState();
+    if (state == null) {
+      return mkTrue();
+    }
+    return candidate.getBgpState() == null
+        ? state.isDefault(getCtx())
+        : state.equalTo(getCtx(), candidate.getBgpState());
+  }
+
+  private BoolExpr bgpExportAllowed(SymbolicRouteBV route, GraphEdge edge) {
+    SymbolicBgpState state = route.getBgpState();
+    if (!edge.isAbstract() || state == null) {
+      return mkTrue();
+    }
+    BgpActivePeerConfig peer = getGraph().getIbgpNeighbors().get(edge);
+    boolean toClient = peer.getIpv4UnicastAddressFamily().getRouteReflectorClient();
+    BoolExpr internal = route.getBgpInternal() == null ? mkFalse() : route.getBgpInternal();
+    BoolExpr allowed =
+        SymbolicBgpState.canExport(getCtx(), internal, state.getReceivedFromClient(), toClient);
+    Configuration remote = getGraph().getConfigurations().get(edge.getPeer());
+    BgpProcess process = remote.getDefaultVrf().getBgpProcess();
+    // Batfish rejects advertisements sent back to their originator, and reflection loops.
+    BoolExpr originatorLoop =
+        mkEq(state.getOriginator(), getCtx().mkBV(process.getRouterId().asLong(), 32));
+    BitVecExpr clusters = state.getClusters();
+    if (peer.getClusterId() != null) {
+      clusters =
+          getCtx()
+              .mkBVOR(clusters, _encoder.clusterMask(Collections.singleton(peer.getClusterId())));
+    }
+    BoolExpr clusterLoop =
+        mkNot(
+            mkEq(
+                getCtx().mkBVAND(clusters, _encoder.clusterMask(process.getClusterIds())),
+                getCtx().mkBV(0, _encoder.getClusterWidth())));
+    return mkAnd(allowed, mkNot(originatorLoop), mkNot(mkAnd(internal, clusterLoop)));
+  }
+
+  BoolExpr nextHopResolved(String router, BitVecExpr nextHop) {
+    BoolExpr result = mkFalse();
+    for (Entry<Ip, EncoderSlice> entry : _encoder.getNextHopSlices().entrySet()) {
+      SymbolicRouteBV route = entry.getValue().getSymbolicDecisions().getBestNeighbor().get(router);
+      result =
+          mkOr(
+              result,
+              mkAnd(
+                  mkEq(nextHop, getCtx().mkBV(entry.getKey().asLong(), 32)), route.getPermitted()));
+    }
+    return result;
+  }
+
+  ArithExpr nextHopIgpMetric(String router, BitVecExpr nextHop) {
+    ArithExpr result = mkInt(0);
+    for (Entry<Ip, EncoderSlice> entry : _encoder.getNextHopSlices().entrySet()) {
+      SymbolicRouteBV route = entry.getValue().getSymbolicDecisions().getBestNeighbor().get(router);
+      result =
+          mkIf(
+              mkEq(nextHop, getCtx().mkBV(entry.getKey().asLong(), 32)),
+              route.getMetric() == null ? mkInt(0) : route.getMetric(),
+              result);
+    }
+    return result;
+  }
+
   private BoolExpr equalCommunities(SymbolicRouteBV best, SymbolicRouteBV vars) {
     // BoolExpr acc = null;
     // for (Map.Entry<CommunityVar, BoolExpr> entry : best.getCommunities().entrySet()) {
@@ -1405,6 +1483,13 @@ class EncoderSlice {
     equalCommunities = (compareCommunities ? equalCommunities(best, vars) : mkTrue());
 
     if (best.getName().contains("OVERALL_BEST")) {
+      if (best.getBgpState() != null) {
+        SymbolicBgpState state = best.getBgpState();
+        _overallBestAttrs.add(state.getNextHop().toString());
+        _overallBestAttrs.add(state.getOriginator().toString());
+        _overallBestAttrs.add(state.getClusters().toString());
+        _overallBestAttrs.add(state.getReceivedFromClient().toString());
+      }
       if (!equalLen.isTrue()) {
         _overallBestAttrs.add(best.getPrefixLength().toString());
       }
@@ -1447,6 +1532,7 @@ class EncoderSlice {
     }
 
     return mkAnd(
+        compareCommunities ? equalBgpState(best, vars) : mkTrue(),
         equalLen,
         equalAd,
         equalLp,
@@ -1912,41 +1998,27 @@ class EncoderSlice {
           assert (cForward != null);
           assert (dForward != null);
 
-          // for each abstract control edge,
-          // if that edge is on and its neighbor slices has next hop forwarding
-          // out the current edge ge, the we use ge.
-          for (GraphEdge ge2 : getGraph().getEdgeMap().get(router)) {
-            if (ge2.isAbstract()) {
-              BoolExpr ctrlFwd = getSymbolicDecisions().getControlForwarding().get(router, ge2);
-              Graph.BgpSendType st = getGraph().peerType(ge2);
-              // If Route reflectors, then next hop based on ID
-              if (st == Graph.BgpSendType.TO_RR) {
-                SymbolicRouteBV record = getSymbolicDecisions().getBestNeighbor().get(router);
-                // adjust for iBGP in main slice
-                BoolExpr acc = mkFalse();
-                if (isMainSlice()) {
-                  for (Entry<String, Integer> entry2 : getGraph().getOriginatorId().entrySet()) {
-                    String r = entry2.getKey();
-                    Integer id = entry2.getValue();
-                    EncoderSlice s = _encoder.getSlice(r);
-                    // Make sure
-                    if (otherSliceHasEdge(s, router, ge)) {
-                      BoolExpr outEdge =
-                          s.getSymbolicDecisions().getDataForwarding().get(router, ge);
-                      acc = mkOr(acc, mkAnd(record.getClientId().checkIfValue(id), outEdge));
-                    }
-                  }
-                }
-                fwd = mkOr(fwd, mkAnd(ctrlFwd, acc));
-
-              } else {
-                // Otherwise, we know the next hop statically
-                // adjust for iBGP in main slice
-                if (isMainSlice()) {
-                  EncoderSlice s = _encoder.getSlice(ge2.getPeer());
-                  if (otherSliceHasEdge(s, router, ge)) {
-                    BoolExpr outEdge = s.getSymbolicDecisions().getDataForwarding().get(router, ge);
-                    fwd = mkOr(fwd, mkAnd(ctrlFwd, outEdge));
+          if (isMainSlice()) {
+            SymbolicRouteBV best = getSymbolicDecisions().getBestNeighbor().get(router);
+            for (GraphEdge session : getGraph().getEdgeMap().get(router)) {
+              if (session.isAbstract() && best.getBgpState() != null) {
+                BoolExpr selected =
+                    getSymbolicDecisions().getControlForwarding().get(router, session);
+                // Resolve the route's actual NEXT_HOP over underlay links, independent of the
+                // peer that sent the advertisement. ACLs apply once, to the original packet.
+                for (Entry<Ip, EncoderSlice> resolution : _encoder.getNextHopSlices().entrySet()) {
+                  BoolExpr out =
+                      resolution
+                          .getValue()
+                          .getSymbolicDecisions()
+                          .getControlForwarding()
+                          .get(router, ge);
+                  if (out != null) {
+                    BoolExpr matches =
+                        mkEq(
+                            best.getBgpState().getNextHop(),
+                            getCtx().mkBV(resolution.getKey().asLong(), 32));
+                    fwd = mkOr(fwd, mkAnd(selected, matches, out));
                   }
                 }
               }
@@ -2084,87 +2156,14 @@ class EncoderSlice {
           // if protocol is ospf, and check the status (enabled) of specific interface's ospf
           BoolExpr active = interfaceActive(iface, proto);
 
-          // Handle iBGP by checking reachability to the next hop to send messages
-          // TODO: Please check RFC documents? (IBGP peer, EBGP peer, route reflector, ...)
-          // FIXME: Check the isNonClient and Graph.BgpSendType.TO_EBGP or ... TO_NONCLIENT.
-          //        more like the TO_EBGP according to the _encoder.getSliceReachability()
-          boolean isNonClient =
-              (proto.isBgp()) && (getGraph().peerType(ge) != Graph.BgpSendType.TO_EBGP);
-          boolean isClient =
-              (proto.isBgp()) && (getGraph().peerType(ge) == Graph.BgpSendType.TO_RR);
-
-          BoolExpr receiveMessage;
-          String currentRouter = ge.getRouter();
-          String peerRouter = ge.getPeer();
-
-          if (_encoder.getModelIgp() && isNonClient) {
-            // Lookup reachability based on peer next-hop
-            /* EncoderSlice peerSlice = _encoder.getSlice(peerRouter);
-            BoolExpr srcPort = mkEq(peerSlice.getSymbolicPacket().getSrcPort(), mkInt(179));
-            BoolExpr srcIp = mkEq(peerSlice.getSymbolicPacket().getSrcIp(), mkInt(0));
-            BoolExpr tcpAck = mkEq(peerSlice.getSymbolicPacket().getTcpAck(), mkFalse());
-            BoolExpr tcpCwr = mkEq(peerSlice.getSymbolicPacket().getTcpCwr(), mkFalse());
-            BoolExpr tcpEce = mkEq(peerSlice.getSymbolicPacket().getTcpEce(), mkFalse());
-            BoolExpr tcpFin = mkEq(peerSlice.getSymbolicPacket().getTcpFin(), mkFalse());
-            BoolExpr tcpPsh = mkEq(peerSlice.getSymbolicPacket().getTcpPsh(), mkFalse());
-            BoolExpr tcpRst = mkEq(peerSlice.getSymbolicPacket().getTcpRst(), mkFalse());
-            BoolExpr tcpSyn = mkEq(peerSlice.getSymbolicPacket().getTcpSyn(), mkFalse());
-            BoolExpr tcpUrg = mkEq(peerSlice.getSymbolicPacket().getTcpUrg(), mkFalse());
-            BoolExpr icmpCode = mkEq(peerSlice.getSymbolicPacket().getIcmpCode(), mkInt(0));
-            BoolExpr icmpType = mkEq(peerSlice.getSymbolicPacket().getIcmpType(), mkInt(0));
-            BoolExpr all =
-                mkAnd(srcPort, srcIp, tcpAck,
-                    tcpCwr, tcpEce, tcpFin, tcpPsh, tcpRst, tcpSyn, tcpUrg, icmpCode, icmpType);
-            receiveMessage = mkImplies(all, receiveMessage); */
-
-            // iBGP peer reachability
-            receiveMessage = _encoder.getSliceReachability().get(currentRouter).get(peerRouter);
-
-          } else if (_encoder.getModelIgp() && isClient) {
-            // Lookup reachability based on client id tag to find next hop
-            BoolExpr acc = mkTrue();
-
-            for (Map.Entry<String, Integer> entry : getGraph().getOriginatorId().entrySet()) {
-              String r = entry.getKey();
-              Integer id = entry.getValue();
-
-              if (!r.equals(currentRouter)) {
-                /* EncoderSlice peerSlice = _encoder.getSlice(r);
-                BoolExpr srcPort = mkEq(peerSlice.getSymbolicPacket().getSrcPort(), mkInt(179));
-                BoolExpr srcIp = mkEq(peerSlice.getSymbolicPacket().getSrcIp(), mkInt(0));
-                BoolExpr tcpAck = mkEq(peerSlice.getSymbolicPacket().getTcpAck(), mkFalse());
-                BoolExpr tcpCwr = mkEq(peerSlice.getSymbolicPacket().getTcpCwr(), mkFalse());
-                BoolExpr tcpEce = mkEq(peerSlice.getSymbolicPacket().getTcpEce(), mkFalse());
-                BoolExpr tcpFin = mkEq(peerSlice.getSymbolicPacket().getTcpFin(), mkFalse());
-                BoolExpr tcpPsh = mkEq(peerSlice.getSymbolicPacket().getTcpPsh(), mkFalse());
-                BoolExpr tcpRst = mkEq(peerSlice.getSymbolicPacket().getTcpRst(), mkFalse());
-                BoolExpr tcpSyn = mkEq(peerSlice.getSymbolicPacket().getTcpSyn(), mkFalse());
-                BoolExpr tcpUrg = mkEq(peerSlice.getSymbolicPacket().getTcpUrg(), mkFalse());
-                BoolExpr icmpCode = mkEq(peerSlice.getSymbolicPacket().getIcmpCode(), mkInt(0));
-                BoolExpr icmpType = mkEq(peerSlice.getSymbolicPacket().getIcmpType(), mkInt(0));
-                BoolExpr all =
-                    mkAnd(srcPort, srcIp, tcpAck,
-                        tcpCwr, tcpEce, tcpFin, tcpPsh, tcpRst, tcpSyn, tcpUrg, icmpCode, icmpType);
-                reach = mkImplies(all, reach); */
-
-                // TODO: I have not understand the following code.
-                //       annotated by yongzheng on 20250404
-                BoolExpr reach = _encoder.getSliceReachability().get(currentRouter).get(r);
-                acc = mkAnd(acc, mkImplies(varsOther.getClientId().checkIfValue(id), reach));
-              }
-            }
-            receiveMessage = acc;
-
-          } else {
-            // Just check if the link is failed
-            receiveMessage = notFailed;
-          }
+          BoolExpr receiveMessage =
+              proto.isBgp() && ge.isAbstract() ? _encoder.sessionUp(ge) : notFailed;
 
           // Take into account BGP loop prevention
           // The path length will prevent any isolated loops
           // TODO: I have not understand the relevant code about BGP loop prevention.
           BoolExpr loop = mkFalse();
-          if (proto.isBgp() && ge.getPeer() != null) {
+          if (proto.isBgp() && !ge.isAbstract() && ge.getPeer() != null) {
             String peer = ge.getPeer();
             GraphEdge gePeer = getGraph().getOtherEnd().get(ge);
             loop = getSymbolicDecisions().getControlForwarding().get(peer, gePeer);
@@ -2286,32 +2285,12 @@ class EncoderSlice {
         BoolExpr val = mkNot(vars.getPermitted());
         BoolExpr active = interfaceActive(iface, proto);
 
-        // Apply BGP export policy and cost based on peer type
-        // (1) EBGP --> ALL
-        // (2) CLIENT --> ALL
-        // (3) NONCLIENT --> EBGP, CLIENT
-        boolean isNonClientEdge =
-            proto.isBgp() && getGraph().peerType(ge) != Graph.BgpSendType.TO_EBGP;
-        boolean isClientEdge =
-            proto.isBgp() && getGraph().peerType(ge) == Graph.BgpSendType.TO_CLIENT;
-
-        boolean isInternalExport =
-            varsOther.isBest() && _optimizations.getNeedBgpInternal().contains(router);
-        BoolExpr doExport = mkTrue();
-        if (isInternalExport && proto.isBgp() && isNonClientEdge) {
-          if (isClientEdge) {
-            cost = 0;
-          } else {
-            // Lookup if we learned from iBGP, and if so, don't export the route
-            SymbolicRouteBV other = getBestNeighborPerProtocol(router, proto);
-            assert other != null;
-            assert other.getBgpInternal() != null;
-            if (other.getBgpInternal() != null) {
-              doExport = mkNot(other.getBgpInternal());
-              cost = 0;
-            }
-          }
+        // The overlay does not add an AS hop. Reflection depends on the selected route's
+        // received-from relationship, not just whether the outgoing neighbor is internal.
+        if (proto.isBgp() && ge.isAbstract()) {
+          cost = 0;
         }
+        BoolExpr doExport = proto.isBgp() ? bgpExportAllowed(varsOther, ge) : mkTrue();
 
         BoolExpr acc;
         RoutingPolicy pol = getGraph().findExportRoutingPolicy(router, proto, e.getEdge());
@@ -2464,7 +2443,9 @@ class EncoderSlice {
             }
 
             // Skip loopback interfaces
-            if (e.getEdge().getStart().getName().startsWith("Loopback")) {
+            if (!proto.isConnected()
+                && !e.getEdge().isAbstract()
+                && e.getEdge().getStart().getName().startsWith("Loopback")) {
               continue;
             }
 
@@ -2552,6 +2533,9 @@ class EncoderSlice {
     for (SymbolicRouteBV vars : getAllSymbolicRecords()) {
 
       BoolExpr notPermitted = mkNot(vars.getPermitted());
+      if (vars.getBgpState() != null) {
+        add(mkImplies(notPermitted, vars.getBgpState().isDefault(getCtx())));
+      }
       ArithExpr zero = mkInt(0);
 
       if (vars.getAdminDist() != null) {

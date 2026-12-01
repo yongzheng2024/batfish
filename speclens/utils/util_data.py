@@ -74,6 +74,10 @@ class BgpRoute:
     local_pref: Optional[int] = None
     med: Optional[int] = None
     weight: Optional[int] = None
+    received_from: Optional[str] = None
+    originator: Optional[str] = None
+    clusters: Optional[Tuple[int, ...]] = None
+    received_from_client: Optional[bool] = None
 
     @property
     def aspath_length(self) -> int:
@@ -117,7 +121,11 @@ class PeerTables:
 
 @dataclass
 class BgpPeerTables(PeerTables):
-    """Directed BGP peer interfaces and session AS metadata."""
+    """Directed BGP control-edge identifiers and session AS metadata.
+
+    eBGP uses interface names; iBGP overlays use BGP-SESSION identifiers.
+    The inherited field name remains compatible with older export files.
+    """
 
     autonomous_systems: Dict[PeerKey, Set[Tuple[int, int]]] = field(
         default_factory=dict
@@ -184,11 +192,12 @@ class RouteAttributes:
     history: Optional[str] = None
     communities: Mapping[str, str] = field(default_factory=dict)
     negated_community_constraint: Optional[str] = None
+    bgp_state: Mapping[str, Union[int, str, bool]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class ControlForwardingState:
-    """Expected forwarding interfaces for one router and target prefix."""
+    """Expected control edges (interfaces or sessions) for a target prefix."""
 
     considered_interfaces: Tuple[str, ...]
     active_interfaces: FrozenSet[str]

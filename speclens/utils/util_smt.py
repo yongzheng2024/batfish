@@ -86,6 +86,7 @@ def _combine_smt_expressions(
 def _route_attribute_values(
     attributes: RouteAttributes,
 ) -> Iterable[Tuple[str, object]]:
+    yield from attributes.bgp_state.items()
     for attribute, field_name in _ROUTE_ATTRIBUTE_FIELDS:
         value = getattr(attributes, field_name)
         if value is not None:

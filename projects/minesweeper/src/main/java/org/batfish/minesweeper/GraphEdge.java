@@ -1,6 +1,7 @@
 package org.batfish.minesweeper;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Objects;
 import javax.annotation.Nullable;
@@ -54,6 +55,12 @@ public class GraphEdge {
     _peer = (end == null ? null : peer);
     _isAbstract = isAbstract;
     _isNullEdge = isNullEdge;
+  }
+
+  /** Stable encoding label; overlay sessions override this instead of inventing an interface. */
+  @JsonIgnore
+  public String getName() {
+    return _start.getName();
   }
 
   @JsonProperty(START_VAR)

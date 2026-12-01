@@ -65,7 +65,6 @@ import org.batfish.datamodel.routing_policy.expr.PrefixSetExpr;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.minesweeper.CommunityVar.Type;
 import org.batfish.minesweeper.bdd.CommunityVarConverter;
-import org.batfish.minesweeper.smt.Encoder;
 import org.batfish.minesweeper.collections.Table2;
 import org.batfish.minesweeper.communities.RoutePolicyStatementVarCollector;
 
@@ -292,7 +291,7 @@ public class Graph {
     // initialize _originatorId for Route Reflector
     // initialize _routeReflectorParent and _routeReflectorClients for Route Reflector
     // RR router, EBGP neighbor, IBGP client neighbor, IBGP non-client neighbor
-    // create relevant iBGP abstract interface in GraphEdge for _allEdges, _edgeMap and _otherEnd
+    // Add overlay BGP sessions between real interface endpoints; no synthetic interfaces.
     initIbgpNeighbors();
     // initialize _areaIds for OSPF
     initAreaIds();
@@ -693,17 +692,12 @@ public class Graph {
     }
   }
 
-  /*
-   * Create a new "fake" interface to correspond to an abstract
-   * iBGP control plane edge in the network.
-   */
-  private Interface createIbgpInterface(BgpActivePeerConfig n, String peer) {
-    Interface iface = Interface.builder().setName("iBGP-" + peer).build();
-    iface.setActive(true);
-    // TODO is this valid.
-    iface.setAddress(ConcreteInterfaceAddress.create(n.getPeerAddress(), Prefix.MAX_PREFIX_LENGTH));
-    iface.setBandwidth(0.);
-    return iface;
+  @Nullable
+  private Interface sessionInterface(String router, Ip ip) {
+    return _configurations.get(router).getAllInterfaces().values().stream()
+        .filter(i -> i.getAllConcreteAddresses().stream().anyMatch(a -> a.getIp().equals(ip)))
+        .findFirst()
+        .orElse(null);
   }
 
   // TODO: very inefficient
@@ -720,17 +714,21 @@ public class Graph {
 
     neighbors.forEach(
         (r1, r2, n1) -> {
-          Interface iface1 = createIbgpInterface(n1, r2);
-
           BgpActivePeerConfig n2 = neighbors.get(r2, r1);
-
-          GraphEdge ge;
-          if (n2 != null) {
-            Interface iface2 = createIbgpInterface(n2, r1);
-            ge = new GraphEdge(iface1, iface2, r1, r2, true, false);
-          } else {
-            ge = new GraphEdge(iface1, null, r1, null, true, false);
+          Interface iface1 = sessionInterface(r1, n1.getLocalIp());
+          Interface iface2 = n2 == null ? null : sessionInterface(r2, n2.getLocalIp());
+          // A session requires matching ASes, reciprocal IPv4 configuration, and real endpoints.
+          if (n2 == null
+              || iface1 == null
+              || iface2 == null
+              || !n1.getLocalAs().equals(n2.getLocalAs())
+              || n1.getIpv4UnicastAddressFamily() == null
+              || n2.getIpv4UnicastAddressFamily() == null
+              || !n1.getLocalIp().equals(n2.getPeerAddress())
+              || !n2.getLocalIp().equals(n1.getPeerAddress())) {
+            return;
           }
+          GraphEdge ge = new BgpSession(iface1, iface2, r1, r2, n1);
 
           _allEdges.add(ge);
           _ibgpNeighbors.put(ge, n1);
@@ -1314,8 +1312,8 @@ public class Graph {
       return false;
     }
 
-    // Exclude abstract iBGP edges from all protocols except BGP
-    if (iface.getName().startsWith("iBGP-")) {
+    // Overlay sessions only exchange BGP, even when their endpoints are loopbacks.
+    if (ge.isAbstract()) {
       return proto.isBgp();
     }
 
@@ -1358,7 +1356,7 @@ public class Graph {
    * Check if a graph edge is a loopback address
    */
   public boolean isLoopback(GraphEdge ge) {
-    return ge.getStart().isLoopback();
+    return !ge.isAbstract() && ge.getStart().isLoopback();
   }
 
   /*

@@ -2,6 +2,7 @@
 """Build protocol-specific route attributes from dynamic OVERALL_BEST fields."""
 
 from dataclasses import dataclass
+from ipaddress import IPv4Address
 from typing import (
     Dict,
     Iterable,
@@ -9,6 +10,7 @@ from typing import (
     Mapping,
     Optional,
     Protocol,
+    Sequence,
     Set,
     Tuple,
     Union,
@@ -49,6 +51,8 @@ class RouteAttributeContext(Protocol):
     def get_history_value(self, device: str, protocol: str) -> Optional[str]: ...
 
     def get_overall_attributes(self, device: str) -> Set[str]: ...
+
+    def get_cluster_indexes(self) -> Tuple[int, Dict[int, int]]: ...
 
     def generate_community_variables(
         self,
@@ -219,6 +223,83 @@ class _AttributeResolver:
         )
 
 
+def _bgp_state(
+    context: RouteAttributeContext,
+    device: str,
+    protocol: RouteProtocol,
+    bgp_routes: Sequence[BgpRoute] = (),
+) -> Dict[str, Union[int, str, bool]]:
+    """Pin exported BGP boundary state to simulation, including reflection history."""
+    used = context.get_overall_attributes(device)
+    fields = {
+        util_keyword.ATTR_NEXT_HOP,
+        util_keyword.ATTR_ORIGINATOR,
+        util_keyword.ATTR_CLUSTERS,
+        util_keyword.ATTR_RECEIVED_FROM_CLIENT,
+    }
+    requested = fields & used
+    if not requested:
+        return {}
+    internal = protocol is RouteProtocol.IBGP
+    bgp = protocol in (RouteProtocol.IBGP, RouteProtocol.EBGP)
+    state = {}
+    if util_keyword.ATTR_BGP_INTERNAL in used:
+        state[util_keyword.ATTR_BGP_INTERNAL] = internal
+    width, indexes = (
+        context.get_cluster_indexes() if "clusters" in requested else (1, {})
+    )
+    for attribute in sorted(requested):
+        values = []
+        if not bgp:
+            values = [False if attribute == "receivedFromClient" else 0]
+        else:
+            for route in bgp_routes:
+                if attribute == "nextHop":
+                    values.append(int(IPv4Address(route.next_hop)))
+                elif not internal:
+                    values.append(False if attribute == "receivedFromClient" else 0)
+                elif attribute == "originator":
+                    if route.originator is None:
+                        raise ValueError(
+                            f"Missing Originator for iBGP route on '{device}'; "
+                            "regenerate simulation outputs"
+                        )
+                    values.append(int(IPv4Address(route.originator)))
+                elif attribute == "receivedFromClient":
+                    if route.received_from_client is None:
+                        raise ValueError(
+                            f"Missing FromClient for iBGP route on '{device}'; "
+                            "regenerate simulation outputs"
+                        )
+                    values.append(route.received_from_client)
+                else:
+                    if route.clusters is None:
+                        raise ValueError(
+                            f"Missing Clusters for iBGP route on '{device}'; "
+                            "regenerate simulation outputs"
+                        )
+                    unknown = set(route.clusters) - indexes.keys()
+                    if unknown:
+                        raise ValueError(
+                            f"Unknown cluster IDs for '{device}': {sorted(unknown)}"
+                        )
+                    values.append(sum(1 << indexes[c] for c in set(route.clusters)))
+        value = _unique_value(
+            values,
+            device=device,
+            protocol=protocol,
+            attribute=attribute,
+            source_file=util_keyword.BGP_ROUTES_FILE,
+        )
+        if value is None:
+            raise ValueError(f"Missing {attribute} for '{device}'")
+        state[attribute] = (
+            value if attribute == "receivedFromClient"
+            else f"(_ bv{value} {width if attribute == 'clusters' else 32})"
+        )
+    return state
+
+
 @dataclass(frozen=True)
 class DefaultRouteAttributeHandler:
     """Construct dynamic static/connected attributes using symbolic defaults."""
@@ -237,6 +318,7 @@ class DefaultRouteAttributeHandler:
         route = routes[0]
         communities, negated_community = resolver.communities(routes)
         return RouteAttributes(
+            bgp_state=_bgp_state(context, device, self.protocol),
             protocol=self.protocol,
             permitted=True,
             prefix_length=resolver.resolve(
@@ -315,6 +397,7 @@ class BgpRouteAttributeHandler:
             else util_keyword.HISTORY_KEY_BGP
         )
         return RouteAttributes(
+            bgp_state=_bgp_state(context, device, self.protocol, bgp_routes),
             protocol=self.protocol,
             permitted=True,
             prefix_length=resolver.resolve(
@@ -468,6 +551,7 @@ class OspfRouteAttributeHandler:
 
         communities, negated_community = resolver.communities(routes)
         return RouteAttributes(
+            bgp_state=_bgp_state(context, device, protocol),
             protocol=protocol,
             permitted=True,
             prefix_length=resolver.resolve(

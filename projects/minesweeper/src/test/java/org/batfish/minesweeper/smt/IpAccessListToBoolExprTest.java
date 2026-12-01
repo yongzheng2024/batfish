@@ -4,9 +4,13 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.junit.Assert.assertThat;
 
 import com.google.common.collect.ImmutableList;
+import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
+import com.microsoft.z3.Solver;
+import com.microsoft.z3.Status;
 import org.batfish.datamodel.EmptyIpSpace;
 import org.batfish.datamodel.HeaderSpace;
+import org.batfish.datamodel.SubRange;
 import org.batfish.datamodel.UniverseIpSpace;
 import org.batfish.datamodel.acl.AndMatchExpr;
 import org.batfish.datamodel.acl.FalseExpr;
@@ -94,5 +98,24 @@ public class IpAccessListToBoolExprTest {
   @Test
   public void testTrueMatchExpr() {
     assertThat(IP_ACCESS_LIST_TO_BOOL_EXPR.visit(TrueExpr.INSTANCE), equalTo(CONTEXT.mkTrue()));
+  }
+
+  @Test
+  public void testSourcePortAndExcludedSourcePort() {
+    HeaderSpace hs =
+        HeaderSpace.builder()
+            .setSrcPorts(ImmutableList.of(new SubRange(1024, 65535)))
+            .setNotSrcPorts(ImmutableList.of(SubRange.singleton(2000)))
+            .build();
+    BoolExpr expr = IP_ACCESS_LIST_TO_BOOL_EXPR.visit(new MatchHeaderSpace(hs));
+    Solver solver = CONTEXT.mkSolver();
+    solver.add(expr, CONTEXT.mkEq(PKT.getSrcPort(), CONTEXT.mkInt(1024)));
+    assertThat(solver.check(), equalTo(Status.SATISFIABLE));
+    solver.reset();
+    solver.add(expr, CONTEXT.mkEq(PKT.getSrcPort(), CONTEXT.mkInt(2000)));
+    assertThat(solver.check(), equalTo(Status.UNSATISFIABLE));
+    solver.reset();
+    solver.add(expr, CONTEXT.mkEq(PKT.getSrcPort(), CONTEXT.mkInt(179)));
+    assertThat(solver.check(), equalTo(Status.UNSATISFIABLE));
   }
 }

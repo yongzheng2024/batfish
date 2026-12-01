@@ -20,14 +20,21 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.batfish.common.BatfishException;
 import org.batfish.datamodel.*;
+import org.batfish.datamodel.BgpActivePeerConfig;
+import org.batfish.datamodel.Ip;
+import org.batfish.datamodel.bgp.AddressFamilyCapabilities;
+import org.batfish.datamodel.bgp.community.ExtendedCommunity;
+import org.batfish.datamodel.bgp.community.StandardCommunity;
 import org.batfish.datamodel.ospf.OspfMetricType;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.communities.MatchCommunities;
+import org.batfish.datamodel.routing_policy.communities.SetCommunities;
 import org.batfish.datamodel.routing_policy.expr.AsPathListExpr;
+import org.batfish.datamodel.routing_policy.expr.BgpPeerAddressNextHop;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
 import org.batfish.datamodel.routing_policy.expr.CommunitySetExpr;
-import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
 import org.batfish.datamodel.routing_policy.expr.Conjunction;
 import org.batfish.datamodel.routing_policy.expr.ConjunctionChain;
 import org.batfish.datamodel.routing_policy.expr.DecrementLocalPreference;
@@ -38,7 +45,9 @@ import org.batfish.datamodel.routing_policy.expr.FirstMatchChain;
 import org.batfish.datamodel.routing_policy.expr.IncrementLocalPreference;
 import org.batfish.datamodel.routing_policy.expr.IncrementMetric;
 import org.batfish.datamodel.routing_policy.expr.IntExpr;
+import org.batfish.datamodel.routing_policy.expr.IpNextHop;
 import org.batfish.datamodel.routing_policy.expr.LiteralAsList;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
 import org.batfish.datamodel.routing_policy.expr.LiteralInt;
 import org.batfish.datamodel.routing_policy.expr.LiteralLong;
 import org.batfish.datamodel.routing_policy.expr.LongExpr;
@@ -52,8 +61,11 @@ import org.batfish.datamodel.routing_policy.expr.MatchProtocol;
 import org.batfish.datamodel.routing_policy.expr.MultipliedAs;
 import org.batfish.datamodel.routing_policy.expr.NamedCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.NamedPrefixSet;
+import org.batfish.datamodel.routing_policy.expr.NextHopExpr;
 import org.batfish.datamodel.routing_policy.expr.Not;
 import org.batfish.datamodel.routing_policy.expr.PrefixSetExpr;
+import org.batfish.datamodel.routing_policy.expr.SelfNextHop;
+import org.batfish.datamodel.routing_policy.expr.UnchangedNextHop;
 import org.batfish.datamodel.routing_policy.expr.WithEnvironmentExpr;
 import org.batfish.datamodel.routing_policy.statement.AddCommunity;
 import org.batfish.datamodel.routing_policy.statement.DeleteCommunity;
@@ -68,8 +80,6 @@ import org.batfish.datamodel.routing_policy.statement.SetOrigin;
 import org.batfish.datamodel.routing_policy.statement.SetOspfMetricType;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements.StaticStatement;
-import org.batfish.datamodel.routing_policy.communities.MatchCommunities;
-import org.batfish.datamodel.routing_policy.communities.SetCommunities;
 import org.batfish.minesweeper.CommunityVar;
 import org.batfish.minesweeper.CommunityVar.Type;
 import org.batfish.minesweeper.Graph;
@@ -727,7 +737,8 @@ class TransferSSA {
       //   throw new BatfishException("configCommunities: " +
       //       stmtName + " enable SMT variable but line enable flag is null");
       // }
-      BitVecExpr newX = createBitVecVariableWith(curP, "COMMUNITIES", _commsIndex.size(), commsBvNew);
+      BitVecExpr newX =
+          createBitVecVariableWith(curP, "COMMUNITIES", _commsIndex.size(), commsBvNew);
       BitVecExpr oldX = curP.getData().getCommunitiesBitVec();
       x = newX;
       // NOTE: symbolic encoding for the line enable
@@ -885,13 +896,15 @@ class TransferSSA {
         pCur.debug("MatchProtocol(" + rp.protocolName() + "): false");
         return fromExpr(_enc.mkFalse());
       }
-      if (_other.getProtocolHistory() == null) {
-        BoolExpr protoMatch = _enc.mkBool(proto.equals(_proto));
-        pCur.debug("MatchProtocol(" + rp.protocolName() + "): " + protoMatch);
-        return fromExpr(protoMatch);
+      BoolExpr protoMatch =
+          _other.getProtocolHistory() == null
+              ? _enc.mkBool(proto.equals(_proto))
+              : _other.getProtocolHistory().checkIfValue(proto);
+      if (rp == RoutingProtocol.BGP || rp == RoutingProtocol.IBGP) {
+        BoolExpr internal = sourceIsInternal();
+        protoMatch =
+            _enc.mkAnd(protoMatch, rp == RoutingProtocol.IBGP ? internal : _enc.mkNot(internal));
       }
-      BoolExpr protoMatch = _other.getProtocolHistory().checkIfValue(proto);
-      pCur.debug("MatchProtocol(" + rp.protocolName() + "): " + protoMatch);
       return fromExpr(protoMatch);
     }
 
@@ -935,16 +948,7 @@ class TransferSSA {
     } else if (expr instanceof MatchCommunitySet) {
       pCur.debug("MatchCommunitySet");
       MatchCommunitySet mcs = (MatchCommunitySet) expr;
-      if (!mcs.getEnableSmtVariable()) {
-        return fromExpr(matchCommunitySet(_conf, mcs.getExpr(), pCur.getData()));
-      } else {
-        BoolExpr x = matchCommunitySet(_conf, mcs.getExpr(), pCur.getData());
-        return fromExpr(x);
-        // NOTE: symbolic encoding for the line enable
-        // BoolExpr lineEnable = mcs.getConfigLineEnable();
-        // x = _enc.mkIf(lineEnable, x, _enc.mkTrue());
-        // return fromExpr(x);
-      }
+      return fromExpr(matchCommunitySet(_conf, mcs.getExpr(), communityMatchInput(pCur)));
 
     } else if (expr instanceof BooleanExprs.StaticBooleanExpr) {
       BooleanExprs.StaticBooleanExpr b = (BooleanExprs.StaticBooleanExpr) expr;
@@ -1105,20 +1109,46 @@ class TransferSSA {
     }
   }
 
-  /*
-   * Determine if BGP communities should be
-   * sent to/from the neighboring BGP peer.
-   */
-  private boolean sendCommunity() {
-    if (_proto.isBgp()) {
-      if (!_isExport) {
-        return true;
-      }
-      BgpPeerConfig n = getBgpNeighbor();
-      return n.getIpv4UnicastAddressFamily().getAddressFamilyCapabilities().getSendCommunity();
-    } else {
-      return false;
+  /** Match the input route on Cisco, and the output builder on Juniper, as in Environment. */
+  private SymbolicRouteBV communityMatchInput(TransferParam<SymbolicRouteBV> p) {
+    switch (_conf.getConfigurationFormat()) {
+      case JUNIPER:
+      case JUNIPER_SWITCH:
+      case FLAT_JUNIPER:
+        return p.getData();
+      default:
+        return _other;
     }
+  }
+
+  /** Apply Batfish's pre-export community filtering before policy writes to the output. */
+  private void initializeBgpCommunities(TransferParam<SymbolicRouteBV> p) {
+    BitVecExpr input = p.getData().getCommunitiesBitVec();
+    if (!_proto.isBgp() || !_isExport || input == null) {
+      return;
+    }
+    AddressFamilyCapabilities capabilities =
+        getBgpNeighbor().getIpv4UnicastAddressFamily().getAddressFamilyCapabilities();
+    Set<CommunityVar> retained = new HashSet<>();
+    for (CommunityVar community : _commsIndex.keySet()) {
+      if (community.getLiteralValue() instanceof ExtendedCommunity) {
+        if (capabilities.getSendExtendedCommunity()) {
+          retained.add(community);
+        }
+      } else if (community.getLiteralValue() instanceof StandardCommunity
+          || community.getType() == Type.OTHER) {
+        // OTHER represents the standard-community regex remainder in this encoding.
+        if (capabilities.getSendCommunity()) {
+          retained.add(community);
+        }
+      }
+    }
+    p.getData()
+        .setCommunitiesBitVec(
+            _enc.getCtx()
+                .mkBVAND(
+                    input,
+                    SymbolicRouteBV.communitiesMask(_enc.getCtx(), _commsIndex, retained)));
   }
 
   /*
@@ -1158,43 +1188,14 @@ class TransferSSA {
       area = _enc.safeEqEnum(_current.getOspfArea(), _iface.getOspfAreaName());
     }
 
-    // Set the IGP metric accordingly
+    // Resolve NEXT_HOP from the receiving router's RIB, not from the sender's session IP.
     BoolExpr igpMet = _enc.mkTrue();
-    boolean isNonClient =
-        _graphEdge.isAbstract()
-            && (_enc.getGraph().peerType(_graphEdge) != Graph.BgpSendType.TO_EBGP);
-    boolean isClient =
-        _graphEdge.isAbstract()
-            && (_enc.getGraph().peerType(_graphEdge) == Graph.BgpSendType.TO_RR);
-
-    if (_graphEdge.isAbstract() && _current.getIgpMetric() != null) {
-      String router = _graphEdge.getRouter();
-      String peer = _graphEdge.getPeer();
-
-      // Case where it is a non client, we lookup the next-hop
-      if (isNonClient) {
-        EncoderSlice s = _enc.getEncoder().getSlice(peer);
-        SymbolicRouteBV r = s.getSymbolicDecisions().getBestNeighbor().get(router);
-        igpMet = _enc.mkEq(_current.getIgpMetric(), r.getMetric());
-      }
-
-      // Case where it is a client, next-hop depends on the clientId tag we added
-      if (isClient) {
-        BoolExpr acc = _enc.mkTrue();
-        for (Map.Entry<String, Integer> entry : _enc.getGraph().getOriginatorId().entrySet()) {
-          String r = entry.getKey();
-          Integer clientId = entry.getValue();
-          if (!r.equals(router)) {
-            EncoderSlice s = _enc.getEncoder().getSlice(r);
-            SymbolicRouteBV record = s.getSymbolicDecisions().getBestNeighbor().get(r);
-            BoolExpr eq = _enc.mkEq(_current.getIgpMetric(), record.getMetric());
-            acc =
-                _enc.mkAnd(
-                    acc, _enc.mkImplies(p.getData().getClientId().checkIfValue(clientId), eq));
-          }
-        }
-        igpMet = acc;
-      }
+    SymbolicBgpState bgp = p.getData().getBgpState();
+    if (!_isExport && isIbgp && bgp != null) {
+      igpMet =
+          _enc.safeEq(
+              _current.getIgpMetric(),
+              _enc.nextHopIgpMetric(_graphEdge.getRouter(), bgp.getNextHop()));
     }
 
     // Set whether or not is iBGP or not on import
@@ -1237,32 +1238,32 @@ class TransferSSA {
     BoolExpr met = _enc.safeEq(_current.getMetric(), otherMet);
     BoolExpr lp = _enc.safeEq(_current.getLocalPref(), otherLp);
 
-    // If this was an external route, then we need to add the correct next-hop tag
-    boolean isEbgpEdge = _enc.getGraph().getEbgpNeighbors().get(_graphEdge) != null;
-    BoolExpr cid = _enc.mkTrue();
-    if (_isExport && _proto.isBgp() && p.getData().getClientId() != null) {
-      if (isEbgpEdge) {
-        cid = _current.getClientId().checkIfValue(0);
-      } else {
-        cid = _enc.safeEqEnum(_current.getClientId(), p.getData().getClientId());
-      }
-    }
-    if (!_isExport && _proto.isBgp() && p.getData().getClientId() != null) {
-      BoolExpr fromExternal = p.getData().getClientId().checkIfValue(0);
-      BoolExpr edgeIsInternal = _enc.mkBool(!isClient && !isNonClient);
-      BoolExpr copyOver = _enc.safeEqEnum(_current.getClientId(), p.getData().getClientId());
-      Integer x = _enc.getGraph().getOriginatorId().get(_graphEdge.getRouter());
-      SymbolicOriginatorId soid = _current.getClientId();
-      BoolExpr setNewValue = (x == null ? soid.checkIfValue(0) : soid.checkIfValue(x));
-      cid = _enc.mkIf(_enc.mkAnd(fromExternal, edgeIsInternal), setNewValue, copyOver);
-    }
+    BoolExpr bgpAttributes = relateBgpState(p);
+    BoolExpr resolvable =
+        !_isExport && isIbgp && bgp != null
+            ? _enc.nextHopResolved(_graphEdge.getRouter(), bgp.getNextHop())
+            : _enc.mkTrue();
 
     BoolExpr updates =
         _enc.mkAnd(
-            per, len, ad, med, lp, met, id, cid, type, area, comms, history, isInternal, igpMet);
+            per,
+            len,
+            ad,
+            med,
+            lp,
+            met,
+            id,
+            type,
+            area,
+            comms,
+            history,
+            isInternal,
+            igpMet,
+            bgpAttributes);
     BoolExpr noOverflow = noOverflow(otherMet, _proto);
 
-    return _enc.mkIf(noOverflow, updates, _enc.mkNot(_current.getPermitted()));
+    return _enc.mkIf(
+        _enc.mkAnd(noOverflow, resolvable), updates, _enc.mkNot(_current.getPermitted()));
   }
 
   /*
@@ -1327,6 +1328,9 @@ class TransferSSA {
 
   private void updateSingleValue(TransferParam<SymbolicRouteBV> p, String variableName, Expr expr) {
     switch (variableName) {
+      case "NEXT-HOP":
+        p.getData().getBgpState().setNextHop((BitVecExpr) expr);
+        break;
       case "METRIC":
         p.getData().setMetric((ArithExpr) expr);
         break;
@@ -1396,6 +1400,16 @@ class TransferSSA {
               r.getReturnAssignedValue(), variable, _enc.mkIf(guard, (BoolExpr) t, (BoolExpr) f));
       BoolExpr ret = createBoolVariableWith(p, variableName, newValue);
       return new MsPair<>(ret, retAss);
+    }
+
+    if (variableName.equals("NEXT-HOP")) {
+      BitVecExpr original = p.getData().getBgpState().getNextHop();
+      BitVecExpr t = trueBranch == null ? original : (BitVecExpr) trueBranch;
+      BitVecExpr f = falseBranch == null ? original : (BitVecExpr) falseBranch;
+      BitVecExpr value = _enc.mkIf(r.getReturnAssignedValue(), original, _enc.mkIf(guard, t, f));
+      BitVecExpr merged = createBitVecVariableWith(p, "NEXT-HOP", 32, value);
+      p.getData().getBgpState().setNextHop(merged);
+      return new MsPair<>(merged, null);
     }
 
     if (variableName.equals("PREFIX-LEN")) {
@@ -1972,7 +1986,35 @@ class TransferSSA {
 
       } else if (stmt instanceof SetNextHop) {
         curP.debug("SetNextHop");
-        curP.debug("Warning: use of unimplemented feature SetNextHop");
+        if (_proto.isBgp() && curP.getData().getBgpState() != null) {
+          NextHopExpr expr = ((SetNextHop) stmt).getExpr();
+          BgpActivePeerConfig neighbor = _enc.getGraph().findBgpNeighbor(_graphEdge);
+          BitVecExpr old = curP.getData().getBgpState().getNextHop();
+          BitVecExpr value;
+          if (expr instanceof SelfNextHop) {
+            value = _enc.getCtx().mkBV(neighbor.getLocalIp().asLong(), 32);
+          } else if (expr instanceof BgpPeerAddressNextHop) {
+            value = _enc.getCtx().mkBV(neighbor.getPeerAddress().asLong(), 32);
+          } else if (expr instanceof IpNextHop) {
+            List<Ip> ips = ((IpNextHop) expr).getIps();
+            if (ips.size() != 1) {
+              throw new BatfishException("SMT BGP requires a single policy NEXT_HOP IP");
+            }
+            value = _enc.getCtx().mkBV(ips.get(0).asLong(), 32);
+          } else if (expr instanceof UnchangedNextHop) {
+            BitVecExpr original = _other.getBgpState().getNextHop();
+            value =
+                _graphEdge.isAbstract() || _other.isEnv()
+                    ? old
+                    : _enc.mkIf(_enc.mkEq(original, _enc.getCtx().mkBV(0, 32)), old, original);
+          } else {
+            throw new BatfishException("Unsupported SMT BGP next-hop expression: " + expr);
+          }
+          value = _enc.mkIf(curResult.getReturnAssignedValue(), old, value);
+          BitVecExpr next = createBitVecVariableWith(curP, "NEXT-HOP", 32, value);
+          curP.getData().getBgpState().setNextHop(next);
+          curResult = curResult.addChangedVariable("NEXT-HOP", next);
+        }
 
       } else if (stmt instanceof SetCommunities) {
         curP.debug("SetCommunities");
@@ -2131,6 +2173,71 @@ class TransferSSA {
     }
   }
 
+  private BoolExpr sourceIsInternal() {
+    return _other.getBgpInternal() == null ? _enc.mkFalse() : _other.getBgpInternal();
+  }
+
+  private void initializeBgpNextHop(TransferParam<SymbolicRouteBV> p) {
+    SymbolicBgpState state = p.getData().getBgpState();
+    if (!_proto.isBgp() || state == null) {
+      return;
+    }
+    BgpActivePeerConfig neighbor = _enc.getGraph().findBgpNeighbor(_graphEdge);
+    if (_isExport) {
+      BitVecExpr local = _enc.getCtx().mkBV(neighbor.getLocalIp().asLong(), 32);
+      // Batfish's post-export default: preserve an iBGP next hop, otherwise use local IP.
+      BitVecExpr original = state.getNextHop();
+      state.setNextHop(
+          !_graphEdge.isAbstract()
+              ? local
+              : _enc.mkIf(_enc.mkEq(original, _enc.getCtx().mkBV(0, 32)), local, original));
+    } else if (_other.isEnv()) {
+      // External environment routes arrive from the configured eBGP neighbor.
+      state.setNextHop(_enc.getCtx().mkBV(neighbor.getPeerAddress().asLong(), 32));
+    }
+  }
+
+  private BoolExpr relateBgpState(TransferParam<SymbolicRouteBV> p) {
+    SymbolicBgpState output = _current.getBgpState();
+    SymbolicBgpState input = p.getData().getBgpState();
+    if (!_proto.isBgp() || output == null || input == null) {
+      return _enc.mkTrue();
+    }
+    BgpActivePeerConfig neighbor = _enc.getGraph().findBgpNeighbor(_graphEdge);
+    BitVecExpr originator = input.getOriginator();
+    BitVecExpr clusters = input.getClusters();
+    BoolExpr fromClient = input.getReceivedFromClient();
+    BitVecExpr empty = _enc.getCtx().mkBV(0, _enc.getEncoder().getClusterWidth());
+    if (_isExport) {
+      BitVecExpr localId =
+          _enc.getCtx().mkBV(_conf.getDefaultVrf().getBgpProcess().getRouterId().asLong(), 32);
+      BoolExpr reflecting = _graphEdge.isAbstract() ? sourceIsInternal() : _enc.mkFalse();
+      originator = _enc.mkIf(reflecting, originator, localId);
+      if (neighbor.getClusterId() != null) {
+        clusters =
+            _enc.getCtx()
+                .mkBVOR(
+                    clusters,
+                    _enc.getEncoder().clusterMask(Collections.singleton(neighbor.getClusterId())));
+      }
+      clusters = _enc.mkIf(reflecting, clusters, empty);
+    } else {
+      fromClient =
+          _enc.mkBool(
+              _graphEdge.isAbstract()
+                  && neighbor.getIpv4UnicastAddressFamily().getRouteReflectorClient());
+      if (!_graphEdge.isAbstract()) {
+        clusters = empty;
+        originator = _enc.getCtx().mkBV(0, 32);
+      }
+    }
+    return _enc.mkAnd(
+        _enc.mkEq(output.getNextHop(), input.getNextHop()),
+        _enc.mkEq(output.getOriginator(), originator),
+        _enc.mkEq(output.getClusters(), clusters),
+        _enc.mkEq(output.getReceivedFromClient(), fromClient));
+  }
+
   private void setDefaultLocalPref(TransferParam<SymbolicRouteBV> p, boolean isEbgp) {
     // must be the case that it is an environment variable
     if (p.getData().getLocalPref() == null) {
@@ -2160,6 +2267,19 @@ class TransferSSA {
 
     // compute aggregate route with suppress aggregate
     computeIntermediatePrefixLen(p);
+
+    initializeBgpNextHop(p);
+    initializeBgpCommunities(p);
+    if (!_isExport && _proto.isBgp()) {
+      p.getData()
+          .setAdminDist(
+              _enc.mkInt(
+                  _conf
+                      .getDefaultVrf()
+                      .getBgpProcess()
+                      .getAdminCost(
+                          _graphEdge.isAbstract() ? RoutingProtocol.IBGP : RoutingProtocol.BGP)));
+    }
 
     // update metric
     //   + export & OSPF, originalMetric + addedCost

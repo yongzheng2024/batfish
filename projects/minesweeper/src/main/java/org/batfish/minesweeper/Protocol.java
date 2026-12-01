@@ -44,6 +44,7 @@ public class Protocol {
       case STATIC:
         return Protocol.STATIC;
       case BGP:
+      case IBGP:
         return Protocol.BGP;
       case OSPF:
         return Protocol.OSPF;

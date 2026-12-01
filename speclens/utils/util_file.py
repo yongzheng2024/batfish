@@ -793,8 +793,8 @@ def load_overall_attributes(work_dir: Path) -> Dict[str, FrozenSet[str]]:
     variable_prefixes = "|".join(
         re.escape(prefix)
         for prefix in (
-            util_keyword.SMT_VAR_DEFAULT_PREFIX,
             util_keyword.SMT_VAR_MODEL_IGP_PREFIX,
+            util_keyword.SMT_VAR_DEFAULT_PREFIX,
         )
     )
     overall_best_infix = (
@@ -861,7 +861,27 @@ def _parse_bgp_route(parts: List[str]) -> Tuple[BgpRoute, str]:
             if item.strip() and ":" in item
         ]
 
-    numeric_tail = [int(item) for item in parts[index:]]
+    state = {}
+    numeric_tail = [int(item) for item in parts[index : index + 3]]
+    if len(parts) > index + 3:
+        tail = index + 3
+        if len(parts) < tail + 4:
+            raise ValueError("Incomplete BGP session state")
+        cluster_text, after = _consume_bracket_field(parts, tail + 2)
+        if (
+            cluster_text is None
+            or after + 1 != len(parts)
+            or parts[after] not in {"true", "false"}
+        ):
+            raise ValueError("Expected ReceivedFrom Originator [Clusters] FromClient")
+        state = dict(
+            received_from=parts[tail],
+            originator=parts[tail + 1],
+            clusters=tuple(
+                int(item.strip()) for item in cluster_text.split(",") if item.strip()
+            ),
+            received_from_client=parts[after] == "true",
+        )
     if len(numeric_tail) != 3:
         raise ValueError(
             "Expected LocalPreference, Med, and Weight after communities"
@@ -879,6 +899,7 @@ def _parse_bgp_route(parts: List[str]) -> Tuple[BgpRoute, str]:
         local_pref=local_preference,
         med=med,
         weight=weight,
+        **state,
     )
     return route, f"{node}_{network}"
 
@@ -988,7 +1009,7 @@ def load_target_prefixes(work_dir: Path) -> List[str]:
 
 
 def load_bgp_peers(work_dir: Path) -> BgpPeerTables:
-    """Load directed BGP neighbor interfaces and session AS numbers."""
+    """Load directed BGP control-edge identifiers and session AS numbers."""
     tables = BgpPeerTables()
     peers_file = work_dir / util_keyword.BGP_PEERS_FILE
     if not peers_file.is_file():
@@ -1241,7 +1262,11 @@ def _store_history_table(
 
 
 def load_interfaces(work_dir: Path) -> Dict[str, Set[str]]:
-    """Load ``device,interface`` entries from 0_interfaces.txt."""
+    """Load control-edge identifiers from the legacy interface inventory.
+
+    Overlay exports include BGP-SESSION identifiers as well as interfaces.
+    These identify control decisions, not additional physical interfaces.
+    """
     interfaces_file = work_dir / util_keyword.INTERFACES_FILE
     logger.info("Loading interfaces from %s", interfaces_file)
 

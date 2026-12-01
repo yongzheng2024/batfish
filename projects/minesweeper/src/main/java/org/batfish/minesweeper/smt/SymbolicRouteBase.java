@@ -1,7 +1,6 @@
 package org.batfish.minesweeper.smt;
 
 import com.microsoft.z3.ArithExpr;
-import com.microsoft.z3.BitVecExpr;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Expr;
@@ -58,6 +57,8 @@ public abstract class SymbolicRouteBase {
 
   protected SymbolicOriginatorId _clientId;
 
+  private SymbolicBgpState _bgpState;
+
   protected SymbolicEnum<Long> _ospfArea;
 
   protected SymbolicOspfType _ospfType;
@@ -109,6 +110,7 @@ public abstract class SymbolicRouteBase {
     _localPref = other._localPref;
     _bgpInternal = other._bgpInternal;
     _clientId = other._clientId;
+    _bgpState = other._bgpState == null ? null : new SymbolicBgpState(other._bgpState);
     _igpMetric = other._igpMetric;
     _routerId = other._routerId;
     _permitted = other._permitted;
@@ -230,6 +232,11 @@ public abstract class SymbolicRouteBase {
 
     boolean usesBgp = (proto.isBgp() || (hasBgp && proto.isBest()));
     initCommunities(slice, name, router, proto, opts, ctx, usesBgp);
+    if (usesBgp && slice.isMainSlice() && slice.getEncoder().modelsIbgp()) {
+      _bgpState =
+          new SymbolicBgpState(
+              ctx, name, slice.getEncoder().getClusterWidth(), slice.getAllVariables());
+    }
 
     // client id
     if (usesBgp && opts.getNeedOriginatorIds()) {
@@ -290,6 +297,10 @@ public abstract class SymbolicRouteBase {
   }
 
   protected abstract void addCommunityExprs(Map<String, Expr> all);
+
+  SymbolicBgpState getBgpState() {
+    return _bgpState;
+  }
 
   boolean getIsUsed() {
     return _isUsed;

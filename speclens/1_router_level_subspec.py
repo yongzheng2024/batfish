@@ -83,11 +83,13 @@ class ControlForwardingAnalyzer:
         unused_variables: Set[str],
         namer: SmtVariableNamer,
         get_peer_interfaces: Callable[[str, str, RouteProtocol], Set[str]],
+        get_bgp_sessions: Optional[Callable[[str, Route], Set[str]]] = None,
     ):
         self.device_interfaces = device_interfaces
         self.unused_variables = unused_variables
         self.namer = namer
         self.get_peer_interfaces = get_peer_interfaces
+        self.get_bgp_sessions = get_bgp_sessions
 
     def analyze(
         self,
@@ -119,6 +121,16 @@ class ControlForwardingAnalyzer:
     ) -> Set[str]:
         interfaces: Set[str] = set()
         for route in routes:
+            if (
+                RouteProtocol.from_token(route.protocol) is RouteProtocol.IBGP
+                and self.get_bgp_sessions is not None
+                and any(
+                    name.startswith("BGP-SESSION-")
+                    for name in self.device_interfaces.get(router, set())
+                )
+            ):
+                interfaces.update(self.get_bgp_sessions(router, route))
+                continue
             if route.nexthop_interface not in _EXCLUDED_ROUTE_INTERFACES:
                 interfaces.add(route.nexthop_interface)
 
@@ -254,6 +266,7 @@ class RouterLevelSubspecAnalyzer:
             unused_variables=self.inputs.unused_control_forwarding,
             namer=self.namer,
             get_peer_interfaces=self._require_peer_interfaces,
+            get_bgp_sessions=self._selected_bgp_sessions,
         )
         routers = {}
         for device in sorted(self.inputs.hostnames):
@@ -365,7 +378,12 @@ class RouterLevelSubspecAnalyzer:
 
     def get_history_value(self, device: str, protocol: str) -> Optional[str]:
         """Return a protocol history enum as an SMT bit-vector literal."""
-        enum_value = self.inputs.history.enums.get(device, {}).get(protocol.upper())
+        values = self.inputs.history.enums.get(device, {})
+        enum_value = values.get(protocol.upper())
+        if enum_value is None and protocol.upper() == util_keyword.HISTORY_KEY_IBGP:
+            # The new encoder uses BGP history for both session types and
+            # distinguishes iBGP with the separate bgpInternal attribute.
+            enum_value = values.get(util_keyword.HISTORY_KEY_BGP)
         if enum_value is None:
             return None
         # History defaults to two bits when no device-specific width is recorded.
@@ -439,11 +457,63 @@ class RouterLevelSubspecAnalyzer:
                     bgp_route.local_pref,
                     bgp_route.med,
                     bgp_route.weight,
+                    bgp_route.received_from,
+                    bgp_route.originator,
+                    bgp_route.clusters,
+                    bgp_route.received_from_client,
                 )
                 if key not in seen:
                     seen.add(key)
                     selected.append(bgp_route)
         return selected
+
+    def get_cluster_indexes(self) -> Tuple[int, Dict[int, int]]:
+        """Read the encoder's cluster bit layout; no inferred bit positions."""
+        path = self.work_dir / util_keyword.CLUSTER_INDEXES_FILE
+        lines = [
+            line.strip()
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if not lines:
+            raise ValueError(f"Empty BGP cluster layout in {path}")
+        width = int(lines[0])
+        indexes = {
+            int(cluster): int(bit)
+            for cluster, bit in (line.split(":") for line in lines[1:])
+        }
+        if (
+            width < 1
+            or len(indexes) != len(lines) - 1
+            or len(set(indexes.values())) != len(indexes)
+            or any(bit < 0 or bit >= width for bit in indexes.values())
+        ):
+            raise ValueError(f"Invalid BGP cluster layout in {path}")
+        return width, indexes
+
+    def _selected_bgp_sessions(self, device: str, route: Route) -> Set[str]:
+        """Identify the advertising session, independently of route NEXT_HOP."""
+        sessions = set()
+        for bgp_route in self._get_selected_bgp_routes(
+            device, route, RouteProtocol.IBGP
+        ):
+            if not bgp_route.received_from or bgp_route.received_from == "-":
+                raise ValueError(
+                    f"Missing ReceivedFrom for iBGP route on '{device}'; "
+                    "regenerate simulation outputs"
+                )
+            matches = {
+                edge for edge in self.inputs.device_interfaces.get(device, set())
+                if edge.startswith("BGP-SESSION-")
+                and edge.rsplit("-", 1)[-1] == bgp_route.received_from
+            }
+            if len(matches) != 1:
+                raise ValueError(
+                    f"Cannot uniquely resolve iBGP session on '{device}' "
+                    f"from {bgp_route.received_from}: {sorted(matches)}"
+                )
+            sessions.update(matches)
+        return sessions
 
     def get_all_ospf_info(
         self,

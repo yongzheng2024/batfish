@@ -136,12 +136,10 @@ class Optimizations {
     computeRouterIdNeeded();
   }
 
-  /*
-   * Check if we need to remember which client the original route was sent from.
-   * This will be the case if there is at least one route reflector client in use.
-   */
+  /* Legacy clientId allocation is superseded by SymbolicBgpState. */
   private void computeNeedClientIds() {
-    _needOriginatorIds = _encoderSlice.getGraph().getRouteReflectorParent().size() > 0;
+    // Explicit BGP state now separates originator, next hop and received-from-client.
+    _needOriginatorIds = false;
   }
 
   /*
@@ -452,7 +450,12 @@ class Optimizations {
                       break;
                     }
                   }
-                  map.put(proto, noFailures && acc && ENABLE_EXPORT_MERGE_OPTIMIZATION);
+                  map.put(
+                      proto,
+                      noFailures
+                          && acc
+                          && !_encoderSlice.getEncoder().modelsIbgp()
+                          && ENABLE_EXPORT_MERGE_OPTIMIZATION);
 
                 } else {
                   throw new BatfishException("Error: unkown protocol: " + proto.name());
@@ -478,6 +481,7 @@ class Optimizations {
 
                 List<GraphEdge> edges = new ArrayList<>();
                 if (Optimizations.ENABLE_IMPORT_EXPORT_MERGE_OPTIMIZATION
+                    && !_encoderSlice.getEncoder().modelsIbgp()
                     && !proto.isConnected()
                     && !proto.isStatic()
                     && !proto.isOspf()) {

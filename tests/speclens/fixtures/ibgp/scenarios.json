@@ -1,0 +1,393 @@
+[
+  {
+    "name": "public",
+    "property": 1,
+    "expected": true,
+    "edits": [],
+    "expected_hops": [
+      "r3",
+      "r1",
+      "isp1"
+    ]
+  },
+  {
+    "name": "private",
+    "property": 2,
+    "expected": true,
+    "edits": []
+  },
+  {
+    "name": "no_transit",
+    "property": 3,
+    "expected": true,
+    "edits": []
+  },
+  {
+    "name": "rr_client_to_nonclient",
+    "property": 1,
+    "expected": true,
+    "edits": [
+      {
+        "file": "r2",
+        "old": " neighbor 10.0.0.3 route-reflector-client\n",
+        "new": ""
+      }
+    ]
+  },
+  {
+    "name": "rr_nonclient_to_client",
+    "property": 1,
+    "expected": true,
+    "edits": [
+      {
+        "file": "r2",
+        "old": " neighbor 10.0.0.1 route-reflector-client\n",
+        "new": ""
+      }
+    ]
+  },
+  {
+    "name": "rr_nonclient_to_nonclient",
+    "property": 1,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r2",
+        "old": " neighbor 10.0.0.1 route-reflector-client\n",
+        "new": ""
+      },
+      {
+        "file": "r2",
+        "old": " neighbor 10.0.0.3 route-reflector-client\n",
+        "new": ""
+      }
+    ]
+  },
+  {
+    "name": "unresolved_next_hop",
+    "property": 1,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r1",
+        "old": " neighbor 10.0.0.2 next-hop-self\n",
+        "new": ""
+      }
+    ]
+  },
+  {
+    "name": "import_rewrites_next_hop",
+    "property": 1,
+    "expected": true,
+    "edits": [
+      {
+        "file": "r3",
+        "old": " set local-preference 150\n",
+        "new": " set local-preference 150\n set ip next-hop 10.0.0.2\n"
+      }
+    ],
+    "expected_hops": [
+      "r3",
+      "r2",
+      "r1",
+      "isp1"
+    ]
+  },
+  {
+    "name": "originator_loop",
+    "property": 1,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": " bgp router-id 10.0.0.3",
+        "new": " bgp router-id 10.0.0.1"
+      }
+    ]
+  },
+  {
+    "name": "private_ge25",
+    "property": 2,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "ge 24 le 32",
+        "new": "ge 25 le 32"
+      }
+    ],
+    "mutation": {
+      "base": "private",
+      "device": "r3",
+      "match": "private_ips",
+      "field": "prefix_range_start"
+    }
+  },
+  {
+    "name": "private_ge23",
+    "property": 2,
+    "expected": true,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "ge 24 le 32",
+        "new": "ge 23 le 32"
+      }
+    ],
+    "mutation": {
+      "base": "private",
+      "device": "r3",
+      "match": "private_ips",
+      "field": "prefix_range_start"
+    }
+  },
+  {
+    "name": "private_permit",
+    "property": 2,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "route-map FROM_RR deny 10\n",
+        "new": "route-map FROM_RR permit 10\n"
+      }
+    ],
+    "mutation": {
+      "base": "private",
+      "device": "r3",
+      "match": "FROM_RR",
+      "field": "action"
+    }
+  },
+  {
+    "name": "transit_permit",
+    "property": 3,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "route-map TO_ISP2 deny 10\n",
+        "new": "route-map TO_ISP2 permit 10\n"
+      }
+    ],
+    "mutation": {
+      "base": "no_transit",
+      "device": "r3",
+      "match": "TO_ISP2",
+      "field": "action"
+    }
+  },
+  {
+    "name": "public_deny",
+    "property": 1,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "route-map FROM_RR permit 20\n",
+        "new": "route-map FROM_RR deny 20\n"
+      }
+    ],
+    "mutation": {
+      "base": "public",
+      "device": "r3",
+      "match": "FROM_RR",
+      "field": "action"
+    }
+  },
+  {
+    "name": "public_localpref160",
+    "property": 1,
+    "expected": true,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "set local-preference 150",
+        "new": "set local-preference 160"
+      }
+    ],
+    "mutation": {
+      "base": "public",
+      "device": "r3",
+      "match": "FROM_RR",
+      "field": "set_localpreference_150"
+    }
+  },
+  {
+    "name": "public_irrelevant_private_ge25",
+    "property": 1,
+    "expected": true,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "ge 24 le 32",
+        "new": "ge 25 le 32"
+      }
+    ],
+    "mutation": {
+      "base": "public",
+      "device": "r3",
+      "match": "private_ips",
+      "field": "prefix_range_start"
+    }
+  },
+  {
+    "name": "reverse_tcp_initiation",
+    "property": 1,
+    "expected": true,
+    "edits": [
+      {
+        "file": "r3",
+        "old": " ip address 10.1.0.6 255.255.255.252",
+        "new": " ip address 10.1.0.6 255.255.255.252\n ip access-group SESSION_FILTER in"
+      },
+      {
+        "file": "r3",
+        "old": "end\n",
+        "new": "ip access-list extended SESSION_FILTER\n deny tcp any any eq 179\n permit ip any any\n!\nend\n"
+      }
+    ],
+    "expected_hops": [
+      "r3",
+      "r1",
+      "isp1"
+    ]
+  },
+  {
+    "name": "blocked_tcp_session",
+    "property": 1,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": " ip address 10.1.0.6 255.255.255.252",
+        "new": " ip address 10.1.0.6 255.255.255.252\n ip access-group SESSION_FILTER in"
+      },
+      {
+        "file": "r3",
+        "old": "end\n",
+        "new": "ip access-list extended SESSION_FILTER\n deny tcp any any eq 179\n deny tcp any eq 179 any\n permit ip any any\n!\nend\n"
+      }
+    ]
+  },
+  {
+    "name": "static_underlay",
+    "property": 1,
+    "expected": true,
+    "edits": [
+      {
+        "file": "r1",
+        "old": "router ospf 1\n router-id 10.0.0.1\n passive-interface Loopback0\n network 10.0.0.0 0.255.255.255 area 0\n!\n",
+        "new": "ip route 10.0.0.2 255.255.255.255 10.1.0.2\nip route 10.0.0.3 255.255.255.255 10.1.0.10\n!\n"
+      },
+      {
+        "file": "r2",
+        "old": "router ospf 1\n router-id 10.0.0.2\n passive-interface Loopback0\n network 10.0.0.0 0.255.255.255 area 0\n!\n",
+        "new": "ip route 10.0.0.1 255.255.255.255 10.1.0.1\nip route 10.0.0.3 255.255.255.255 10.1.0.6\n!\n"
+      },
+      {
+        "file": "r3",
+        "old": "router ospf 1\n router-id 10.0.0.3\n passive-interface Loopback0\n network 10.0.0.0 0.255.255.255 area 0\n!\n",
+        "new": "ip route 10.0.0.1 255.255.255.255 10.1.0.9\nip route 10.0.0.2 255.255.255.255 10.1.0.5\n!\n"
+      }
+    ],
+    "expected_hops": [
+      "r3",
+      "r1",
+      "isp1"
+    ]
+  },
+  {
+    "name": "private_prefixlist_deny",
+    "property": 2,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "private_ips seq 5 permit",
+        "new": "private_ips seq 5 deny"
+      }
+    ],
+    "mutation": {
+      "base": "private",
+      "device": "r3",
+      "match": "private_ips",
+      "field": "action"
+    }
+  },
+  {
+    "name": "transit_communitylist_deny",
+    "property": 3,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "NO_TRANSIT permit 400:100",
+        "new": "NO_TRANSIT deny 400:100"
+      }
+    ],
+    "mutation": {
+      "base": "no_transit",
+      "device": "r3",
+      "match": "NO_TRANSIT",
+      "field": "action"
+    }
+  },
+  {
+    "name": "public_communitylist_deny",
+    "property": 1,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": "ISP1 permit 400:100",
+        "new": "ISP1 deny 400:100"
+      }
+    ],
+    "mutation": {
+      "base": "public",
+      "device": "r3",
+      "match": "CommunityList_ISP1",
+      "field": "action"
+    }
+  },
+  {
+    "name": "cluster_loop",
+    "property": 1,
+    "expected": false,
+    "edits": [
+      {
+        "file": "r3",
+        "old": " bgp router-id 10.0.0.3\n",
+        "new": " bgp router-id 10.0.0.3\n bgp cluster-id 10.0.0.2\n"
+      },
+      {
+        "file": "r3",
+        "old": " neighbor 10.0.0.2 send-community\n",
+        "new": " neighbor 10.0.0.2 send-community\n neighbor 10.0.0.2 route-reflector-client\n"
+      }
+    ]
+  },
+  {
+    "name": "multihop_overlay",
+    "property": 1,
+    "expected": true,
+    "expected_hops": [
+      "r3",
+      "r1",
+      "isp1"
+    ],
+    "edits": [
+      {
+        "file": "r2",
+        "old": " ip address 10.1.0.5 255.255.255.252\n",
+        "new": " ip address 10.1.0.5 255.255.255.252\n shutdown\n"
+      },
+      {
+        "file": "r3",
+        "old": " ip address 10.1.0.6 255.255.255.252\n",
+        "new": " ip address 10.1.0.6 255.255.255.252\n shutdown\n"
+      }
+    ]
+  }
+]

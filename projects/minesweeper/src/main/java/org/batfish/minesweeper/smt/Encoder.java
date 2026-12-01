@@ -1,5 +1,8 @@
 package org.batfish.minesweeper.smt;
 
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.graph.EndpointPair;
 import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BitVecExpr;
 import com.microsoft.z3.BitVecNum;
@@ -10,13 +13,12 @@ import com.microsoft.z3.Model;
 import com.microsoft.z3.Solver;
 import com.microsoft.z3.Status;
 import com.microsoft.z3.Tactic;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.graph.EndpointPair;
-
 import java.io.*;
 import java.math.BigInteger;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -28,24 +30,22 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import org.batfish.common.BatfishException;
+import org.batfish.common.util.SymbolicUtil;
 import org.batfish.datamodel.*;
+import org.batfish.datamodel.bgp.community.Community;
 import org.batfish.datamodel.ospf.OspfNeighborConfigId;
-import org.batfish.minesweeper.CommunityVar;
-import org.batfish.minesweeper.Graph;
-import org.batfish.minesweeper.GraphEdge;
-import org.batfish.minesweeper.OspfType;
-import org.batfish.minesweeper.Protocol;
-import org.batfish.minesweeper.question.HeaderQuestion;
-import org.batfish.minesweeper.utils.MsPair;
-import org.batfish.minesweeper.utils.Tuple;
-
-import java.util.ArrayList;
-import java.util.stream.Collectors;
-import java.util.regex.Pattern;
-
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.communities.CommunitySetDifference;
+// import org.batfish.datamodel.routing_policy.communities.LiteralCommunitySet;
+import org.batfish.datamodel.routing_policy.communities.CommunitySetReference;
+import org.batfish.datamodel.routing_policy.communities.CommunitySetUnion;
+import org.batfish.datamodel.routing_policy.communities.InputCommunities;
+import org.batfish.datamodel.routing_policy.communities.SetCommunities;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
@@ -55,6 +55,9 @@ import org.batfish.datamodel.routing_policy.expr.ConjunctionChain;
 import org.batfish.datamodel.routing_policy.expr.Disjunction;
 import org.batfish.datamodel.routing_policy.expr.ExplicitPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.FirstMatchChain;
+import org.batfish.datamodel.routing_policy.expr.IpNextHop;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.MatchAsPath;
 import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.MatchIpv4;
@@ -64,12 +67,12 @@ import org.batfish.datamodel.routing_policy.expr.MatchPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.MatchProtocol;
 import org.batfish.datamodel.routing_policy.expr.NamedCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.NamedPrefixSet;
+import org.batfish.datamodel.routing_policy.expr.NextHopExpr;
 import org.batfish.datamodel.routing_policy.expr.Not;
 import org.batfish.datamodel.routing_policy.expr.PrefixSetExpr;
 import org.batfish.datamodel.routing_policy.expr.WithEnvironmentExpr;
-import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
-import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.datamodel.routing_policy.statement.AddCommunity;
+import org.batfish.datamodel.routing_policy.statement.BufferedStatement;
 import org.batfish.datamodel.routing_policy.statement.DeleteCommunity;
 import org.batfish.datamodel.routing_policy.statement.If;
 import org.batfish.datamodel.routing_policy.statement.PrependAsPath;
@@ -83,19 +86,14 @@ import org.batfish.datamodel.routing_policy.statement.SetOspfMetricType;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements.StaticStatement;
 // import org.batfish.datamodel.routing_policy.communities.CommunitySetExpr;
-import org.batfish.datamodel.routing_policy.communities.SetCommunities;
-import org.batfish.datamodel.routing_policy.communities.InputCommunities;
-import org.batfish.datamodel.routing_policy.communities.CommunitySetReference;
-import org.batfish.datamodel.routing_policy.communities.CommunitySetUnion;
-import org.batfish.datamodel.routing_policy.communities.CommunitySetDifference;
-// import org.batfish.datamodel.routing_policy.communities.LiteralCommunitySet;
-
-import org.batfish.datamodel.bgp.community.Community;
-
-import org.batfish.common.util.SymbolicUtil;
-
-
-
+import org.batfish.minesweeper.AstVisitor;
+import org.batfish.minesweeper.CommunityVar;
+import org.batfish.minesweeper.Graph;
+import org.batfish.minesweeper.GraphEdge;
+import org.batfish.minesweeper.OspfType;
+import org.batfish.minesweeper.Protocol;
+import org.batfish.minesweeper.question.HeaderQuestion;
+import org.batfish.minesweeper.utils.Tuple;
 
 /**
  * Data class to store RouteFilterList rule information for Trie matching.
@@ -296,9 +294,13 @@ public class Encoder {
   // the default value is true
   private boolean _modelIgp;
 
+  private final Map<Ip, EncoderSlice> _nextHopSlices = new TreeMap<>();
+  private final Map<GraphEdge, BoolExpr> _sessionReachability = new HashMap<>();
+  private final Map<GraphEdge, BoolExpr> _sessionReplies = new HashMap<>();
+  private final Map<Long, Integer> _clusterIndexes = new TreeMap<>();
+
   private HeaderQuestion _question;
   private Map<String, EncoderSlice> _slices;
-  private Map<String, Map<String, BoolExpr>> _sliceReachability;
 
   private Encoder _previousEncoder;
   // a collection of symbolic variables representing the possible link failures
@@ -319,7 +321,7 @@ public class Encoder {
   private Integer _lineNumber;
 
   // support destination ports without peer (i.e. null peer)
-  private Set<GraphEdge> _destPorts;
+  private Set<GraphEdge> _destPorts = ImmutableSet.of();
 
   // the output directory name and relevant print writer
   private String _outputDirectoryName;
@@ -407,13 +409,53 @@ public class Encoder {
       @Nullable Solver solver,
       @Nullable Map<String, Expr> vars,
       int id) {
+    this(enc, graph, q, ctx, solver, vars, id, (String) null);
+  }
+
+  /**
+   * Test entry point with isolated output, independent of the CLI's output-directory convention.
+   */
+  Encoder(Graph graph, HeaderQuestion question, Path outputDirectory) {
+    this(null, graph, question, null, null, null, 0, outputDirectory.toString());
+  }
+
+  private Encoder(
+      @Nullable Encoder enc,
+      Graph graph,
+      HeaderQuestion q,
+      @Nullable Context ctx,
+      @Nullable Solver solver,
+      @Nullable Map<String, Expr> vars,
+      int id,
+      @Nullable String outputDirectory) {
+    _outputDirectoryName = outputDirectory;
     _graph = graph;
+    SortedSet<Long> clusterIds = new TreeSet<>();
+    graph
+        .getConfigurations()
+        .values()
+        .forEach(
+            c -> {
+              BgpProcess process = c.getDefaultVrf().getBgpProcess();
+              if (process != null) {
+                clusterIds.addAll(process.getClusterIds());
+                process
+                    .getActiveNeighbors()
+                    .values()
+                    .forEach(
+                        n -> {
+                          if (n.getClusterId() != null) {
+                            clusterIds.add(n.getClusterId());
+                          }
+                        });
+              }
+            });
+    clusterIds.forEach(idValue -> _clusterIndexes.put(idValue, _clusterIndexes.size()));
     _previousEncoder = enc;
     _modelIgp = true;
     _encodingId = id;
     _question = q;
     _slices = new HashMap<>();
-    _sliceReachability = new HashMap<>();
     _communityToConfigVars = new HashMap<>();
     _matchedCommunities = new HashSet<>();
     _formattedToMatchString = new HashMap<>();
@@ -488,7 +530,6 @@ public class Encoder {
     // initialize _slices
     //   + one main slice (or only one null slice)
     //   + other slices according to domain (i.e. ibgp neighbors)
-    // initialize _sliceReachability (call PropertyAdder instrumentReachability)
     initSlices(_question.getHeaderSpace(), graph);
   }
 
@@ -543,66 +584,160 @@ public class Encoder {
    * to determine if messages sent to/from a neighbor will arrive.
    */
   private void initSlices(HeaderSpace h, Graph g) {
-    if (g.getIbgpNeighbors().isEmpty() || !_modelIgp) {
-      _slices.put(MAIN_SLICE_NAME,
-          new EncoderSlice(this, h, g, "", _cfwdIgnoresWriter, _historyEnumsWriter));
-      // Write a flag indicating that we are NOT modeling IGP
-      _modelIgpWriter.println("0");
-    } else {
-      _slices.put(MAIN_SLICE_NAME,
-          new EncoderSlice(this, h, g, MAIN_SLICE_NAME, _cfwdIgnoresWriter, _historyEnumsWriter));
-      // Write a flag indicating that we are modeling IGP
-      _modelIgpWriter.println("1");
+    _slices.put(
+        MAIN_SLICE_NAME,
+        new EncoderSlice(
+            this,
+            h,
+            g,
+            modelsIbgp() ? MAIN_SLICE_NAME : "",
+            _cfwdIgnoresWriter,
+            _historyEnumsWriter));
+    _modelIgpWriter.println(modelsIbgp() ? "1" : "0");
+    if (!modelsIbgp()) {
+      return;
     }
 
-    if (_modelIgp) {
-      SortedSet<MsPair<String, Ip>> ibgpRouters = new TreeSet<>();
-
-      for (Entry<GraphEdge, BgpActivePeerConfig> entry : g.getIbgpNeighbors().entrySet()) {
-        GraphEdge ge = entry.getKey();
-        BgpPeerConfig n = entry.getValue();
-
-        String router = ge.getRouter();
-        Ip ip = n.getLocalIp();
-        MsPair<String, Ip> pair = new MsPair<>(router, ip);
-
-        // Add one slice per (router, source ip) pair
-        if (!ibgpRouters.contains(pair)) {
-
-          ibgpRouters.add(pair);
-
-          // Create a control plane slice only for this ip
-          HeaderSpace hs = new HeaderSpace();
-
-          // Make sure messages are sent to this destination IP
-          SortedSet<IpWildcard> ips = new TreeSet<>();
-          ips.add(IpWildcard.create(n.getLocalIp()));
-          hs.setDstIps(ips);
-
-          // Make sure messages use TCP port 179
-          SortedSet<SubRange> dstPorts = new TreeSet<>();
-          dstPorts.add(SubRange.singleton(179));
-          hs.setDstPorts(dstPorts);
-
-          // Make sure messages use the TCP protocol
-          SortedSet<IpProtocol> protocols = new TreeSet<>();
-          protocols.add(IpProtocol.TCP);
-          hs.setIpProtocols(protocols);
-
-          // TODO: create domains once
-          Graph gNew = new Graph(g.getBatfish(), g.getSnapshot(), null, g.getDomain(router));
-          String sliceName = "SLICE-" + router + "_";
-          EncoderSlice slice =
-              new EncoderSlice(this, hs, gNew, sliceName, _cfwdIgnoresWriter, _historyEnumsWriter);
-          _slices.put(sliceName, slice);
-
-          // TODO: annotated by yongzheng on 20250319
-          PropertyAdder pa = new PropertyAdder(slice);
-          Map<String, BoolExpr> reachVars = pa.instrumentReachability(router);
-          _sliceReachability.put(router, reachVars);
+    // Key resolution slices by actual IP, not router name: a router may have several session IPs.
+    SortedSet<Ip> nextHops = new TreeSet<>();
+    g.getConfigurations()
+        .values()
+        .forEach(
+            c -> {
+              BgpProcess process = c.getDefaultVrf().getBgpProcess();
+              if (process != null) {
+                process
+                    .getActiveNeighbors()
+                    .values()
+                    .forEach(
+                        n -> {
+                          if (n.getLocalIp() != null) {
+                            nextHops.add(n.getLocalIp());
+                          }
+                          if (n.getPeerAddress() != null) {
+                            nextHops.add(n.getPeerAddress());
+                          }
+                        });
+              }
+            });
+    new AstVisitor() {
+      @Override
+      public void visit(
+          Configuration c, Statement stmt, Consumer<Statement> fs, Consumer<BooleanExpr> fe) {
+        super.visit(c, stmt, fs, fe);
+        if (stmt instanceof BufferedStatement) {
+          visit(c, ((BufferedStatement) stmt).getStatement(), fs, fe);
         }
       }
+
+      @Override
+      public void visit(
+          Configuration c, BooleanExpr expr, Consumer<Statement> fs, Consumer<BooleanExpr> fe) {
+        super.visit(c, expr, fs, fe);
+        if (expr instanceof WithEnvironmentExpr) {
+          WithEnvironmentExpr env = (WithEnvironmentExpr) expr;
+          visit(c, env.getPreStatements(), fs, fe);
+          visit(c, env.getPostStatements(), fs, fe);
+          visit(c, env.getPostTrueStatements(), fs, fe);
+          visit(c, env.getExpr(), fs, fe);
+        }
+      }
+    }.visit(
+        g.getConfigurations().values(),
+        stmt -> {
+          if (stmt instanceof SetNextHop) {
+            NextHopExpr expr = ((SetNextHop) stmt).getExpr();
+            if (expr instanceof IpNextHop) {
+              nextHops.addAll(((IpNextHop) expr).getIps());
+            }
+          }
+        },
+        expr -> {});
+
+    for (Ip ip : nextHops) {
+      HeaderSpace hs = HeaderSpace.builder().setDstIps(ip.toIpSpace()).build();
+      String name = "NEXTHOP-" + ip + "_";
+      EncoderSlice slice =
+          new EncoderSlice(this, hs, g, name, _cfwdIgnoresWriter, _historyEnumsWriter);
+      _nextHopSlices.put(ip, slice);
+      _slices.put(name, slice);
     }
+
+    // As in BgpTopologyUtils, an active peer needs a delivered SYN and reverse SYN/ACK.
+    // Either endpoint can initiate; next-hop RIB resolution is independent of these ACL checks.
+    for (GraphEdge edge : g.getIbgpNeighbors().keySet()) {
+      _sessionReachability.put(edge, sessionProbe(g, edge, false));
+      _sessionReplies.put(edge, sessionProbe(g, edge, true));
+    }
+  }
+
+  private BoolExpr sessionProbe(Graph graph, GraphEdge edge, boolean reply) {
+    BgpActivePeerConfig neighbor = graph.getIbgpNeighbors().get(edge);
+    int bgpPort = NamedPort.BGP.number();
+    int ephemeralPort = NamedPort.EPHEMERAL_LOWEST.number();
+    HeaderSpace hs =
+        HeaderSpace.builder()
+            .setSrcIps(neighbor.getLocalIp().toIpSpace())
+            .setDstIps(neighbor.getPeerAddress().toIpSpace())
+            .setIpProtocols(ImmutableSet.of(IpProtocol.TCP))
+            .setSrcPorts(ImmutableSet.of(SubRange.singleton(reply ? bgpPort : ephemeralPort)))
+            .setDstPorts(ImmutableSet.of(SubRange.singleton(reply ? ephemeralPort : bgpPort)))
+            .build();
+    String name =
+        "SESSION-" + edge.getRouter() + "-" + edge.getName() + (reply ? "-REPLY_" : "-SYN_");
+    EncoderSlice slice =
+        new EncoderSlice(this, hs, graph, name, _cfwdIgnoresWriter, _historyEnumsWriter);
+    SymbolicPacket packet = slice.getSymbolicPacket();
+    slice.add(packet.getTcpSyn());
+    slice.add(_ctx.mkEq(packet.getTcpAck(), _ctx.mkBool(reply)));
+    slice.add(
+        _ctx.mkNot(
+            _ctx.mkOr(
+                packet.getTcpRst(),
+                packet.getTcpFin(),
+                packet.getTcpUrg(),
+                packet.getTcpEce(),
+                packet.getTcpPsh(),
+                packet.getTcpCwr())));
+    _slices.put(name, slice);
+    return new PropertyAdder(slice).instrumentReachability(edge.getPeer()).get(edge.getRouter());
+  }
+
+  boolean modelsIbgp() {
+    return _modelIgp && !_graph.getIbgpNeighbors().isEmpty();
+  }
+
+  int getClusterWidth() {
+    return Math.max(1, _clusterIndexes.size());
+  }
+
+  BitVecExpr clusterMask(Collection<Long> ids) {
+    BigInteger mask = BigInteger.ZERO;
+    for (Long id : ids) {
+      Integer bit = _clusterIndexes.get(id);
+      if (bit != null) {
+        mask = mask.setBit(bit);
+      }
+    }
+    return _ctx.mkBV(mask.toString(), getClusterWidth());
+  }
+
+  Map<Ip, EncoderSlice> getNextHopSlices() {
+    return _nextHopSlices;
+  }
+
+  BoolExpr sessionUp(GraphEdge edge) {
+    BgpActivePeerConfig peer = _graph.getIbgpNeighbors().get(edge);
+    if (peer == null || edge.getPeer() == null) {
+      return _ctx.mkFalse();
+    }
+    GraphEdge reverse = _graph.getOtherEnd().get(edge);
+    if (reverse == null) {
+      return _ctx.mkFalse();
+    }
+    return _ctx.mkOr(
+        _ctx.mkAnd(_sessionReachability.get(edge), _sessionReplies.get(reverse)),
+        _ctx.mkAnd(_sessionReachability.get(reverse), _sessionReplies.get(edge)));
   }
 
   // Create a symbolic boolean
@@ -1131,8 +1266,7 @@ public class Encoder {
     _smtWriter.flush();
     _smtWriter.close();
 
-    Status status = Status.UNSATISFIABLE;
-    // Status status = _solver.check();
+    Status status = _solver.check();
 
     VerificationStats stats = null;
     if (_question.getBenchmark()) {
@@ -1221,7 +1355,7 @@ public class Encoder {
       EncoderSlice slice = entry.getValue();
       if (!name.equals(MAIN_SLICE_NAME)) {
         slice.computeEncoding();
-        overallBestAttrs.addAll(slice.getOverallBestAttrs());
+        // Auxiliary route records are dependencies, not router subspec boundaries.
       }
     }
 
@@ -1240,7 +1374,9 @@ public class Encoder {
 
   private void initOutput() {
     // _outputDirectoryName = createOutputDirectory();
-    _outputDirectoryName = searchOutputDirectory();
+    if (_outputDirectoryName == null) {
+      _outputDirectoryName = searchOutputDirectory();
+    }
 
     String outputSmtEncodingFileName        = _outputDirectoryName + "/smt_encoding.smt2";
     String outputBgpPeersFileName           = _outputDirectoryName + "/0_sim_bgp_peers.txt";
@@ -1251,10 +1387,10 @@ public class Encoder {
     String outputModelIgpName               = _outputDirectoryName + "/0_all_model_igp.txt";
     String outputHistoryEnumsFileName       = _outputDirectoryName + "/0_smt_history_enums.txt";
     String outputCommunityIndexesFileName   = _outputDirectoryName + "/0_smt_community_indexes.txt";
-    String outputOverallAttributesFileName  = _outputDirectoryName + "/0_smt_overall_attributes.txt";
-    String outputControlFwdIgnoresFileName  = _outputDirectoryName + "/0_smt_controlfwd_ignores.txt";
+    String outputOverallAttributesFileName = _outputDirectoryName + "/0_smt_overall_attributes.txt";
+    String outputControlFwdIgnoresFileName = _outputDirectoryName + "/0_smt_controlfwd_ignores.txt";
     String outputPropertyFileName           = _outputDirectoryName + "/0_smt_property.txt";
-    String outputPropertyVariablesFileName  = _outputDirectoryName + "/0_smt_property_variables.txt";
+    String outputPropertyVariablesFileName = _outputDirectoryName + "/0_smt_property_variables.txt";
     String outputKeyPrefixListsFileName     = _outputDirectoryName + "/0_opt_key_prefixlists.txt";
     String outputEmptyCommunitiesFileName   = _outputDirectoryName + "/0_opt_empty_communities.txt";
 
@@ -1370,11 +1506,6 @@ public class Encoder {
     return _symbolicFailures;
   }
 
-  EncoderSlice getSlice(String router) {
-    String s = "SLICE-" + router + "_";
-    return _slices.get(s);
-  }
-
   public Context getCtx() {
     return _ctx;
   }
@@ -1397,10 +1528,6 @@ public class Encoder {
 
   boolean getModelIgp() {
     return _modelIgp;
-  }
-
-  Map<String, Map<String, BoolExpr>> getSliceReachability() {
-    return _sliceReachability;
   }
 
   UnsatCore getUnsatCore() {
@@ -1459,9 +1586,10 @@ public class Encoder {
     _hostnamesWriter.flush();
     _hostnamesWriter.close();
 
-    // write all interfaces
+    // Legacy interface inventory contains control-edge identifiers. An overlay session
+    // has its own identifier without creating a synthetic Interface or neighbor node.
     for (GraphEdge edge : _graph.getAllEdges()) {
-      _interfacesWriter.println(edge.getRouter() + "," + edge.getStart().getName());
+      _interfacesWriter.println(edge.getRouter() + "," + edge.getName());
     }
     _interfacesWriter.flush();
     _interfacesWriter.close();
@@ -1480,6 +1608,15 @@ public class Encoder {
     _ospfPeersWriter.close();
     _bgpPeersWriter.flush();
     _bgpPeersWriter.close();
+
+    // Publish the exact bit positions used by SymbolicBgpState.
+    try (PrintWriter writer =
+        new PrintWriter(new FileWriter(_outputDirectoryName + "/0_smt_cluster_indexes.txt"))) {
+      writer.println(getClusterWidth());
+      _clusterIndexes.forEach((cluster, bit) -> writer.println(cluster + ": " + bit));
+    } catch (IOException e) {
+      throw new IllegalStateException("Cannot export BGP cluster indexes", e);
+    }
 
     // write all communities and related indexes (exclude other community type now)
     ImmutableMap<CommunityVar, Integer> allCommsIndex = _graph.getAllCommunitiesIndex();
@@ -1556,13 +1693,15 @@ public class Encoder {
     BgpActivePeerConfig peerConfig = entry.getValue();
     return edge.getRouter()
         + ","
-        + edge.getStart().getName()
+        + edge.getName()
         + " ("
         + peerConfig.getLocalAs()
         + ") -> "
         + edge.getPeer()
         + ","
-        + edge.getEnd().getName()
+        + (edge.isAbstract()
+            ? "BGP-SESSION-" + peerConfig.getPeerAddress() + "-" + peerConfig.getLocalIp()
+            : edge.getEnd().getName())
         + " ("
         + peerConfig.getRemoteAsns()
         + ")";
@@ -1622,7 +1761,11 @@ public class Encoder {
         // }
 
         String configVarPrefix =
-                "Config_" + hostName + "_RouteFilterList_" + SymbolicUtil.format(routeFilterListName) + "_";
+            "Config_"
+                + hostName
+                + "_RouteFilterList_"
+                + SymbolicUtil.format(routeFilterListName)
+                + "_";
 
         routeFilterList.initSmtVariable(_ctx, _solver, configVarPrefix);
       }
@@ -1634,7 +1777,11 @@ public class Encoder {
           CommunityList communityList = communityListEntry.getValue();
 
           String configVarPrefix =
-              "Config_" + hostName + "_CommunityList_" + SymbolicUtil.format(communityListName) + "_";
+              "Config_"
+                  + hostName
+                  + "_CommunityList_"
+                  + SymbolicUtil.format(communityListName)
+                  + "_";
           // NOTE: Improve SMT variable names compatibility with line numbers
           // configVarPrefix += "_Line0__";
 
@@ -1819,7 +1966,8 @@ public class Encoder {
           for (Community community : communities) {
             String communityString = SymbolicUtil.format(community.getCommunityString());
             String matchString = community.matchString();
-            String configVarName = configVarPrefix + "add_community_" + communityString + "_community";
+            String configVarName =
+                configVarPrefix + "add_community_" + communityString + "_community";
             _formattedToMatchString.put(communityString, matchString);
             _communityToConfigVars
                     .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1830,7 +1978,8 @@ public class Encoder {
           LiteralCommunity lc = (LiteralCommunity) communitySetExpr;
           String communityString = SymbolicUtil.format(lc.getCommunity().getCommunityString());
           String matchString = lc.getCommunity().matchString();
-          String configVarName = configVarPrefix + "add_community_" + communityString + "_community";
+          String configVarName =
+              configVarPrefix + "add_community_" + communityString + "_community";
           _formattedToMatchString.put(communityString, matchString);
           _communityToConfigVars
               .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1862,7 +2011,8 @@ public class Encoder {
           for (Community community : communities) {
             String communityString = SymbolicUtil.format(community.getCommunityString());
             String matchString = community.matchString();
-            String configVarName = configVarPrefixUpdated + "set_community_" + communityString + "_community";
+            String configVarName =
+                configVarPrefixUpdated + "set_community_" + communityString + "_community";
             _formattedToMatchString.put(communityString, matchString);
             _communityToConfigVars
                     .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1874,7 +2024,8 @@ public class Encoder {
           String communityString = SymbolicUtil.format(lc.getCommunity().getCommunityString());
           incrementRoutingPolicyEntryLineNumber();
           String matchString = lc.getCommunity().matchString();
-          String configVarName = configVarPrefixUpdated + "set_community_" + communityString + "_community";
+          String configVarName =
+              configVarPrefixUpdated + "set_community_" + communityString + "_community";
           _formattedToMatchString.put(communityString, matchString);
           _communityToConfigVars
               .computeIfAbsent(communityString, k -> new HashMap<>())

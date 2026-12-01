@@ -72,6 +72,9 @@ class RouterLocalEncodingBuilder:
     )
     # Peer exports are dependencies of local imports, not local ownership roots.
     _ROUTE_DEPENDENCY_TOKENS = _EXPORT_TOKENS + (
+        # OSPF peer exports depend on their protocol RIB, including every
+        # inbound transfer. Otherwise a peer IMPORT record becomes a free input.
+        "_OSPF_IMPORT",
         "_OSPF_BEST",
         "_OSPF_Redistributed",
     )
@@ -237,7 +240,9 @@ class RouterLocalEncodingBuilder:
         if self.model_igp:
             if "0_SLICE-MAIN__reachable" in line:
                 return True
-            if "0_SLICE-" in line and "__reachable" in line:
+            if "__reachable" in line and any(
+                token in line for token in ("0_SLICE-", "0_NEXTHOP-", "0_SESSION-")
+            ):
                 return False
         return any(pattern.search(line) for pattern in self._remove_patterns)
 
@@ -282,9 +287,11 @@ class RouterLocalEncodingBuilder:
         return False
 
     def _has_device_slice_variable(self, line: str) -> bool:
-        """Detect model-IGP device slices that must be shared by all routers."""
+        """Retain complete underlay resolution and TCP session probe constraints."""
         for variable in extract_smt_symbolic_variables(line):
             content = variable.strip("|")
+            if content.startswith(("0_NEXTHOP-", "0_SESSION-")):
+                return True
             for router in self._routers_longest_first:
                 prefix = f"0_SLICE-{router}"
                 if content == prefix or content.startswith(prefix):
@@ -359,12 +366,14 @@ class RouterLocalEncodingBuilder:
         return indexed
 
     def _add_common_assertion(self, line: str) -> bool:
-        """Share assertions that reference the exact source/destination symbols."""
-        target_vars = (
-            {"|0_SLICE-MAIN_dst-ip|", "|0_SLICE-MAIN_src-ip|"}
-            if self.model_igp
-            else {"|0_dst-ip|", "|0_src-ip|"}
+        """Share main-packet domains and header constraints, including ACL fields."""
+        prefix = "0_SLICE-MAIN_" if self.model_igp else "0_"
+        fields = (
+            "dst-ip", "src-ip", "dst-port", "src-port", "ip-protocol",
+            "icmp-code", "icmp-type", "tcp-ack", "tcp-cwr", "tcp-ece",
+            "tcp-fin", "tcp-psh", "tcp-rst", "tcp-syn", "tcp-urg",
         )
+        target_vars = {f"|{prefix}{field}|" for field in fields}
         vars_in_line = set(extract_symbolic_variables_let_aware(line))
         if vars_in_line.intersection(target_vars):
             self.state.common_assertions.add(line)

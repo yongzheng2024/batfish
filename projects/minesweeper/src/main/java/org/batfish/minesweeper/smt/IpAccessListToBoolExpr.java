@@ -187,7 +187,7 @@ public class IpAccessListToBoolExpr implements GenericAclLineMatchExprVisitor<Bo
             not(toBoolExpr(headerSpace.getNotDstIps(), _packet.getDstIp())),
             not(toBoolExpr(headerSpace.getNotDstPorts(), _packet.getDstPort())),
             not(toBoolExpr(headerSpace.getNotSrcIps(), _packet.getSrcIp())),
-            not(toBoolExpr(headerSpace.getSrcPorts(), _packet.getSrcPort())),
+            not(toBoolExpr(headerSpace.getNotSrcPorts(), _packet.getSrcPort())),
             toBoolExpr(headerSpace.getTcpFlags()),
             toBoolExpr(headerSpace.getIcmpCodes(), _packet.getIcmpCode()),
             toBoolExpr(headerSpace.getIcmpTypes(), _packet.getIcmpType()),

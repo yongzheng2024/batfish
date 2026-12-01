@@ -50,10 +50,10 @@ import io.opentracing.SpanContext;
 import io.opentracing.util.GlobalTracer;
 import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.PrintWriter;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintWriter;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -98,7 +98,6 @@ import org.batfish.common.BatfishException;
 import org.batfish.common.BatfishException.BatfishStackTrace;
 import org.batfish.common.BatfishLogger;
 import org.batfish.common.BfConsts;
-import org.batfish.dataplane.ibdp.IncrementalDataPlane;
 import org.batfish.common.CleanBatfishException;
 import org.batfish.common.CompletionMetadata;
 import org.batfish.common.CoordConsts;
@@ -184,6 +183,7 @@ import org.batfish.datamodel.questions.InvalidReachabilityParametersException;
 import org.batfish.datamodel.questions.Question;
 import org.batfish.datamodel.vxlan.Layer2Vni;
 import org.batfish.dataplane.TracerouteEngineImpl;
+import org.batfish.dataplane.ibdp.IncrementalDataPlane;
 import org.batfish.grammar.BatfishCombinedParser;
 import org.batfish.grammar.BatfishParseException;
 import org.batfish.grammar.BatfishParseTreeWalker;
@@ -849,7 +849,7 @@ public class Batfish extends PluginConsumer implements IBatfish {
   }
 
   private static void printBgpRoutes(DataPlane dataplane, PrintWriter writer) {
-    String format = "%-12s %-10s %-20s %-10s %-15s %-30s %-30s %-15s %-10s %-10s%n";
+    String format = "%-12s %-10s %-20s %-10s %-15s %-30s %-30s %-15s %-10s %-10s %s %s %s %s%n";
     String header =
         String.format(
             format,
@@ -862,7 +862,11 @@ public class Batfish extends PluginConsumer implements IBatfish {
             "Communities",
             "LocalPreference",
             "Med",
-            "Weight");
+            "Weight",
+            "ReceivedFrom",
+            "Originator",
+            "Clusters",
+            "FromClient");
     writer.print(header);
     writer.println(repeatChar('=', header.length()));
 
@@ -891,7 +895,11 @@ public class Batfish extends PluginConsumer implements IBatfish {
             route.getCommunities().getCommunities(),
             route.getLocalPreference(),
             route.getMetric(),
-            route.getWeight());
+            route.getWeight(),
+            route.getReceivedFromIp() == null ? "-" : route.getReceivedFromIp(),
+            route.getOriginatorIp(),
+            route.getClusterList(),
+            route.getReceivedFromRouteReflectorClient());
       }
     }
     writer.flush();
