@@ -138,7 +138,7 @@ import org.batfish.minesweeper.utils.MsPair;
  */
 class TransferSSA {
 
-  private static final int INLINE_HEURISTIC = 3000;
+  private static final int INLINE_NODE_BUDGET = 64;
 
   private static int id = 0;
 
@@ -835,7 +835,7 @@ class TransferSSA {
           result = result.addChangedVariables(r);
           acc = _enc.mkIf(r.getFallthroughValue(), acc, r.getReturnValue());
         }
-        pCur.debug("ConjunctionChain Result: " + acc);
+        pCur.debug("ConjunctionChain Result: ", acc);
         return result.setReturnValue(acc);
       }
     }
@@ -953,8 +953,8 @@ class TransferSSA {
       r =
           r.setFallthroughValue(
               _enc.mkOr(r.getFallthroughValue(), _enc.mkNot(r.getReturnAssignedValue())));
-      pCur.debug("CallExpr (return): " + r.getReturnValue());
-      pCur.debug("CallExpr (fallthrough): " + r.getFallthroughValue());
+      pCur.debug("CallExpr (return): ", r.getReturnValue());
+      pCur.debug("CallExpr (fallthrough): ", r.getFallthroughValue());
       return r;
 
     } else if (expr instanceof WithEnvironmentExpr) {
@@ -1621,7 +1621,10 @@ class TransferSSA {
         // entryEnable: all match lineEnables false -> skip entry (else branch)
         // guard = applyEntryEnable(i.getGuard(), guard);
         guard = (BoolExpr) guard.simplify();
-        String str = guard.toString();
+        String str =
+            guard.equals(_enc.mkTrue())
+                ? "true"
+                : guard.equals(_enc.mkFalse()) ? "false" : "symbolic";
 
         // If there are updates in the guard, add them to the parameter p before entering branches
         for (MsPair<String, Expr> changed : r.getChangedVariables()) {
@@ -1629,7 +1632,7 @@ class TransferSSA {
           updateSingleValue(curP, changed.getFirst(), changed.getSecond());
         }
 
-        curP.debug("guard: " + str);
+        curP.debug("guard: ", guard);
         // If we know the branch ahead of time, then specialize
         switch (str) {
           case "true":
@@ -2073,18 +2076,21 @@ class TransferSSA {
     return curResult;
   }
 
-  /*
-   * Check if we can inline a new SSA variable. We can simply conservatively check
-   * if the size of the term will get no larger after inlining. Right now we only
-   * check for True and False values because z3 seems to have some issue with
-   * identifying the AST expression kind (e.g., e.isTrue() throws an exception).
-   */
-  private boolean canInline(Expr e) {
-    // TODO: such a huge hack
-    String s = e.toString();
-    // p.debug("[STRING]: " + s);
-    // p.debug("Can Inline: " + b);
-    return s.length() <= INLINE_HEURISTIC;
+  /** Bounded structural heuristic; an SSA equality preserves semantics when not inlined. */
+  static boolean canInline(Expr expression) {
+    java.util.ArrayDeque<Expr> pending = new java.util.ArrayDeque<>();
+    pending.push(expression);
+    int remaining = INLINE_NODE_BUDGET;
+    while (!pending.isEmpty()) {
+      Expr current = pending.pop();
+      if (--remaining < 0 || current.getNumArgs() + pending.size() > remaining) {
+        return false;
+      }
+      for (Expr argument : current.getArgs()) {
+        pending.push(argument);
+      }
+    }
+    return true;
   }
 
   /*
@@ -2095,7 +2101,7 @@ class TransferSSA {
       TransferParam<SymbolicRouteBV> p, String name, ArithExpr e) {
     ArithExpr eSimple = (ArithExpr) e.simplify();
     if (canInline(eSimple)) {
-      p.debug(name + "=" + eSimple);
+      p.debug(name + "=", eSimple);
       return eSimple;
     }
     String s = "SSA_" + name + generateId();
@@ -2103,14 +2109,14 @@ class TransferSSA {
     // _enc.getAllVariables().add(x);
     BoolExpr eq = _enc.mkEq(x, eSimple);
     _enc.add(eq);
-    p.debug(eq.toString());
+    p.debug(eq::toString);
     return x;
   }
 
   private BoolExpr createBoolVariableWith(TransferParam<SymbolicRouteBV> p, String name, BoolExpr e) {
     BoolExpr simpleE = (BoolExpr) e.simplify();
     if (canInline(simpleE)) {
-      p.debug(name + "=" + simpleE);
+      p.debug(name + "=", simpleE);
       return simpleE;
     }
     String s = "SSA_" + name + generateId();
@@ -2118,7 +2124,7 @@ class TransferSSA {
     // _enc.getAllVariables().add(x);
     BoolExpr eq = _enc.mkEq(x, simpleE);
     _enc.add(eq);
-    p.debug(eq.toString());
+    p.debug(eq::toString);
     return x;
   }
 
@@ -2127,7 +2133,7 @@ class TransferSSA {
     // BitVecExpr simpleE = (BitVecExpr) e.simplify();
     BitVecExpr simpleE = (BitVecExpr) e;
     if (canInline(simpleE)) {
-      p.debug(name + "=" + simpleE);
+      p.debug(name + "=", simpleE);
       return simpleE;
     }
     String s = "SSA_" + name + generateId();
@@ -2135,7 +2141,7 @@ class TransferSSA {
     // _enc.getAllVariables().add(x);
     BoolExpr eq = _enc.mkEq(x, simpleE);
     _enc.add(eq);
-    p.debug(eq.toString());
+    p.debug(eq::toString);
     return x;
   }
 

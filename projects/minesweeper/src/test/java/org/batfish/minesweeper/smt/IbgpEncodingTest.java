@@ -247,6 +247,31 @@ public class IbgpEncodingTest {
     return encoder;
   }
 
+  @Test
+  public void unmatchedNeighborDoesNotAllocateAnUnderlayButPolicyLiteralDoes() throws Exception {
+    SortedMap<String, Configuration> configs = network(true, true, null);
+    Ip unmatched = Ip.parse("203.0.120.99");
+    Ip policyNextHop = Ip.parse("203.0.121.99");
+    peer(configs.get("c"), C, unmatched, false, null);
+    _nf.routingPolicyBuilder()
+        .setOwner(configs.get("c"))
+        .setStatements(
+            ImmutableList.of(new SetNextHop(new IpNextHop(ImmutableList.of(policyNextHop)))))
+        .build();
+    Batfish batfish = BatfishTestUtils.getBatfish(configs, folder);
+    Encoder encoder = encode(batfish);
+    try {
+      assertFalse(encoder.getNextHopSlices().containsKey(unmatched));
+      assertTrue(
+          encoder
+              .getNextHopSlices()
+              .keySet()
+              .containsAll(ImmutableSet.of(A, B, C, Ip.parse("192.0.2.2"), policyNextHop)));
+    } finally {
+      encoder.getCtx().close();
+    }
+  }
+
   /** Export an actual simulation/SMT pair for the Python integration test when requested. */
   @Test
   public void testSpecLensExport() throws Exception {

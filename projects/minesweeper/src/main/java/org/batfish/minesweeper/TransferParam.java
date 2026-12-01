@@ -163,6 +163,19 @@ public class TransferParam<T extends IDeepCopy<T>> {
     return ret;
   }
 
+  public void debug(String prefix, Object value) {
+    if (_debug) {
+      debug(prefix + value);
+    }
+  }
+
+  /** Avoid rendering potentially large symbolic terms when debugging is disabled. */
+  public void debug(java.util.function.Supplier<String> message) {
+    if (_debug) {
+      debug(message.get());
+    }
+  }
+
   public void debug(String str) {
     if (_debug) {
       StringBuilder sb = new StringBuilder();

@@ -658,26 +658,19 @@ public class Encoder {
 
     // Key resolution slices by actual IP, not router name: a router may have several session IPs.
     SortedSet<Ip> nextHops = new TreeSet<>();
-    g.getConfigurations()
-        .values()
-        .forEach(
-            c -> {
-              BgpProcess process = c.getDefaultVrf().getBgpProcess();
-              if (process != null) {
-                process
-                    .getActiveNeighbors()
-                    .values()
-                    .forEach(
-                        n -> {
-                          if (n.getLocalIp() != null) {
-                            nextHops.add(n.getLocalIp());
-                          }
-                          if (n.getPeerAddress() != null) {
-                            nextHops.add(n.getPeerAddress());
-                          }
-                        });
-              }
-            });
+    // Only modeled sessions can introduce endpoint next hops. Unmatched/off-topology
+    // neighbor statements do not produce routes; allocating a whole underlay for each one
+    // creates irrelevant state. Explicit policy next-hop literals are collected below.
+    List<BgpActivePeerConfig> modeledPeers = new ArrayList<>(g.getEbgpNeighbors().values());
+    modeledPeers.addAll(g.getIbgpNeighbors().values());
+    for (BgpActivePeerConfig peer : modeledPeers) {
+      if (peer.getLocalIp() != null) {
+        nextHops.add(peer.getLocalIp());
+      }
+      if (peer.getPeerAddress() != null) {
+        nextHops.add(peer.getPeerAddress());
+      }
+    }
     new AstVisitor() {
       @Override
       public void visit(
@@ -1308,17 +1301,9 @@ public class Encoder {
       numEdges += e.getValue().size();
     }
 
-    // simplify all assertions and record in simplifiedSolver
-    Solver simplifiedSolver = _ctx.mkSolver();
-    // TODO: assertion.simplify always replace "=>" with "or not", but "=>" is more suitable
-    //       added by yongzheng2024 on 20250703
-    for (BoolExpr assertion : _solver.getAssertions()) {
-      // BoolExpr simplifiedAssertion = (BoolExpr) assertion.simplify();
-      BoolExpr simplifiedAssertion = assertion;
-      simplifiedSolver.add(simplifiedAssertion);
-    }
-
-    _smtWriter.println(simplifiedSolver.toString());
+    // Preserve each original assertion, including SSA definitions that are not registered in
+    // _allVariables. A whole-solver string can dominate large overlay encodings and memory.
+    SmtEncodingWriter.write(_ctx, _solver.getAssertions(), _smtWriter);
     _smtWriter.println("(check-sat)");
     _smtWriter.println(";(get-model)");
     _smtWriter.flush();
