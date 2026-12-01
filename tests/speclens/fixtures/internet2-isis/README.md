@@ -24,9 +24,14 @@ interface address; no new routes, addresses, peers or forwarding sinks are intro
   `NULL_ROUTED` traces at chic. For example, chic selects a UOC BGP route for 100.64.10.0/24,
   with next hop 198.32.11.7; the original assumption that the selected route goes to wiscr does
   not hold. These existing queries have not been rewritten to force success.
-- Symbolic property 1: **blocked**, `Unsupported IS-IS symbolic encoding on newy-re1:
-  narrow/mixed metrics (use a wide-metrics-only domain)`.
-- Consistency and subspec: **not run**, because a complete symbolic encoding is unavailable.
+- Symbolic encoding: complete. Property 1 is false, agreeing with the simulation's NULL_ROUTED
+  result; the historical `SmtPropertyTest` requires true and therefore reports a failed assertion.
+- Positive native cross-core probe (ATLA→SEAT): simulation and symbolic both true;
+  **67/67** strict router checks pass, including explicit no-route states on microsoft/microsoft2.
+- Strict consistency for original property 1: **67/67**, satisfaction SAT and violation UNSAT.
+  Before the peer-owned SSA dependency fix, six cores allowed an extra route result (61/67).
+  Simulation/configurations/attribute guarantees were not changed. Other properties and subspecs
+  require separate checks.
 
 Further configuration requirements, rather than assumptions from a simplified topology:
 
@@ -35,15 +40,16 @@ Further configuration requirements, rather than assumptions from a simplified to
 - 146 active IS-IS interfaces use broadcast mode; all 18 connected core-router pairs have multiple
   circuits (two or four), so independent circuit identity matters.
 - LOSA and NEWY enable L1 with narrow/mixed metrics alongside wide-metric L2, and run other protocols.
-- Four IS-IS loopbacks have secondary IPv4 addresses. LOSA has one active unnumbered IS-IS interface.
+- Four IS-IS loopbacks have secondary IPv4 addresses. LOSA has one active addressless IS-IS interface with no edge in the fixed IPv4 topology.
 - Additional VRFs and IPv6 configuration exist; current symbolic claims remain default-VRF IPv4.
 
 Connected/static fixed-policy redistribution, broadcast adjacencies and independent parallel
 circuits and supported mixed boundaries now have minimal-fixture regression coverage
-(36 scenarios / 108 strict checks, with complete external IS-IS attribute guarantees). The retry
-gets past the coarse mixed-protocol guard and reaches narrow/mixed metrics. This is not an
-Internet2 consistency pass: the full encoding has not yet exercised every per-prefix boundary
-check. Next are local narrow L1 origination, secondary loopbacks and the active unnumbered circuit.
+(55 scenarios / 165 strict checks, with complete external IS-IS attribute guarantees). The encoder
+now handles isolated local-L1 compatibility origination/export, passive /32 secondary loopbacks,
+fixed literal tag predicates, and addressless interfaces without fixed-topology edges. Connected
+mixed-metric L1 domains and actual unnumbered adjacencies remain explicitly rejected. These are
+general configuration/topology checks, not conditions on the dataset name.
 The simulation audit was rerun after the upward-advertisement fix: 721 native L2 rows still match
 the independent SPF calculation; nine external L2 rows and zero established iBGP sessions remain.
 The separate overload-only simulation discrepancy is not exercised here: no core has overload set.
@@ -71,8 +77,8 @@ bazel test //projects/allinone:smt_property_tests \
   --test_env=SMT_DIRECTORY_PREFIX=/tmp/fresh-internet2-symbolic
 ```
 
-The last command currently fails at the explicit unsupported-feature check. Do not run slicing on
-its incomplete SMT output. The audit retains converted configurations, parsing/conversion warnings,
+The last command now generates complete SMT and fails the old reachability expectation. Its
+encoding can be sliced; retain the negative property result rather than rewriting it to true. The audit retains converted configurations, parsing/conversion warnings,
 IS-IS/BGP topologies, main/BGP RIBs, and full traceroutes; the Python summary is `audit-report.json`.
 For the before/after experiment, the original ten core files were backed up before removing their
 outer IS-IS comment layer, and the other 57 files were copied unchanged into a separate snapshot.

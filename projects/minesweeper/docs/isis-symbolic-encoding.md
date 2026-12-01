@@ -6,8 +6,9 @@ It is not complete IS-IS support. It adds a native,
 level-specific SPF to the existing Minesweeper SMT encoder and SpecLens pipeline. Unsupported
 configurations fail explicitly. The existing adapted Internet2 snapshot now has its IS-IS
 configuration restored while iBGP remains disabled. Its simulation has been audited; symbolic
-encoding now gets past the coarse mixed-protocol boundary guard and rejects narrow/mixed metrics;
-Internet2 consistency has not run.
+encoding now accepts isolated Juniper compatibility-mode L1 origination, passive /32 secondary
+loopbacks, and fixed tag filters. Complete Internet2 SMT is generated; the first negative Internet2 property passes all 67 strict router checks after fixing peer-owned
+SSA dependencies. Other properties and restored iBGP are checked separately.
 See `tests/speclens/fixtures/internet2-isis/README.md` for the measured features and evidence.
 
 ## Plan and current status
@@ -29,8 +30,8 @@ See `tests/speclens/fixtures/internet2-isis/README.md` for the measured features
    Next: competitive dynamic MAIN selection, L2-to-L1 policies and down-bit provenance.
 6. Connected/static redistribution with fixed export policies, real-neighbor broadcast adjacencies,
    independent parallel circuits, and attachment failure domains are implemented and tested.
-   Internet2 now stops at NEWY's narrow/mixed metrics. Secondary addresses and unnumbered
-   interfaces remain additional blockers. No dataset-specific flags or
+   Isolated Juniper compatibility-mode L1 origination is now supported with a 1–63 metric domain.
+   Internet2 now completes symbolic encoding; general unnumbered adjacencies remain rejected. No dataset-specific flags or
    synthetic OSPF are used.
 
 ## Protocol basis
@@ -78,7 +79,8 @@ shared across the existing packet slices, and independent regression expectation
 
 ## Implemented contract
 
-- Default-VRF IPv4, numbered point-to-point and broadcast circuits, wide-metrics-only processes.
+- Default-VRF IPv4, numbered point-to-point and broadcast circuits, wide-metrics-only processes,
+  plus the isolated local-L1 compatibility case described below.
 - Routers may run L1, L2, or both. L1 requires equal area IDs; L2 allows different areas;
   duplicate neighboring system IDs do not form an adjacency.
 - L1/L2 boundaries advertise selected native/external L1 prefixes into L2, including the L1
@@ -110,9 +112,9 @@ shared across the existing packet slices, and independent regression expectation
   A same-prefix better connected/local/static route does. Explicit interface/discard static sources
   support failure-induced withdrawal. Directly connected IP-only next hops are accepted only with
   zero link/node failure budgets; recursive next-hop behavior is otherwise rejected.
-- Export policy calls, ordered chains, protocol/family/prefix predicates, accept/reject/default
+- Export policy calls, ordered chains, protocol/family/prefix/literal-tag predicates, accept/reject/default
   actions, literal metric and level settings. Every IPv4 prefix length and every interval induced
-  by prefix-filter boundaries is checked to prove that unsupported source protocols cannot be
+  by prefix-filter and tag-comparison boundaries is checked to prove that unsupported source protocols cannot be
   accepted. Current simulation routes are not used as a proof of policy safety.
   Export policies and their referenced prefix lists remain fixed in all consumers (also if shared
   with BGP); they are not advertised as editable fields. Metric subspecs still cover circuit costs.
@@ -130,7 +132,7 @@ Explicitly rejected: dynamic-protocol redistribution, floating static export, un
 predicates/actions, generated routes, competitive dynamic MAIN routes at remote-L1 boundaries,
 recursive/failure-dependent IP-only static MAIN competition, and custom connected/local route
 metadata or kernel/generated MAIN competition at export sources or upward boundaries. L2-to-L1 leaking/down-bit provenance is not implemented.
-Authenticated or unnumbered adjacencies, secondary IPv4 interface addresses, narrow/mixed metrics,
+Authenticated or unnumbered adjacencies, secondary IPv4 outside passive all-/32 loopbacks, general narrow/mixed SPF,
 nonpositive active costs, and domains/advertised metrics large enough to saturate path metrics are also rejected.
 The topology is Batfish's inferred L3 graph; physical L2 adjacencies absent from that graph are not
 inferred separately. IPv6, additional VRFs, packet-level exchanges, and transient convergence are
@@ -161,6 +163,55 @@ The initial recursive Bellman implementation produced correct forwarding on the 
 left internal distances in derived subspecs. Acyclic SPF layers and safe destination-prefix pruning
 make internal state eliminable. The runner checks for residual symbols and proves the resulting
 field range with an UNSAT XOR query, rather than accepting a sampled model.
+
+## Isolated Juniper compatibility-mode L1
+
+This is a topology-proven extension, not general narrow/mixed SPF support. Juniper's default mode
+sends narrow and wide TLVs; `wide-metrics-only` disables the narrow advertisements and allows larger
+interface metrics. See the [Juniper level reference](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/statement/level-edit-protocols-isis.html)
+and [metric display/capping behavior](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-isis-interface.html).
+The Juniper converter already caps non-wide interface costs at 63. Both hierarchical and flat
+Juniper input formats use that converter.
+
+For a non-wide L1 process, the encoder proves there are no potential L1 adjacencies in the fixed
+L3 graph. It uses the same active-level, area, system-ID and physical-edge checks as SPF, before
+any symbolic failures or cost assignments. Local active prefix metrics remain symbolic in 1–63;
+passive prefix metrics remain zero. Selected native prefixes and fixed connected/static exports
+with metrics 0–63 can be advertised into wide L2,
+where the L2 path limit applies (a valid L2 total may exceed 1023). Failure of the source interface
+withdraws the origin. The cost variable denotes the converted effective metric: raw Junos 100 is
+capped at 63; it is not an editable 100-valued source token.
+
+No received L1 TLVs or multi-hop L1 paths exist in this case, so metric-style selection and narrow
+path saturation cannot affect the result. This is why NEWY/LOSA's local-L1 pattern is supportable
+without pretending to implement a mixed-metric network. A live/potential L1 adjacency, non-wide L2,
+other vendors, or export metrics outside the shared 0–63 domain still fail explicitly. Direct redistribution into
+wide L2 remains governed by the existing policy checks.
+
+General support requires more than `wideMetricsOnly=false`: the current VI model lacks distinct
+send/receive metric styles and narrow/wide costs. Simulation does not apply that flag during SPF.
+[RFC 3787 §§5.1–5.2](https://www.rfc-editor.org/rfc/rfc3787.html#section-5) describes the migration
+and unequal-TLV rules; [RFC 5305](https://www.rfc-editor.org/rfc/rfc5305.html) defines wide metrics.
+Those semantics and narrow path limits must be modeled before admitting connected mixed domains.
+
+## Secondary loopbacks, fixed tags, and addressless interfaces
+
+Passive loopbacks whose IPv4 addresses are all /32 now originate every address. Connected route
+selection, owned-destination absorption, inferred destination headers, and counterexamples also
+use all addresses; changing the primary does not change reachability. Loopbacks share node
+availability and do not acquire independent physical-link failures. Multi-address transit
+interfaces and non-/32 secondary loopbacks are still rejected.
+
+Fixed `MatchTag` predicates accept literal comparisons. The policy-source proof partitions the
+entire signed-long tag domain at each literal and its neighboring values, across every prefix
+partition and unsupported protocol. This catches dynamic sources with unseen tags even when they
+are absent from the concrete RIB. Tag-setting actions and dynamic tag expressions remain rejected.
+Export policies remain fixed, including tags; this does not add programmable tag repair fields.
+
+An active interface without IPv4 addresses contributes no IPv4 prefix or metric when the fixed
+L3 graph also has no edge for it. An addressless interface with an explicit graph edge is rejected.
+This admits LOSA's addressless unit without claiming discovery or support of unnumbered physical
+transit links. The fixed-IPv4-topology scope remains unchanged.
 
 ## Simulation differences
 
@@ -221,6 +272,22 @@ speclens/1_router_level_subspec.py` (as one shell command).
   but were never asked for metric, preference, prefix length or history; consistency could pass with
   a weaker guarantee. The cross-level metric mutation and exact subspec proof detect this omission.
 
+- Router-owned SSA definitions are also indexed as dependencies. A receiver's peer-export
+  expression must include the peer's policy definitions, even when those definitions reference
+  peer MAIN inputs. Without this, an unconstrained SSA condition can suppress a valid route.
+  Internet2 property 1 improved from 61/67 to 67/67 strict checks with identical simulation data.
+- Every router exports its MAIN permission variable as a slicing root, including a router with
+  no relevant protocol. Python accepts that metadata and retains the explicit no-route state.
+  Fixed connected/static/IS-IS prefix membership ignores policy annotations on shared converted
+  Prefix objects; changing a policy filter must not change a fixed route's network.
+- Transfer-function inlining uses a bounded AST walk; disabled debug output does not render Z3
+  terms. SMT export streams declarations and assertions rather than formatting the whole solver
+  into one large string. A round-trip XOR test checks assertion equivalence, including symbols
+  absent from the encoder's variable registry.
+- NEXT_HOP slices cover modeled BGP session endpoints and explicit policy literals. Unmatched
+  neighbor statements do not create underlays; this pruning does not use simulation RIBs or
+  established-session observations.
+
 ## Reproduction
 
 Run Java regressions (fresh export path), then Python integration tests:
@@ -235,20 +302,23 @@ SPECLENS_TEST_EXPORT_DIR=/tmp/fresh-isis-exports \
 python3 tests/speclens/run_isis_study.py --output /tmp/fresh-isis-study
 ```
 
-The study creates 36 snapshots from `tests/speclens/fixtures/isis`,
+The study creates 55 snapshots from `tests/speclens/fixtures/isis`,
 `tests/speclens/fixtures/isis-hierarchy`, `tests/speclens/fixtures/isis-boundary`, and
-`tests/speclens/fixtures/isis-circuits`, records independent
+`tests/speclens/fixtures/isis-circuits`, `tests/speclens/fixtures/isis-local-l1`, and
+`tests/speclens/fixtures/isis-secondary`, records independent
 simulation traces and SMT results, checks every router with satisfaction SAT / violation UNSAT,
 and audits field and line subspecs. The hierarchy cases cover attached default, same-area and
 disconnected backbones, upward advertisement/withdrawal, and L1 preference over a cheaper L2
 route. Added cases exercise connected/static export, policy rejection, parallel ECMP/failure, and
 broadcast-only forwarding. Boundary cases cover static shadow/restore, more-specific static,
 non-IS-IS connected suppression, local origination, external L1-to-L2 propagation/withdrawal, and
-a cross-level metric mutation. All 36 scenarios / 108 strict router checks pass. Selected Java regressions pass 98 tests
-(90 Minesweeper and 8 simulation); Python passes 31 tests. All four exact-predicate XOR checks
-are UNSAT.
-The four exact field expectations are:
+a cross-level metric mutation. Local-L1 cases cover metric 10/63, raw-to-effective capping, passive
+origination, withdrawal and a metric mutation. All 55 scenarios / 165 strict router checks pass.
+Selected Java regressions pass 116 tests (108 Minesweeper and 8 simulation); Python passes 32 tests.
+All five exact-predicate XOR checks are UNSAT. The five exact field expectations are:
 
+- The isolated local-L1 prefix metric at C must remain 10 to preserve A's native L2 metric 40.
+  Its domain remains 1–63 after removing the concrete pin.
 - A→B's used metric must remain 10 to preserve A's concrete metric 30.
 - A→C's unused metric may range from 31 through 16777215. At 30 it introduces an additional ECMP
   next hop; below 30 it changes the best route. Increasing it from 50 to 60 preserves the guarantee.

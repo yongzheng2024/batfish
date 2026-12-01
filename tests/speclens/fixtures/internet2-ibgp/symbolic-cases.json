@@ -1,0 +1,22 @@
+[
+  {
+    "name": "isis_core",
+    "expected": true,
+    "property": {
+      "type": "reachability",
+      "ingressNodeRegex": "atla-re1",
+      "finalNodeRegex": "seat-re1",
+      "dstIps": ["198.71.45.27/32"]
+    }
+  },
+  {
+    "name": "ibgp_external",
+    "expected": false,
+    "property": {
+      "type": "reachability",
+      "ingressNodeRegex": "salt-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": ["100.64.10.0/24"]
+    }
+  }
+]

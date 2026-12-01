@@ -17,13 +17,23 @@ An independent SPF calculation matched native L2 metrics and ECMP next hops, inc
 L1 origins on the two dual-level routers. These counts and the reference SPF check remain unchanged after the MAIN-dependent upward
 advertisement fix. This is a concrete simulation check, not a symbolic proof.
 
-**Symbolic validation is currently blocked:** the general encoder explicitly rejects the
-narrow/mixed metrics on `newy-re1`. The coarse mixed-protocol node guard has been replaced by
-per-prefix selection with explicit guards for competitive dynamic routes. Connected/static export,
-supported mixed boundaries, broadcast adjacencies and parallel circuits have minimal-fixture tests.
-The snapshot still requires narrow L1 settings on LOSA/NEWY, secondary addresses and an unnumbered interface.
-The benchmark must not bypass these checks or rewrite simulation expectations to obtain a pass.
-No Internet2 consistency or subspec result is claimed yet.
+**Symbolic encoding now completes.** Isolated Juniper L1 compatibility-mode origination and
+bounded local export, passive /32 secondary loopbacks, and fixed route-tag predicates are supported.
+LOSA's addressless interface has no edge in the fixed IPv4 topology and contributes no IPv4 SPF
+state. This does not add general mixed-metric or unnumbered-adjacency support.
+
+The original property 1 is false in both simulation and SMT; the historical test entry point fails
+because it expects reachability to wiscr. A positive cross-core address query agrees in simulation
+and SMT, with 67/67 strict router checks passing. The first original property also passes 67/67
+strict per-router consistency checks, after a
+general peer-owned SSA dependency fix (previously 61/67). This is one property slice, not proof
+that every Internet2 property or subspec is correct. The benchmark uses no dataset-specific semantic flags.
+
+A separate iBGP test snapshot can be prepared with
+`tests/speclens/fixtures/internet2-ibgp/prepare.py`. It restores the ten retained IPv4 core groups
+without changing neighbors or policies. Simulation establishes 12 directed iBGP sessions among
+HOUS/LOSA/SALT/SEAT; the other six core loopbacks are not advertised by the current IS-IS inputs.
+The maintained baseline in this directory keeps iBGP disabled.
 
 See [the IS-IS audit queries and reproduction instructions](../../tests/speclens/fixtures/internet2-isis/README.md).
 The existing ten chic-to-wiscr properties are retained as diagnostic inputs; all thirty sampled
