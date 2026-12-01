@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -722,10 +723,14 @@ class TransferSSA {
 
     BitVecExpr commsBvNew;
     if (AddCommunity.class.getName().equals(stmtName)) {
-      // BUGFIX: gate AddCommunity on current If-term guard, not returnAssigned from prior terms
+      // A write executes only in the active branch and before the policy returns.
       BoolExpr applyGuard =
           curP.getTermGuard() != null ? curP.getTermGuard() : _enc.mkTrue();
-      commsBvNew = _enc.mkIf(applyGuard, commsBvUpdated, commsBv);
+      commsBvNew =
+          _enc.mkIf(
+              _enc.mkAnd(applyGuard, _enc.mkNot(curResult.getReturnAssignedValue())),
+              commsBvUpdated,
+              commsBv);
     } else {
       commsBvNew = _enc.mkIf(curResult.getReturnAssignedValue(), commsBv, commsBvUpdated);
     }
@@ -847,31 +852,41 @@ class TransferSSA {
         // No identity for an empty FirstMatchChain; default policy should always be set.
         throw new BatfishException("Default policy is not set");
       }
-      TransferResult<BoolExpr, BoolExpr> result = new TransferResult<>();
-      // BUGFIX: thread route state through chain like TransferBDD, not reuse initial pCur
-      TransferParam<SymbolicRouteBV> record = pCur;
-      BoolExpr acc = _enc.mkFalse();
-      for (int i = chainPolicies.size() - 1; i >= 0; i--) {
-        BooleanExpr policyMatcher = chainPolicies.get(i);
+      TransferResult<BoolExpr, BoolExpr> result = initialResult();
+      BoolExpr active = _enc.mkTrue();
+      BoolExpr accepted = _enc.mkFalse();
+      Map<String, Expr> changedValues = new LinkedHashMap<>();
+      // Juniper evaluates policies in order. Only paths that fall through may
+      // execute the next policy, including its writes to route attributes.
+      for (BooleanExpr policyMatcher : chainPolicies) {
         TransferParam<SymbolicRouteBV> param =
-            record
+            pCur.deepCopy()
                 .setDefaultPolicy(null)
                 .setChainContext(TransferParam.ChainContext.CONJUNCTION)
                 .indent();
         TransferResult<BoolExpr, BoolExpr> r = compute(policyMatcher, param);
-        record = param;
+        Set<String> seen = new HashSet<>();
         for (MsPair<String, Expr> changed : r.getChangedVariables()) {
-          if (!changed.getFirst().equals("COMMUNITIES")) {
-            result = result.addChangedVariable(changed.getFirst(), changed.getSecond());
+          String name = changed.getFirst();
+          // Changes are newest first; merge each attribute's final value once.
+          if (name.equals("RETURN") || name.equals("FALLTHROUGH") || !seen.add(name)) {
+            continue;
           }
+          MsPair<Expr, Expr> merged =
+              joinPoint(
+                  pCur,
+                  initialResult(),
+                  active,
+                  new MsPair<>(name, new MsPair<>(changed.getSecond(), null)));
+          changedValues.put(name, merged.getFirst());
         }
-        acc = _enc.mkIf(r.getFallthroughValue(), acc, r.getReturnValue());
+        accepted = _enc.mkIf(active, r.getReturnValue(), accepted);
+        active = _enc.mkAnd(active, r.getFallthroughValue());
       }
-      // BUGFIX: accumulate community side effects along fallthrough chain, not last step only
-      result =
-          result.addChangedVariable("COMMUNITIES", record.getData().getCommunitiesBitVec());
-      pCur.debug("FirstMatchChain Result: " + acc);
-      return result.setReturnValue(acc);
+      for (Map.Entry<String, Expr> changed : changedValues.entrySet()) {
+        result = result.addChangedVariable(changed.getKey(), changed.getValue());
+      }
+      return result.setReturnValue(accepted).setFallthroughValue(active);
     }
 
     if (expr instanceof Not) {
@@ -934,6 +949,10 @@ class TransferSSA {
       pCur = pCur.setCallContext(TransferParam.CallContext.EXPR_CALL);
       TransferResult<BoolExpr, BoolExpr> r =
           compute(pol.getStatements(), pCur.indent().enterScope(name), initialResult());
+      // RoutingPolicy.call falls through when execution reaches the end without a return.
+      r =
+          r.setFallthroughValue(
+              _enc.mkOr(r.getFallthroughValue(), _enc.mkNot(r.getReturnAssignedValue())));
       pCur.debug("CallExpr (return): " + r.getReturnValue());
       pCur.debug("CallExpr (fallthrough): " + r.getFallthroughValue());
       return r;
@@ -1622,8 +1641,9 @@ class TransferSSA {
             break;
           case "false":
             curP.debug("False Branch");
-            compute(
-                i.getFalseStatements(), curP.indent().setTermGuard(_enc.mkFalse()), curResult);
+            curResult =
+                compute(
+                    i.getFalseStatements(), curP.indent().setTermGuard(_enc.mkTrue()), curResult);
             break;
           default:
             curP.debug("True Branch");

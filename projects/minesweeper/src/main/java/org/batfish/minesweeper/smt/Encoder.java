@@ -1726,10 +1726,6 @@ public class Encoder {
     _lineNumber++;
   }
 
-  private void cleanRoutingPolicyEntryLineNumber() {
-    _lineNumber = 0;
-  }
-
   static void initConfigurationConstantsComm(
       Encoder enc, CommunityVar cvar, String configVarPrefix) {
     Community community = cvar.getLiteralValue();
@@ -1805,6 +1801,9 @@ public class Encoder {
             "Config_" + hostName + "_RoutingPolicy_" + SymbolicUtil.format(policyName) + "_";
         // NOTE: Improve SMT variable names compatibility with line numbers
         // configVarPrefix += "_Line0__";
+        // Keep statement ordinals unique throughout the policy, including both If branches.
+        // Resetting on each recursive list aliases constants in mutually exclusive branches.
+        _lineNumber = 0;
         initConfigurationConstants(statements, configVarPrefix);
       }
 
@@ -2098,8 +2097,6 @@ public class Encoder {
         throw new BatfishException(msg);
       }
     }
-
-    cleanRoutingPolicyEntryLineNumber();
   }
 
   private void initConfigurationConstants(

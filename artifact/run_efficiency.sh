@@ -72,9 +72,6 @@ for index in "${!BENCHMARK_NAMES[@]}"; do
         --timeout "${TIMEOUT}"
         "${PROPERTY_ARGUMENTS[@]}"
     )
-    if [[ "${name}" == "Internet2" ]]; then
-        command+=(--internet2)
-    fi
     command+=("${ROOT_DIR}/${path}")
 
     echo "[*] Running ${name} efficiency evaluation (${MODE}) ..."

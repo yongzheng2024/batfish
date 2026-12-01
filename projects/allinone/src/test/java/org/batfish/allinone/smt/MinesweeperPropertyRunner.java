@@ -6,6 +6,7 @@ import java.util.Set;
 import org.batfish.common.Answerer;
 import org.batfish.datamodel.IpWildcard;
 import org.batfish.datamodel.answers.AnswerElement;
+import org.batfish.datamodel.questions.smt.EnvironmentType;
 import org.batfish.main.Batfish;
 import org.batfish.minesweeper.answers.SmtReachabilityAnswerElement;
 import org.batfish.minesweeper.question.SmtReachabilityQuestionPlugin.ReachabilityQuestion;
@@ -27,6 +28,16 @@ final class MinesweeperPropertyRunner {
     }
 
     ReachabilityQuestion question = new ReachabilityQuestion();
+    // The configuration-only simulation has no advertisements from unmodeled neighbors.
+    // Match that input boundary in the symbolic query; modeled eBGP peers are unaffected.
+    if (!_batfish
+        .loadExternalBgpAnnouncements(
+            _batfish.getSnapshot(), _batfish.loadConfigurations(_batfish.getSnapshot()))
+        .isEmpty()) {
+      throw new IllegalArgumentException(
+          "Concrete external BGP advertisements require matching symbolic input constraints");
+    }
+    question.setBaseEnvironmentType(EnvironmentType.NONE);
     question.setIngressNodeRegex(requiredText(property, "ingressNodeRegex"));
     question.setFinalNodeRegex(requiredText(property, "finalNodeRegex"));
 

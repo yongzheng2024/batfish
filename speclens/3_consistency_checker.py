@@ -54,6 +54,16 @@ ConsistencyFailures = Dict[str, List[str]]
 INTERNET2_INITIAL_RESULTS_FILE = ".internet2_initial_results"
 
 
+def _has_status(result: CheckResult, expected: str) -> bool:
+    """Require a valid solver result, not just the lossy is-SAT boolean."""
+    return result == (expected == "sat", expected)
+
+
+def _status_label(result: CheckResult) -> str:
+    status = result[1]
+    return status.upper() if status in ("sat", "unsat", "unknown") else "ERROR"
+
+
 class ConsistencyEncodingBuilder:
     """Combine router-local encodings with stage-1 assume-guarantees."""
 
@@ -198,22 +208,20 @@ class ConsistencyChecker:
         results: RouterCheckResults,
     ) -> None:
         """Report the expected SAT/UNSAT outcome for one router."""
-        satisfaction_sat, _ = results["satisfaction"]
-        violation_sat, _ = results["violation"]
         verbose_info(
             self.verbose_flag,
-            f"Satisfaction result: {'SAT' if satisfaction_sat else 'UNSAT'}",
+            f"Satisfaction result: {_status_label(results['satisfaction'])}",
         )
         verbose_info(
             self.verbose_flag,
-            f"Violation result: {'SAT' if violation_sat else 'UNSAT'}",
+            f"Violation result: {_status_label(results['violation'])}",
         )
 
     @staticmethod
     def _router_passed(results: RouterCheckResults) -> bool:
-        satisfaction_sat, _ = results["satisfaction"]
-        violation_sat, _ = results["violation"]
-        return satisfaction_sat and not violation_sat
+        return _has_status(results["satisfaction"], "sat") and _has_status(
+            results["violation"], "unsat"
+        )
 
     def check_all_routers(
         self,
@@ -290,20 +298,20 @@ class ConsistencyChecker:
         ]
         failures_by_router: Dict[str, List[str]] = {}
         for router, router_results in results.items():
-            satisfaction_sat, satisfaction_output = router_results[
+            _, satisfaction_output = router_results[
                 "satisfaction"
             ]
-            violation_sat, violation_output = router_results["violation"]
+            _, violation_output = router_results["violation"]
             status = "PASS" if self._router_passed(router_results) else "FAIL"
             result_line = (
                 f"Device {router:25} | Satisfaction: "
-                f"{'SAT' if satisfaction_sat else 'UNSAT':5} | Violation: "
-                f"{'SAT' if violation_sat else 'UNSAT':5} | Status: {status}"
+                f"{_status_label(router_results['satisfaction']):5} | Violation: "
+                f"{_status_label(router_results['violation']):5} | Status: {status}"
             )
             verbose_info(self.verbose_flag, result_line)
             summary_lines.append(result_line)
 
-            if not satisfaction_sat:
+            if not _has_status(router_results["satisfaction"], "sat"):
                 self._record_failure(
                     summary_lines,
                     failures_by_router,
@@ -311,7 +319,7 @@ class ConsistencyChecker:
                     "satisfaction",
                     satisfaction_output,
                 )
-            if violation_sat:
+            if not _has_status(router_results["violation"], "unsat"):
                 self._record_failure(
                     summary_lines,
                     failures_by_router,
@@ -483,7 +491,7 @@ class Internet2ConsistencyRefiner:
         candidates = sorted(
             router
             for router, router_results in results.items()
-            if router_results["violation"][0]
+            if _has_status(router_results["violation"], "sat")
         )
         if not candidates:
             return results, 0
@@ -846,9 +854,9 @@ def _collect_consistency_failures(
     failures = {}
     for router, router_results in sorted(results.items()):
         failed_checks = []
-        if not router_results["satisfaction"][0]:
+        if not _has_status(router_results["satisfaction"], "sat"):
             failed_checks.append("satisfaction")
-        if router_results["violation"][0]:
+        if not _has_status(router_results["violation"], "unsat"):
             failed_checks.append("violation")
         if failed_checks:
             failures[router] = failed_checks

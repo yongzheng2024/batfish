@@ -8,9 +8,11 @@ import com.google.common.collect.ImmutableSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import org.batfish.datamodel.AsPath;
 import org.batfish.datamodel.BgpTieBreaker;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.Ip;
+import org.batfish.datamodel.MultipathEquivalentAsPathMatchMode;
 import org.batfish.datamodel.OriginType;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RoutingProtocol;
@@ -18,6 +20,39 @@ import org.junit.Test;
 
 /** Tests of {@link BgpRib} */
 public class BgpRibTest {
+
+  @Test
+  public void testSingleBestPathIgnoresMultipathCompatibility() {
+    Bgpv4Route.Builder builder =
+        Bgpv4Route.testBuilder()
+            .setNetwork(Prefix.ZERO)
+            .setProtocol(RoutingProtocol.BGP)
+            .setOriginType(OriginType.IGP)
+            .setNextHopIp(Ip.parse("192.0.2.1"));
+    Bgpv4Route preferred =
+        builder
+            .setOriginatorIp(Ip.parse("1.1.1.1"))
+            .setReceivedFromIp(Ip.parse("192.0.2.1"))
+            .setAsPath(AsPath.ofSingletonAsSets(65001L))
+            .build();
+    Bgpv4Route other =
+        builder
+            .setOriginatorIp(Ip.parse("2.2.2.2"))
+            .setReceivedFromIp(Ip.parse("192.0.2.2"))
+            .setAsPath(AsPath.ofSingletonAsSets(65002L))
+            .build();
+    for (MultipathEquivalentAsPathMatchMode mode : MultipathEquivalentAsPathMatchMode.values()) {
+      for (List<Bgpv4Route> order :
+          ImmutableList.of(
+              ImmutableList.of(preferred, other), ImmutableList.of(other, preferred))) {
+        Bgpv4Rib rib = new Bgpv4Rib(null, BgpTieBreaker.ROUTER_ID, 1, mode, true, false);
+        assertThat(Integer.signum(rib.comparePreference(preferred, other)), equalTo(1));
+        assertThat(Integer.signum(rib.comparePreference(other, preferred)), equalTo(-1));
+        order.forEach(rib::mergeRoute);
+        assertThat(rib.getTypedRoutes(), equalTo(ImmutableSet.of(preferred)));
+      }
+    }
+  }
 
   @Test
   public void testBestPathComparator() {

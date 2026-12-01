@@ -215,8 +215,8 @@ public abstract class BgpRib<R extends BgpRoute<?, ?>> extends AbstractRib<R> {
   }
 
   private int compareAsPath(AsPath lhs, AsPath rhs) {
-    if (_multipathEquivalentAsPathMatchMode == null) {
-      // Nothing to do; defer to best-path selection
+    if (!isMultipath() || _multipathEquivalentAsPathMatchMode == null) {
+      // AS-path compatibility controls ECMP admission, not single-best-path ranking.
       return 0;
     }
     switch (_multipathEquivalentAsPathMatchMode) {

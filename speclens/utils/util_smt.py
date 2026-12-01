@@ -827,37 +827,12 @@ def check_smt_satisfiability(smt_content: str) -> Tuple[bool, str]:
     except OSError as exc:
         return False, f"Error running Z3: {exc}"
 
-    output = result.stdout.strip()
-    if result.stderr.strip():
-        logger.warning(f"Z3 stderr: {result.stderr.strip()}")
-    if result.returncode != 0:
-        logger.warning(f"Z3 return code: {result.returncode}")
-
-    if "(error" in output:
-        error_lines = [
-            line for line in output.splitlines() if line.startswith("(error")
-        ]
-        error_message = "; ".join(error_lines)
-        if "unknown constant" not in error_message:
-            return False, f"Z3 error: {error_message}"
-
-        logger.warning(f"Compatibility issue detected: {error_message}")
-        for line in reversed(output.splitlines()):
-            status = line.strip()
-            if not status or status.startswith("(error"):
-                continue
-            if status == "sat":
-                return True, "sat (compatibility mode)"
-            if status == "unsat":
-                return False, "unsat (compatibility mode)"
-            break
-        return False, f"Z3 error: {error_message}"
-
-    if output == "sat":
-        return True, output
-    if output == "unsat":
-        return False, output
-    logger.warning(f"Unexpected Z3 output: {output}")
+    try:
+        output = require_successful_z3_output(result, "consistency check")
+    except RuntimeError as exc:
+        return False, str(exc)
+    if output in ("sat", "unsat", "unknown"):
+        return output == "sat", output
     return False, f"Unexpected output: {output}"
 
 
