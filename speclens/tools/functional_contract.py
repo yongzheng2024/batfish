@@ -3,6 +3,7 @@
 import argparse
 from hashlib import sha256
 import importlib.util
+import ipaddress
 import json
 from pathlib import Path
 import sys
@@ -13,7 +14,13 @@ SPECLENS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SPECLENS))
 from utils.util_file import router_local_encoding_file_name
 from utils import util_keyword
-from utils.util_symbolic_contract import call_consistency, check_candidate, derive
+from utils.util_symbolic_contract import (
+    ContractError,
+    call_consistency,
+    check_candidate,
+    compact_by_values,
+    derive,
+)
 from utils.util_symbolic_contract_io import load_problem
 
 
@@ -33,6 +40,10 @@ def main():
     )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout-ms", type=int, default=30000)
+    parser.add_argument(
+        "--compact-prefix",
+        help="retained canonical IPv4 prefix coordinate for optional proved finite-domain regrouping",
+    )
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text())
     spec = importlib.util.spec_from_file_location(
@@ -50,6 +61,28 @@ def main():
     )
     problem, candidate, metadata = load_problem(native_path, interface, manifest)
     result = derive(problem, args.timeout_ms)
+    before_partition = result.compact
+    if args.compact_prefix:
+        coordinates = [
+            v for v in problem.keep if str(v) == args.compact_prefix.strip("|")
+        ]
+        if (
+            len(coordinates) != 1
+            or not z3.is_bv(coordinates[0])
+            or coordinates[0].size() != 32
+        ):
+            raise ContractError(
+                "--compact-prefix must name one retained 32-bit prefix coordinate"
+            )
+        result.compact, metadata["finite_compaction"] = compact_by_values(
+            result.compact,
+            coordinates[0],
+            [
+                int(ipaddress.ip_network(prefix).network_address)
+                for prefix in analyzer.inputs.target_prefixes
+            ],
+            args.timeout_ms,
+        )
     verdict = (
         check_candidate(problem, candidate, args.timeout_ms)
         if candidate is not None
@@ -68,6 +101,10 @@ def main():
     save(args.output / "positive_safety_query.smt2", result.safety_query)
     save(args.output / "functional_subspec_raw.smt2", result.raw)
     save(args.output / "functional_subspec.smt2", result.compact)
+    if args.compact_prefix:
+        save(args.output / "functional_subspec_before_partition.smt2", before_partition)
+    else:
+        (args.output / "functional_subspec_before_partition.smt2").unlink(missing_ok=True)
     metadata.update(
         stats=result.stats,
         candidate=verdict,

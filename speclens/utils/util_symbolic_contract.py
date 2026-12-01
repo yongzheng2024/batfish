@@ -209,6 +209,85 @@ def compact_contract(expression, coordinates, timeout_ms=30000):
     return compact, {str(v): value.sexpr() for v, value in constants}
 
 
+def compact_by_values(expression, coordinate, values, timeout_ms=30000):
+    """Regroup an extracted relation over a proved exhaustive finite BV domain.
+
+    This is post-projection substitution, not a network/QE query per prefix.
+    Other coordinates remain free. A disjoint partition certificate proves full
+    equivalence: both relations are false outside the supplied values, and their
+    cofactors are equivalent at every value. Unknown never accepts a rewrite.
+    """
+    start = monotonic()
+    if not _scalar(coordinate) or not z3.is_bv(coordinate):
+        raise ContractError("Finite compaction requires a scalar bit-vector coordinate")
+    if not z3.is_bool(expression) or any(z3.is_quantifier(n) for n in walk(expression)):
+        raise ContractError("Finite compaction requires a quantifier-free relation")
+    values = tuple(values)
+    if not values or any(
+        type(value) is not int or not 0 <= value < (1 << coordinate.size())
+        for value in values
+    ):
+        raise ContractError(
+            "Finite compaction values must fit the coordinate's unsigned domain"
+        )
+    values = sorted(set(values))
+    groups, cofactors = {}, []
+    for value in values:
+        literal = z3.BitVecVal(value, coordinate.size(), ctx=coordinate.ctx)
+        residual = z3.simplify(z3.substitute(expression, (coordinate, literal)))
+        cofactors.append((literal, residual))
+        groups.setdefault(residual.get_id(), (residual, []))[1].append(literal)
+    candidate = compact_boolean(
+        z3.simplify(
+            z3.Or(
+                *[
+                    z3.And(z3.Or(*[coordinate == v for v in members]), residual)
+                    for residual, members in groups.values()
+                ]
+            )
+        )
+    )
+    # The certificate's partition must not depend on the candidate rewrite: a
+    # buggy compactor could otherwise broaden BOTH candidate and coverage guard.
+    domain = z3.Or(*[coordinate == literal for literal, _ in cofactors])
+    if (
+        _check(
+            z3.And(z3.Or(expression, candidate), z3.Not(domain)),
+            timeout_ms,
+            "finite compaction coverage",
+        )
+        != z3.unsat
+    ):
+        raise ContractError("Finite compaction values do not cover both relations")
+    # Retain ASTs while caching identities. Printed names alone do not distinguish
+    # overloaded declarations/sorts in a programmatically constructed formula.
+    proved, trivial = {}, 0
+    for literal, residual in cofactors:
+        rewritten = z3.simplify(z3.substitute(candidate, (coordinate, literal)))
+        difference = z3.simplify(z3.Xor(residual, rewritten))
+        if z3.is_false(difference):
+            trivial += 1
+            continue
+        key = difference.get_id()
+        if key not in proved:
+            equivalent(residual, rewritten, timeout_ms)
+            proved[key] = difference
+    smaller = len(candidate.sexpr()) < len(expression.sexpr())
+    return candidate if smaller else expression, {
+        "coordinate": str(coordinate),
+        "values": values,
+        "groups": len(groups),
+        "proof_method": "exhaustive disjoint partition; all other coordinates free",
+        "outside_domain": "unsat",
+        "distinct_cofactor_xor_checks": len(proved),
+        "syntactically_equal_cofactors": trivial,
+        "accepted": smaller,
+        "input_nodes": sum(1 for _ in walk(expression)),
+        "output_nodes": sum(1 for _ in walk(candidate if smaller else expression)),
+        "seconds": monotonic() - start,
+    }
+
+
 @dataclass(frozen=True)
 class SharedCall:
     object_id: str

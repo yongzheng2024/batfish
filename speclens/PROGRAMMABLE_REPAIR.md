@@ -143,6 +143,21 @@ algebraically; low-bit masks prevent broadening network addresses into host rang
 Each accepted compact relation is checked by XOR UNSAT. No old configuration
 defaults are restored for unconstrained fields.
 
+An optional `--compact-prefix RETAINED_COORDINATE` regroups an already extracted
+contract by canonical network addresses from the supplied RIB target regions. It
+does not repeat native encoding or projection per prefix. Pure constant substitution
+produces cofactors; identical ASTs share a guard. The result preserves every other
+interface coordinate, including choices and route attributes, as free variables.
+
+This optional pass uses an exhaustive disjoint-partition equivalence certificate:
+both old and new relations must be false outside the listed addresses, and their
+cofactor XOR must be UNSAT at **every** address. Only identical proof queries are
+reused; checking one representative of a group alone is insufficient. Thus a host
+address variable or incomplete address set is rejected if it omits possible states.
+Timeout remains inconclusive. `functional_subspec_before_partition.smt2` retains
+the preceding relation; verification metadata records the finite domain and proof
+counts. The original raw projection remains unchanged.
+
 ## Checks
 
 ```sh
