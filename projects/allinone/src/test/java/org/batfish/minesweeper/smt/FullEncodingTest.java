@@ -230,6 +230,49 @@ public final class FullEncodingTest {
   }
 
   @Test
+  public void testNativeTransferInterfaces() throws IOException {
+    for (boolean fullEncoding : new boolean[] {false, true}) {
+      Encoder e = encode(graph(), fullEncoding);
+      try {
+        EncoderSlice slice = e.getMainSlice();
+        List<ModuleInvocation> calls = slice.getModuleInvocations();
+        assertFalse(calls.isEmpty());
+        if (fullEncoding) {
+          // Each r0 peer has its own import and export boundary.
+          assertEquals(
+              4, calls.stream().filter(call -> call.getEdge().getRouter().equals("r0")).count());
+        }
+        for (ModuleInvocation call : calls) {
+          RouteInterface input = call.getInput();
+          RouteInterface output = call.getOutput();
+          assertSame(slice.getSymbolicPacket().getDstIp(), input.getDestinationIp());
+          assertSame(input.getDestinationIp(), output.getDestinationIp());
+          assertTrue(output.getRecordName().contains(call.getDirection().name()));
+          // The interface points at original encoding variables, not fresh aliases.
+          assertSame(
+              e.getAllVariables().get(output.getPermitted().toString()), output.getPermitted());
+          assertSame(
+              e.getAllVariables().get(output.getPrefixLength().toString()),
+              output.getPrefixLength());
+          assertEquals(fullEncoding, output.getAdminDist() != null);
+          assertEquals(fullEncoding, output.getLocalPref() != null);
+          if (call.getDirection() == ModuleInvocation.Direction.IMPORT) {
+            e.getSolver().push();
+            e.getSolver().add(e.getCtx().mkNot(call.getInvoked()), output.getPermitted());
+            assertEquals(Status.UNSATISFIABLE, e.getSolver().check());
+            e.getSolver().pop();
+          }
+        }
+        supplyRoutes(e);
+        assertEquals(Status.SATISFIABLE, e.getSolver().check());
+      } finally {
+        e._smtWriter.close();
+        e.getCtx().close();
+      }
+    }
+  }
+
+  @Test
   public void testEbgpImportUsesLocalAdministrativeDistance() throws IOException {
     Encoder e = encode(graph(), true);
     try {

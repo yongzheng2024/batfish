@@ -82,6 +82,8 @@ class EncoderSlice {
 
   private List<SymbolicRouteBV> _allSymbolicRoutes;
 
+  private final List<ModuleInvocation> _moduleInvocations = new ArrayList<>();
+
   private Map<String, SymbolicRouteBV> _ospfRedistributed;
 
   private Table2<String, Protocol, Set<Prefix>> _originatedNetworks;
@@ -2210,7 +2212,10 @@ class EncoderSlice {
           //   importFunction via call TransferSSA compute()
           // ELSE
           //   set the SymbolicRoute's permitted to false
-          BoolExpr acc = mkIf(usable, importFunction, val);
+          BoolExpr acc =
+              guardTransfer(
+                  proto, ge, ModuleInvocation.Direction.IMPORT, pol,
+                  varsOther, vars, usable, importFunction);
 
           if (Encoder.ENABLE_DEBUGGING) {
             System.out.println("IMPORT FUNCTION: " + router + " " + varsOther.getName());
@@ -2376,7 +2381,10 @@ class EncoderSlice {
           BoolExpr eqPer = mkEq(ospfRedistribVars.getPermitted(), vars.getPermitted());
           acc = mkIf(usesOspf, mkIf(usable, acc, val), mkIf(usable2, mkAnd(eq, eqPer), val));
         } else {
-          acc = mkIf(usable, acc, val);
+          acc =
+              guardTransfer(
+                  proto, ge, ModuleInvocation.Direction.EXPORT, pol,
+                  varsOther, vars, usable, acc);
         }
 
         for (Prefix p : originations) {
@@ -2657,6 +2665,39 @@ class EncoderSlice {
   /*
    * Getters and Setters
    */
+
+  /**
+   * Record interfaces for eBGP transfers that actually survive native record merging. With full
+   * encoding enabled, import and export records are separate. This does not split the policy from
+   * protocol preprocessing or alter any transfer constraints.
+   */
+  private BoolExpr guardTransfer(
+      Protocol proto,
+      GraphEdge edge,
+      ModuleInvocation.Direction direction,
+      @Nullable RoutingPolicy policy,
+      SymbolicRouteBV input,
+      SymbolicRouteBV output,
+      BoolExpr invoked,
+      BoolExpr transfer) {
+    if (!proto.isBgp() || getGraph().peerType(edge) != Graph.BgpSendType.TO_EBGP) {
+      return mkIf(invoked, transfer, mkNot(output.getPermitted()));
+    }
+    ModuleInvocation invocation =
+        new ModuleInvocation(
+            edge,
+            direction,
+            policy == null ? null : policy.getName(),
+            new RouteInterface(input, _symbolicPacket.getDstIp()),
+            new RouteInterface(output, _symbolicPacket.getDstIp()),
+            invoked);
+    _moduleInvocations.add(invocation);
+    return invocation.guard(getCtx(), transfer);
+  }
+
+  List<ModuleInvocation> getModuleInvocations() {
+    return ImmutableList.copyOf(_moduleInvocations);
+  }
 
   Graph getGraph() {
     return _logicalGraph.getGraph();
