@@ -54,6 +54,7 @@ public class HeaderQuestion extends Question {
   private static final String PROP_USE_ABSTRACTION = "useAbstraction";
   private static final String PROP_BENCHMARK = "benchmark";
   private static final String PROP_FULL_ENCODING = "fullEncoding";
+  private static final String PROP_FULL_REPAIR = "fullRepair";
 
   private Set<FlowDisposition> _actions;
 
@@ -88,6 +89,7 @@ public class HeaderQuestion extends Question {
   private boolean _benchmark;
 
   private boolean _fullEncoding;
+  private boolean _fullRepair;
 
   public HeaderQuestion() {
     _actions = EnumSet.of(FlowDisposition.ACCEPTED);
@@ -107,6 +109,7 @@ public class HeaderQuestion extends Question {
     _stats = false;
     _benchmark = false;
     _fullEncoding = false;
+    _fullRepair = false;
     _bgpRanking.add(BgpDecisionVariable.LOCALPREF);
     _bgpRanking.add(BgpDecisionVariable.PATHLEN);
     _bgpRanking.add(BgpDecisionVariable.MED);
@@ -132,6 +135,7 @@ public class HeaderQuestion extends Question {
     _stats = q._stats;
     _benchmark = q._benchmark;
     _fullEncoding = q._fullEncoding;
+    _fullRepair = q._fullRepair;
   }
 
   /**
@@ -141,12 +145,27 @@ public class HeaderQuestion extends Question {
    */
   @JsonProperty(PROP_FULL_ENCODING)
   public boolean getFullEncoding() {
-    return _fullEncoding;
+    return _fullEncoding || _fullRepair;
   }
 
   @JsonProperty(PROP_FULL_ENCODING)
   public void setFullEncoding(boolean fullEncoding) {
     _fullEncoding = fullEncoding;
+  }
+
+  /**
+   * Include all implemented programmable boundaries. This construction-time option implies full
+   * encoding; it does not enable repair behavior during initial verification. Future programmable
+   * block types should use this same option, rather than introduce per-type CLI modes.
+   */
+  @JsonProperty(PROP_FULL_REPAIR)
+  public boolean getFullRepair() {
+    return _fullRepair;
+  }
+
+  @JsonProperty(PROP_FULL_REPAIR)
+  public void setFullRepair(boolean fullRepair) {
+    _fullRepair = fullRepair;
   }
 
   @Override

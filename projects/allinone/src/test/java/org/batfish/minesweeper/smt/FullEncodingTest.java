@@ -93,6 +93,19 @@ public final class FullEncodingTest {
   }
 
   private Graph graph() throws IOException {
+    return graph(_temp);
+  }
+
+  static Graph graph(TemporaryFolder temp) throws IOException {
+    return graph(temp, false);
+  }
+
+  static Graph graph(TemporaryFolder temp, boolean faultyImport) throws IOException {
+    return graph(temp, faultyImport, false);
+  }
+
+  static Graph graph(TemporaryFolder temp, boolean faultyImport, boolean faultyExport)
+      throws IOException {
     NetworkFactory nf = new NetworkFactory();
     List<Configuration> nodes = new ArrayList<>();
     for (int i = 0; i < 3; i++) {
@@ -117,10 +130,52 @@ public final class FullEncodingTest {
       peer(nodes.get(i), "to-r0", "10.0." + i + ".2", "10.0." + i + ".1", 65000 + i, 65000);
       peer(nodes.get(i), "external", "10.1." + i + ".1", "10.1." + i + ".2", 65000 + i, 65100 + i);
     }
+    if (faultyImport) {
+      Configuration r0 = nodes.get(0);
+      RoutingPolicy.builder()
+          .setOwner(r0)
+          .setName("FAULTY_IMPORT")
+          .setStatements(
+              ImmutableList.of(
+                  new SetLocalPreference(
+                      new org.batfish.datamodel.routing_policy.expr.LiteralLong(900)),
+                  Statements.ExitReject.toStaticStatement()))
+          .build();
+      BgpActivePeerConfig.builder()
+          .setBgpProcess(r0.getDefaultVrf().getBgpProcess())
+          .setLocalAs(65000L)
+          .setRemoteAs(65001L)
+          .setLocalIp(Ip.parse("10.0.1.1"))
+          .setPeerAddress(Ip.parse("10.0.1.2"))
+          .setIpv4UnicastAddressFamily(
+              Ipv4UnicastAddressFamily.builder().setImportPolicy("FAULTY_IMPORT").build())
+          .build();
+    }
+    if (faultyExport) {
+      Configuration r1 = nodes.get(1);
+      RoutingPolicy.builder()
+          .setOwner(r1)
+          .setName("FAULTY_EXPORT")
+          .setStatements(
+              ImmutableList.of(
+                  new org.batfish.datamodel.routing_policy.statement.SetMetric(
+                      new org.batfish.datamodel.routing_policy.expr.LiteralLong(900)),
+                  Statements.ExitReject.toStaticStatement()))
+          .build();
+      BgpActivePeerConfig.builder()
+          .setBgpProcess(r1.getDefaultVrf().getBgpProcess())
+          .setLocalAs(65001L)
+          .setRemoteAs(65000L)
+          .setLocalIp(Ip.parse("10.0.1.2"))
+          .setPeerAddress(Ip.parse("10.0.1.1"))
+          .setIpv4UnicastAddressFamily(
+              Ipv4UnicastAddressFamily.builder().setExportPolicy("FAULTY_EXPORT").build())
+          .build();
+    }
     Batfish batfish =
         BatfishTestUtils.getBatfish(
             ImmutableSortedMap.of("r0", nodes.get(0), "r1", nodes.get(1), "r2", nodes.get(2)),
-            _temp);
+            temp);
     return new Graph(batfish, batfish.getSnapshot());
   }
 
@@ -371,6 +426,28 @@ public final class FullEncodingTest {
       assertEquals(Status.SATISFIABLE, s.check());
       // Native output binding keeps receiver-local AD initialized before the policy.
       s.add(ctx.mkNot(ctx.mkEq(output.getAdminDist(), ctx.mkInt(20))));
+      assertEquals(Status.UNSATISFIABLE, s.check());
+
+      // Opening the policy disables its real, non-inlined SSA definition, not just the main ITE.
+      ProgrammableTransfer programmable = transfer.computeProgrammableImport();
+      List<TransferEncoding.Definition> owned = programmable.getNativeEncoding().getDefinitions();
+      assertFalse(owned.isEmpty());
+      s = ctx.mkSolver();
+      s.add(programmable.getRelation(ctx), input.getPermitted());
+      for (BoolExpr constraint : programmable.getSideConstraints(ctx, ctx.mkTrue())) {
+        s.add(constraint);
+      }
+      for (TransferEncoding.Definition definition : owned) {
+        s.add(programmable.guardDefinition(ctx, definition));
+      }
+      s.add(ctx.mkNot(owned.get(0).getConstraint()));
+      s.push();
+      s.add(
+          programmable.getEnabled(),
+          programmable.getSymbolicEncoding().getPolicyResult().getPermitted());
+      assertEquals(Status.SATISFIABLE, s.check());
+      s.pop();
+      s.add(ctx.mkNot(programmable.getEnabled()));
       assertEquals(Status.UNSATISFIABLE, s.check());
     } finally {
       e._smtWriter.close();

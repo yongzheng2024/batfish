@@ -233,7 +233,11 @@ junit_tests(
     size = "small",
     srcs = glob(
         ["src/test/java/org/batfish/minesweeper/smt/*.java"],
-        exclude = ["src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java"],
+        exclude = [
+            "src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java",
+            "src/test/java/org/batfish/minesweeper/smt/ProgrammableTransferTest.java",
+            "src/test/java/org/batfish/minesweeper/smt/ProgrammableExportTest.java",
+        ],
     ),
     tags = ["z3"],
     data = [
@@ -257,7 +261,11 @@ junit_tests(
 junit_tests(
     name = "full_encoding_tests",
     size = "small",
-    srcs = ["src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java"],
+    srcs = [
+        "src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java",
+        "src/test/java/org/batfish/minesweeper/smt/ProgrammableTransferTest.java",
+        "src/test/java/org/batfish/minesweeper/smt/ProgrammableExportTest.java",
+    ],
     tags = ["z3"],
     deps = [
         "//projects/batfish",

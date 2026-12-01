@@ -305,6 +305,8 @@ public class Encoder {
   private SymbolicFailures _symbolicFailures;
   // a map of all smt variables, the relevant format is <Expr.toString(), Expr>
   private Map<String, Expr> _allVariables;
+  // Shared by all programmable block kinds, including blocks without route-map invocations.
+  private final Set<BoolExpr> _programmableEnables = new java.util.LinkedHashSet<>();
 
   private Graph _graph;
 
@@ -1125,6 +1127,15 @@ public class Encoder {
       simplifiedSolver.add(simplifiedAssertion);
     }
 
+    // Initial verification concerns the installed configuration. Close every selected block in
+    // this exported query, without pinning the reusable solver to native mode for later repair.
+    for (Encoder encoder = this; encoder != null; encoder = encoder._previousEncoder) {
+      for (BoolExpr enabled : encoder._programmableEnables) {
+        simplifiedSolver.add(_ctx.mkNot(enabled));
+      }
+    }
+    numConstraints = simplifiedSolver.getAssertions().length;
+
     _smtWriter.println(simplifiedSolver.toString());
     _smtWriter.println("(check-sat)");
     _smtWriter.println(";(get-model)");
@@ -1389,6 +1400,12 @@ public class Encoder {
 
   Map<String, Expr> getAllVariables() {
     return _allVariables;
+  }
+
+  /** Register every new programmable block here so initial verification closes it. */
+  void registerProgrammableEnable(BoolExpr enabled) {
+    _programmableEnables.add(enabled);
+    _allVariables.put(enabled.toString(), enabled);
   }
 
   int getId() {

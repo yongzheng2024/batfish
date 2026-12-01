@@ -83,6 +83,10 @@ class EncoderSlice {
   private List<SymbolicRouteBV> _allSymbolicRoutes;
 
   private final List<ModuleInvocation> _moduleInvocations = new ArrayList<>();
+  @Nullable private GraphEdge _programmableEdge;
+  @Nullable private ModuleInvocation.Direction _programmableDirection;
+  private final boolean _fullRepair;
+  private boolean _encodingStarted;
 
   private Map<String, SymbolicRouteBV> _ospfRedistributed;
 
@@ -104,6 +108,7 @@ class EncoderSlice {
   EncoderSlice(Encoder enc, HeaderSpace h, Graph graph, String sliceName) {
     _encoder = enc;
     _sliceName = sliceName;
+    _fullRepair = enc.getQuestion().getFullRepair();
     _headerSpace = h;
     _allSymbolicRoutes = new ArrayList<>();
     _optimizations = new Optimizations(this);
@@ -733,7 +738,12 @@ class EncoderSlice {
                     String name =
                         String.format(
                             "%d_%s%s_%s_%s_%s",
-                            _encoder.getId(), _sliceName, router, proto.name(), "SINGLE-EXPORT", "");
+                            _encoder.getId(),
+                            _sliceName,
+                            router,
+                            proto.name(),
+                            "SINGLE-EXPORT",
+                            "");
                     ev1 =
                         new SymbolicRouteBV(
                             this, name, router, proto, _optimizations, null, e.isAbstract());
@@ -938,7 +948,12 @@ class EncoderSlice {
                     String name =
                         String.format(
                             "%d_%s%s_%s_%s_%s",
-                            _encoder.getId(), _sliceName, router, proto.name(), "EXPORT", ifaceName);
+                            _encoder.getId(),
+                            _sliceName,
+                            router,
+                            proto.name(),
+                            "EXPORT",
+                            ifaceName);
                     SymbolicRouteBV vars =
                         new SymbolicRouteBV(
                             this, name, router, proto, _optimizations, null, ge.isAbstract());
@@ -2200,8 +2215,18 @@ class EncoderSlice {
           TransferSSA f = new TransferSSA(
               this, conf, varsOther, vars, proto, statements, cost, ge, false,
               _logicalGraph.getGraph().getAllCommunitiesIndex());
-          TransferEncoding encoding = f.computeEncoding(false);
-          addTransferDefinitions(encoding);
+          TransferEncoding encoding;
+          ProgrammableTransfer programmable = null;
+          if (proto.isBgp() && isProgrammableCall(ge, ModuleInvocation.Direction.IMPORT)) {
+            programmable = f.computeProgrammableImport();
+            encoding = programmable.getNativeEncoding();
+            for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
+              add(programmable.guardDefinition(getCtx(), definition));
+            }
+          } else {
+            encoding = f.computeEncoding(false);
+            addTransferDefinitions(encoding);
+          }
           importFunction = encoding.getRelation();
 
           // IF
@@ -2217,7 +2242,7 @@ class EncoderSlice {
           BoolExpr acc =
               guardTransfer(
                   proto, ge, ModuleInvocation.Direction.IMPORT, pol,
-                  varsOther, vars, usable, encoding);
+                  varsOther, vars, usable, encoding, programmable);
 
           if (Encoder.ENABLE_DEBUGGING) {
             System.out.println("IMPORT FUNCTION: " + router + " " + varsOther.getName());
@@ -2357,8 +2382,18 @@ class EncoderSlice {
         TransferSSA f = new TransferSSA(
             this, conf, varsOther, vars, proto, statements, cost, ge, true,
             _logicalGraph.getGraph().getAllCommunitiesIndex());
-        TransferEncoding encoding = f.computeEncoding(isEbgp);
-        addTransferDefinitions(encoding);
+        TransferEncoding encoding;
+        ProgrammableTransfer programmable = null;
+        if (proto.isBgp() && isProgrammableCall(ge, ModuleInvocation.Direction.EXPORT)) {
+          programmable = f.computeProgrammableExport();
+          encoding = programmable.getNativeEncoding();
+          for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
+            add(programmable.guardDefinition(getCtx(), definition));
+          }
+        } else {
+          encoding = f.computeEncoding(isEbgp);
+          addTransferDefinitions(encoding);
+        }
         acc = encoding.getRelation();
 
         BoolExpr usable =
@@ -2388,7 +2423,7 @@ class EncoderSlice {
           acc =
               guardTransfer(
                   proto, ge, ModuleInvocation.Direction.EXPORT, pol,
-                  varsOther, vars, usable, encoding);
+                  varsOther, vars, usable, encoding, programmable);
         }
 
         for (Prefix p : originations) {
@@ -2645,9 +2680,15 @@ class EncoderSlice {
    * relevant constraints.
    */
   void computeEncoding() {
+    _encodingStarted = true;
     addBoundConstraints();
     addCommunityConstraints();
     addTransferFunction();
+    if (_programmableEdge != null
+        && _moduleInvocations.stream().noneMatch(call -> call.getProgrammable() != null)) {
+      throw new IllegalStateException(
+          "Selected " + _programmableDirection + " has no encoded transfer: " + _programmableEdge);
+    }
     addHistoryConstraints();
 
     addBestPerProtocolConstraints();
@@ -2683,7 +2724,8 @@ class EncoderSlice {
       SymbolicRouteBV input,
       SymbolicRouteBV output,
       BoolExpr invoked,
-      TransferEncoding encoding) {
+      TransferEncoding encoding,
+      @Nullable ProgrammableTransfer programmable) {
     if (!proto.isBgp() || getGraph().peerType(edge) != Graph.BgpSendType.TO_EBGP) {
       return mkIf(invoked, encoding.getRelation(), mkNot(output.getPermitted()));
     }
@@ -2695,8 +2737,12 @@ class EncoderSlice {
             new RouteInterface(input, _symbolicPacket.getDstIp()),
             new RouteInterface(output, _symbolicPacket.getDstIp()),
             invoked,
-            encoding);
+            encoding,
+            programmable);
     _moduleInvocations.add(invocation);
+    for (BoolExpr constraint : invocation.getSideConstraints(getCtx())) {
+      add(constraint);
+    }
     return invocation.guard(getCtx());
   }
 
@@ -2708,6 +2754,60 @@ class EncoderSlice {
 
   List<ModuleInvocation> getModuleInvocations() {
     return ImmutableList.copyOf(_moduleInvocations);
+  }
+
+  /**
+   * Expose one eBGP call's symbolic switch before encoding. The switch is left free for the
+   * caller to constrain; this does not certify an arbitrary open policy against the network
+   * specification. Other references to the same policy remain native. Full encoding is required to
+   * keep boundaries.
+   */
+  void openImport(String router, String interfaceName) {
+    openTransfer(router, interfaceName, ModuleInvocation.Direction.IMPORT);
+  }
+
+  void openExport(String router, String interfaceName) {
+    openTransfer(router, interfaceName, ModuleInvocation.Direction.EXPORT);
+  }
+
+  /** Construction-time repair option shared by current and future programmable block encoders. */
+  boolean getFullRepair() {
+    return _fullRepair;
+  }
+
+  private boolean isProgrammableCall(GraphEdge edge, ModuleInvocation.Direction direction) {
+    return (_fullRepair && isMainSlice() && isEbgpEdge(edge))
+        || (direction == _programmableDirection && edge.equals(_programmableEdge));
+  }
+
+  private boolean isEbgpEdge(GraphEdge edge) {
+    BgpActivePeerConfig peer = getGraph().getEbgpNeighbors().get(edge);
+    return peer != null
+        && peer.getLocalAs() != null
+        && !peer.getRemoteAsns().equals(org.batfish.datamodel.LongSpace.of(peer.getLocalAs()))
+        && getGraph().peerType(edge) == Graph.BgpSendType.TO_EBGP;
+  }
+
+  private void openTransfer(
+      String router, String interfaceName, ModuleInvocation.Direction direction) {
+    if (_encodingStarted || _programmableEdge != null || _fullRepair) {
+      throw new IllegalStateException(
+          "Select one call before encoding, or use full repair to include all supported blocks");
+    }
+    if (!isMainSlice() || !_optimizations.getFullEncoding()) {
+      throw new IllegalArgumentException(
+          "Programmable transfer requires the main slice and full encoding");
+    }
+    List<GraphEdge> matches =
+        getGraph().getEdgeMap().getOrDefault(router, Collections.emptyList()).stream()
+            .filter(edge -> edge.getStart().getName().equals(interfaceName) && isEbgpEdge(edge))
+            .collect(java.util.stream.Collectors.toList());
+    if (matches.size() != 1) {
+      throw new IllegalArgumentException(
+          "Expected one eBGP edge at " + router + ":" + interfaceName);
+    }
+    _programmableEdge = matches.get(0);
+    _programmableDirection = direction;
   }
 
   Graph getGraph() {

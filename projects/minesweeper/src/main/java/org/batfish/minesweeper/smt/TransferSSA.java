@@ -4,6 +4,7 @@ import static org.batfish.minesweeper.CommunityVarCollector.collectCommunityVars
 import static org.batfish.minesweeper.bdd.CommunityVarConverter.toCommunityVar;
 
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BitVecExpr;
@@ -160,6 +161,7 @@ class TransferSSA {
   private RouteInterface _policyResult;
   private Map<TransferEncoding.OutputField, BoolExpr> _outputBindings;
   private BoolExpr _outputValidity;
+  private SymbolicRouteBV _preparedInput;
 
   TransferSSA(
       EncoderSlice encoderSlice,
@@ -733,7 +735,8 @@ class TransferSSA {
       //   throw new BatfishException("configCommunities: " +
       //       stmtName + " enable SMT variable but line enable flag is null");
       // }
-      BitVecExpr newX = createBitVecVariableWith(curP, "COMMUNITIES", _commsIndex.size(), commsBvNew);
+      BitVecExpr newX =
+          createBitVecVariableWith(curP, "COMMUNITIES", _commsIndex.size(), commsBvNew);
       BitVecExpr oldX = curP.getData().getCommunitiesBitVec();
       x = newX;
       // NOTE: symbolic encoding for the line enable
@@ -2199,6 +2202,7 @@ class TransferSSA {
     _outputBindings = null;
     _outputValidity = null;
     TransferParam<SymbolicRouteBV> p = preparePolicyInput(isEbgp);
+    _preparedInput = new SymbolicRouteBV(p.getData());
     RouteInterface policyInput =
         new RouteInterface(p.getData(), _enc.getSymbolicPacket().getDstIp());
     _definitionPhase = TransferEncoding.Phase.POLICY;
@@ -2210,6 +2214,72 @@ class TransferSSA {
 
   private void recordDefinition(TransferParam<SymbolicRouteBV> p, BoolExpr constraint) {
     _definitions.add(new TransferEncoding.Definition(_definitionPhase, p.getScope(), constraint));
+  }
+
+  /** Opens an import call while retaining protocol preprocessing and output handling. */
+  ProgrammableTransfer computeProgrammableImport() {
+    if (_isExport) {
+      throw new IllegalArgumentException("Expected an import transfer");
+    }
+    return computeProgrammable(false);
+  }
+
+  /** Opens an eBGP export after the native hop/default/aggregate preprocessing. */
+  ProgrammableTransfer computeProgrammableExport() {
+    if (!_isExport) {
+      throw new IllegalArgumentException("Expected an export transfer");
+    }
+    return computeProgrammable(true);
+  }
+
+  private ProgrammableTransfer computeProgrammable(boolean isEbgp) {
+    if (!_proto.isBgp()
+        || !_enc.getOptimizations().getFullEncoding()
+        || _enc.getGraph().peerType(_graphEdge) != Graph.BgpSendType.TO_EBGP) {
+      throw new IllegalArgumentException(
+          "Programmable transfer requires full encoding and an eBGP edge");
+    }
+    TransferEncoding nativeEncoding = computeEncoding(isEbgp);
+    SymbolicRouteBV result = new SymbolicRouteBV(_preparedInput);
+    com.microsoft.z3.Context ctx = _enc.getCtx();
+    String name = _current.getName() + "_programmable";
+    BoolExpr enabled = ctx.mkBoolConst(name + "_enabled");
+    _enc.getEncoder().registerProgrammableEnable(enabled);
+
+    BoolExpr invoked = ctx.mkBoolConst(name + "_invoked");
+    _enc.getAllVariables().put(invoked.toString(), invoked);
+
+    // A single call exposes the existing output record. Do not allocate duplicate output
+    // attributes or policy functions. Its native domains and rejected-route defaults still apply.
+    result.setPermitted(_current.getPermitted());
+    result.setMetric(_current.getMetric());
+    result.setMed(_current.getMed());
+    result.setLocalPref(_current.getLocalPref());
+    result.setCommunitiesBitVec(_current.getCommunitiesBitVec());
+
+    // Reuse native postprocessing for prefix/AD and all other protocol metadata. Only the selected
+    // attributes above are open; the old policy's transformed values must not leak into this
+    // branch.
+    TransferParam<SymbolicRouteBV> p = new TransferParam<>(result, Encoder.ENABLE_DEBUGGING);
+    TransferResult<BoolExpr, BoolExpr> policyResult =
+        initialResult().setReturnValue(_current.getPermitted());
+    BoolExpr related = relateVariables(p, policyResult);
+    // Prepend-only is an explicit capability boundary, not a universal BGP invariant.
+    BoolExpr relation =
+        ctx.mkImplies(
+            _current.getPermitted(),
+            (BoolExpr)
+                ctx.mkAnd(related, ctx.mkGe(_current.getMetric(), _preparedInput.getMetric()))
+                    .simplify());
+    TransferEncoding symbolicEncoding =
+        new TransferEncoding(
+            nativeEncoding.getPolicyInput(),
+            new RouteInterface(_current, _enc.getSymbolicPacket().getDstIp()),
+            ImmutableList.of(),
+            _outputBindings,
+            _outputValidity,
+            relation);
+    return new ProgrammableTransfer(enabled, invoked, nativeEncoding, symbolicEncoding);
   }
 
   private TransferParam<SymbolicRouteBV> preparePolicyInput(boolean isEbgp) {
