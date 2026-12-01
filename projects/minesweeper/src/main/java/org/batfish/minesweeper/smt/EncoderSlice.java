@@ -37,7 +37,11 @@ import org.batfish.datamodel.SubRange;
 import org.batfish.datamodel.acl.MatchHeaderSpace;
 import org.batfish.datamodel.questions.smt.BgpDecisionVariable;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
+import org.batfish.datamodel.routing_policy.expr.MatchPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.MatchProtocol;
+import org.batfish.datamodel.routing_policy.expr.NamedCommunitySet;
+import org.batfish.datamodel.routing_policy.expr.NamedPrefixSet;
 import org.batfish.datamodel.routing_policy.statement.If;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements;
@@ -86,6 +90,18 @@ class EncoderSlice {
   private final Map<String, Map<String, ProgrammablePrefixSet>> _programmablePrefixSets =
       new java.util.LinkedHashMap<>();
   private final Map<String, Map<String, ProgrammableCommunitySet>> _programmableCommunitySets =
+      new java.util.LinkedHashMap<>();
+  private final Map<String, ProgrammableReference> _prefixListReferences =
+      new java.util.LinkedHashMap<>();
+  private final Map<String, Map<String, ProgrammablePrefixSet>> _freshPrefixSets =
+      new java.util.LinkedHashMap<>();
+  private final Map<String, ProgrammableReference> _communityListReferences =
+      new java.util.LinkedHashMap<>();
+  private final Map<String, Map<String, ProgrammableCommunitySet>> _freshCommunitySets =
+      new java.util.LinkedHashMap<>();
+  private final Map<String, ProgrammableReference> _routingPolicyReferences =
+      new java.util.LinkedHashMap<>();
+  private final Map<String, ProgrammableRoutingPolicy> _freshRoutingPolicies =
       new java.util.LinkedHashMap<>();
   @Nullable private GraphEdge _programmableEdge;
   @Nullable private ModuleInvocation.Direction _programmableDirection;
@@ -2688,12 +2704,36 @@ class EncoderSlice {
     addBoundConstraints();
     addCommunityConstraints();
     addTransferFunction();
+    List<ProgrammableReference> references = new ArrayList<>(_prefixListReferences.values());
+    references.addAll(_communityListReferences.values());
+    references.addAll(_routingPolicyReferences.values());
+    for (ProgrammableReference reference : references) {
+      if (reference.getCalls() == 0) {
+        throw new IllegalStateException(
+            "Configured reference was not evaluated: " + reference.getChoice());
+      }
+    }
+    for (ProgrammablePrefixSet object : getFreshPrefixSets()) {
+      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
+        add(constraint);
+      }
+    }
     for (ProgrammablePrefixSet object : getProgrammablePrefixSets()) {
       for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
         add(constraint);
       }
     }
+    for (ProgrammableCommunitySet object : getFreshCommunitySets()) {
+      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
+        add(constraint);
+      }
+    }
     for (ProgrammableCommunitySet object : getProgrammableCommunitySets()) {
+      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
+        add(constraint);
+      }
+    }
+    for (ProgrammableRoutingPolicy object : _freshRoutingPolicies.values()) {
       for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
         add(constraint);
       }
@@ -2754,6 +2794,11 @@ class EncoderSlice {
             encoding,
             programmable);
     _moduleInvocations.add(invocation);
+    ProgrammableReference reference = getRoutingPolicyReference(edge, direction);
+    if (reference != null && reference.hasFresh()) {
+      String fresh = reference.getCandidates().get(reference.getCandidates().size() - 1);
+      _freshRoutingPolicies.get(edge.getRouter() + ":" + fresh).addCall(invocation);
+    }
     for (BoolExpr constraint : invocation.getSideConstraints(getCtx())) {
       add(constraint);
     }
@@ -2787,6 +2832,255 @@ class EncoderSlice {
   /** Construction-time repair option shared by current and future programmable block encoders. */
   boolean getFullRepair() {
     return _fullRepair;
+  }
+
+  private static String policyReferenceKey(
+      String router, String interfaceName, ModuleInvocation.Direction direction) {
+    return router + ":" + direction + ":" + interfaceName;
+  }
+
+  /**
+   * Register one explicit neighbor import/export reference. Existing alternatives use their native
+   * policy bodies; the last candidate is one router-scoped shared NEW object. Candidate discovery,
+   * nested policy-reference rewriting and peer-group source-location recovery are not inferred.
+   */
+  void addRoutingPolicyReference(
+      String router,
+      String interfaceName,
+      ModuleInvocation.Direction direction,
+      List<String> alternatives,
+      String freshName) {
+    Configuration owner = referenceOwner(router);
+    List<GraphEdge> edges = new ArrayList<>();
+    for (GraphEdge edge : getGraph().getEdgeMap().get(router)) {
+      if (edge.getStart().getName().equals(interfaceName)
+          && getGraph().peerType(edge) == Graph.BgpSendType.TO_EBGP) {
+        edges.add(edge);
+      }
+    }
+    if (edges.size() != 1) {
+      throw new IllegalArgumentException("Expected one eBGP parent reference: " + interfaceName);
+    }
+    GraphEdge edge = edges.get(0);
+    RoutingPolicy policy =
+        direction == ModuleInvocation.Direction.IMPORT
+            ? getGraph().findImportRoutingPolicy(router, Protocol.BGP, edge)
+            : getGraph().findExportRoutingPolicy(router, Protocol.BGP, edge);
+    if (policy == null) {
+      throw new IllegalArgumentException(
+          "Explicit reference candidates require a named current policy");
+    }
+    String key = policyReferenceKey(router, interfaceName, direction);
+    if (_routingPolicyReferences.containsKey(key)) {
+      throw new IllegalArgumentException("Routing policy reference already registered: " + key);
+    }
+    if (freshName.isEmpty() || owner.getRoutingPolicies().containsKey(freshName)) {
+      throw new IllegalArgumentException("Routing policy name is not fresh: " + freshName);
+    }
+    List<String> candidates = new ArrayList<>();
+    candidates.add(policy.getName());
+    candidates.addAll(alternatives);
+    for (String name : candidates) {
+      if (!owner.getRoutingPolicies().containsKey(name)) {
+        throw new IllegalArgumentException("Unknown routing policy candidate: " + name);
+      }
+    }
+    candidates.add(freshName);
+    ProgrammableReference reference =
+        new ProgrammableReference(
+            _encoder,
+            _encoder.getId()
+                + "_Reference_"
+                + router
+                + "_"
+                + direction
+                + "_"
+                + interfaceName
+                + "_RoutingPolicy_programmable",
+            candidates,
+            true);
+    _routingPolicyReferences.put(key, reference);
+    _freshRoutingPolicies.computeIfAbsent(
+        router + ":" + freshName, ignored -> new ProgrammableRoutingPolicy());
+    for (BoolExpr constraint : reference.constraints(getCtx())) {
+      add(constraint);
+    }
+  }
+
+  @Nullable
+  ProgrammableReference getRoutingPolicyReference(
+      GraphEdge edge, ModuleInvocation.Direction direction) {
+    return _routingPolicyReferences.get(
+        policyReferenceKey(edge.getRouter(), edge.getStart().getName(), direction));
+  }
+
+  List<ProgrammableReference> getRoutingPolicyReferences() {
+    return ImmutableList.copyOf(_routingPolicyReferences.values());
+  }
+
+  List<ProgrammableRoutingPolicy> getFreshRoutingPolicies() {
+    return ImmutableList.copyOf(_freshRoutingPolicies.values());
+  }
+
+  /**
+   * Supply bounded candidates before encoding. The source location, not an expanded transfer, owns
+   * the choice. Candidate discovery and fresh-object realization are higher-layer tasks.
+   */
+  void addPrefixListReference(
+      String router, MatchPrefixSet source, List<String> alternatives, @Nullable String freshName) {
+    if (!(source.getPrefixSet() instanceof NamedPrefixSet)) {
+      throw new IllegalArgumentException("Expected a named prefix-list source");
+    }
+    registerPredicateReference(
+        router,
+        source.getConfigVarPrefix(),
+        ((NamedPrefixSet) source.getPrefixSet()).getName(),
+        alternatives,
+        freshName,
+        referenceOwner(router).getRouteFilterLists().keySet(),
+        _prefixListReferences);
+  }
+
+  void addCommunityListReference(
+      String router,
+      MatchCommunitySet source,
+      List<String> alternatives,
+      @Nullable String freshName) {
+    if (!(source.getExpr() instanceof NamedCommunitySet)) {
+      throw new IllegalArgumentException("Expected a named community-list source");
+    }
+    registerPredicateReference(
+        router,
+        source.getConfigVarPrefix(),
+        ((NamedCommunitySet) source.getExpr()).getName(),
+        alternatives,
+        freshName,
+        referenceOwner(router).getCommunityLists().keySet(),
+        _communityListReferences);
+  }
+
+  private Configuration referenceOwner(String router) {
+    if (_encodingStarted || !_fullRepair || !isMainSlice()) {
+      throw new IllegalStateException("Reference candidates require full repair before encoding");
+    }
+    Configuration owner = getGraph().getConfigurations().get(router);
+    if (owner == null) {
+      throw new IllegalArgumentException("Unknown reference owner: " + router);
+    }
+    return owner;
+  }
+
+  private void registerPredicateReference(
+      String router,
+      @Nullable String location,
+      String original,
+      List<String> alternatives,
+      @Nullable String freshName,
+      Set<String> existing,
+      Map<String, ProgrammableReference> references) {
+    if (location == null || !location.startsWith("Config_" + router + "_RoutingPolicy_")) {
+      throw new IllegalArgumentException("Expected an initialized predicate source on " + router);
+    }
+    if (references.containsKey(location)) {
+      throw new IllegalArgumentException("Reference candidates already supplied: " + location);
+    }
+    List<String> candidates = new ArrayList<>();
+    candidates.add(original);
+    candidates.addAll(alternatives);
+    for (String name : candidates) {
+      if (!existing.contains(name)) {
+        throw new IllegalArgumentException("Unknown predicate candidate: " + name);
+      }
+    }
+    if (freshName != null) {
+      if (freshName.isEmpty() || existing.contains(freshName)) {
+        throw new IllegalArgumentException("Predicate name is not fresh: " + freshName);
+      }
+      candidates.add(freshName);
+    }
+    ProgrammableReference reference =
+        new ProgrammableReference(
+            _encoder,
+            _encoder.getId() + "_Reference_" + location + "programmable",
+            candidates,
+            freshName != null);
+    references.put(location, reference);
+    for (BoolExpr constraint : reference.constraints(getCtx())) {
+      add(constraint);
+    }
+  }
+
+  @Nullable
+  ProgrammableReference getCommunityListReference(MatchCommunitySet source) {
+    return _communityListReferences.get(source.getConfigVarPrefix());
+  }
+
+  List<ProgrammableReference> getCommunityListReferences() {
+    return ImmutableList.copyOf(_communityListReferences.values());
+  }
+
+  ProgrammableCommunitySet getFreshCommunitySet(String router, String name) {
+    if (!_fullRepair
+        || !isMainSlice()
+        || getGraph().getConfigurations().get(router).getCommunityLists().containsKey(name)) {
+      throw new IllegalArgumentException("Expected a fresh community-list slot in full repair");
+    }
+    return _freshCommunitySets
+        .computeIfAbsent(router, key -> new java.util.LinkedHashMap<>())
+        .computeIfAbsent(
+            name,
+            key ->
+                new ProgrammableCommunitySet(
+                    _encoder,
+                    _encoder.getId()
+                        + "_"
+                        + router
+                        + "_FreshCommunityList_"
+                        + name
+                        + "_programmable",
+                    true));
+  }
+
+  List<ProgrammableCommunitySet> getFreshCommunitySets() {
+    List<ProgrammableCommunitySet> objects = new ArrayList<>();
+    for (Map<String, ProgrammableCommunitySet> router : _freshCommunitySets.values()) {
+      objects.addAll(router.values());
+    }
+    return ImmutableList.copyOf(objects);
+  }
+
+  @Nullable
+  ProgrammableReference getPrefixListReference(MatchPrefixSet source) {
+    return _prefixListReferences.get(source.getConfigVarPrefix());
+  }
+
+  List<ProgrammableReference> getPrefixListReferences() {
+    return ImmutableList.copyOf(_prefixListReferences.values());
+  }
+
+  ProgrammablePrefixSet getFreshPrefixSet(String router, String name) {
+    if (!_fullRepair
+        || !isMainSlice()
+        || getGraph().getConfigurations().get(router).getRouteFilterLists().containsKey(name)) {
+      throw new IllegalArgumentException("Expected a fresh prefix-list slot in full repair");
+    }
+    return _freshPrefixSets
+        .computeIfAbsent(router, key -> new java.util.LinkedHashMap<>())
+        .computeIfAbsent(
+            name,
+            key ->
+                new ProgrammablePrefixSet(
+                    _encoder,
+                    _encoder.getId() + "_" + router + "_FreshPrefixList_" + name + "_programmable",
+                    true));
+  }
+
+  List<ProgrammablePrefixSet> getFreshPrefixSets() {
+    List<ProgrammablePrefixSet> objects = new ArrayList<>();
+    for (Map<String, ProgrammablePrefixSet> router : _freshPrefixSets.values()) {
+      objects.addAll(router.values());
+    }
+    return ImmutableList.copyOf(objects);
   }
 
   ProgrammablePrefixSet getProgrammablePrefixSet(String router, String name) {

@@ -41,8 +41,15 @@ class ProgrammablePredicate {
   private final List<Evaluation> _evaluations = new ArrayList<>();
 
   ProgrammablePredicate(Encoder encoder, String name) {
-    _enabled = encoder.getCtx().mkBoolConst(name + "_enabled");
-    encoder.registerProgrammableEnable(_enabled);
+    this(encoder, name, false);
+  }
+
+  /** A reserved fresh object has no native body; it is always a shared symbolic predicate. */
+  ProgrammablePredicate(Encoder encoder, String name, boolean fresh) {
+    _enabled = fresh ? encoder.getCtx().mkTrue() : encoder.getCtx().mkBoolConst(name + "_enabled");
+    if (!fresh) {
+      encoder.registerProgrammableEnable(_enabled);
+    }
   }
 
   BoolExpr getEnabled() {

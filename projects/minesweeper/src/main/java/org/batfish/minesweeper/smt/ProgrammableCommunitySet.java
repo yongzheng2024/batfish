@@ -16,6 +16,10 @@ final class ProgrammableCommunitySet extends ProgrammablePredicate {
     super(encoder, name);
   }
 
+  ProgrammableCommunitySet(Encoder encoder, String name, boolean fresh) {
+    super(encoder, name, fresh);
+  }
+
   @Override
   List<BoolExpr> consistencyConstraints(Context ctx) {
     List<BoolExpr> constraints = super.consistencyConstraints(ctx);

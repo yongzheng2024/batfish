@@ -3,8 +3,8 @@ package org.batfish.minesweeper.smt;
 import static org.batfish.minesweeper.CommunityVarCollector.collectCommunityVars;
 import static org.batfish.minesweeper.bdd.CommunityVarConverter.toCommunityVar;
 
-import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Iterables;
 import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BitVecExpr;
@@ -17,18 +17,20 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.batfish.common.BatfishException;
 import org.batfish.datamodel.*;
 import org.batfish.datamodel.ospf.OspfMetricType;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.communities.MatchCommunities;
+import org.batfish.datamodel.routing_policy.communities.SetCommunities;
 import org.batfish.datamodel.routing_policy.expr.AsPathListExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
 import org.batfish.datamodel.routing_policy.expr.CommunitySetExpr;
-import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
 import org.batfish.datamodel.routing_policy.expr.Conjunction;
 import org.batfish.datamodel.routing_policy.expr.ConjunctionChain;
 import org.batfish.datamodel.routing_policy.expr.DecrementLocalPreference;
@@ -40,6 +42,7 @@ import org.batfish.datamodel.routing_policy.expr.IncrementLocalPreference;
 import org.batfish.datamodel.routing_policy.expr.IncrementMetric;
 import org.batfish.datamodel.routing_policy.expr.IntExpr;
 import org.batfish.datamodel.routing_policy.expr.LiteralAsList;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
 import org.batfish.datamodel.routing_policy.expr.LiteralInt;
 import org.batfish.datamodel.routing_policy.expr.LiteralLong;
 import org.batfish.datamodel.routing_policy.expr.LongExpr;
@@ -69,8 +72,6 @@ import org.batfish.datamodel.routing_policy.statement.SetOrigin;
 import org.batfish.datamodel.routing_policy.statement.SetOspfMetricType;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements.StaticStatement;
-import org.batfish.datamodel.routing_policy.communities.MatchCommunities;
-import org.batfish.datamodel.routing_policy.communities.SetCommunities;
 import org.batfish.minesweeper.CommunityVar;
 import org.batfish.minesweeper.CommunityVar.Type;
 import org.batfish.minesweeper.Graph;
@@ -161,6 +162,8 @@ class TransferSSA {
   // Naming metadata only: the path of recursive policy evaluation within this transfer.
   private String _predicatePath = "";
   private int _predicateChild;
+  // Candidate identity avoids path collisions when distinct native policies are compiled at one edge.
+  private String _referenceCandidate = "";
   private RouteInterface _policyResult;
   private Map<TransferEncoding.OutputField, BoolExpr> _outputBindings;
   private BoolExpr _outputValidity;
@@ -378,6 +381,40 @@ class TransferSSA {
       RouteFilterList fl = conf.getRouteFilterLists().get(name);
       BoolExpr nativeMatch = matchFilterList(fl, other);
       if (_proto.isBgp() && _enc.includesProgrammablePolicy(_graphEdge)) {
+        ProgrammableReference reference = _enc.getPrefixListReference(mps);
+        if (reference != null) {
+          if (!reference.getCandidates().get(0).equals(name)) {
+            throw new IllegalStateException(
+                "Native reference changed at " + mps.getConfigVarPrefix());
+          }
+          List<BoolExpr> alternatives = new ArrayList<>();
+          List<String> names = reference.getCandidates();
+          for (int i = 0; i < names.size(); i++) {
+            String candidate = names.get(i);
+            boolean fresh = reference.hasFresh() && i == names.size() - 1;
+            ProgrammablePrefixSet object =
+                fresh
+                    ? _enc.getFreshPrefixSet(conf.getHostname(), candidate)
+                    : _enc.getProgrammablePrefixSet(conf.getHostname(), candidate);
+            BoolExpr nativeValue =
+                fresh
+                    ? _enc.mkFalse()
+                    : i == 0
+                        ? nativeMatch
+                        : matchFilterList(conf.getRouteFilterLists().get(candidate), other);
+            ProgrammablePredicate.Evaluation evaluation =
+                object.evaluate(
+                    _enc.getEncoder(),
+                    predicateCallSite(fresh ? "FreshPrefixList" : "PrefixList", candidate),
+                    otherLen,
+                    nativeValue);
+            if (!fresh) {
+              recordDefinition(p, object.nativeBinding(_enc.getCtx(), evaluation));
+            }
+            alternatives.add(evaluation.getMatches());
+          }
+          return result.setReturnValue(reference.select(_enc.getCtx(), alternatives));
+        }
         ProgrammablePrefixSet object = _enc.getProgrammablePrefixSet(conf.getHostname(), name);
         ProgrammablePrefixSet.Evaluation evaluation =
             object.evaluate(
@@ -575,7 +612,8 @@ class TransferSSA {
 
   /** Converts a community set to a boolean expression */
   private BoolExpr matchCommunitySet(
-      Configuration conf, CommunitySetExpr e, TransferParam<SymbolicRouteBV> p) {
+      Configuration conf, MatchCommunitySet source, TransferParam<SymbolicRouteBV> p) {
+    CommunitySetExpr e = source.getExpr();
     SymbolicRouteBV other = p.getData();
     // if (e instanceof CommunityList) {
     //   Set<CommunityVar> comms = collectCommunityVars(conf, e);
@@ -612,6 +650,40 @@ class TransferSSA {
       if (_proto.isBgp()
           && _enc.includesProgrammablePolicy(_graphEdge)
           && other.getCommunitiesBitVec() != null) {
+        ProgrammableReference reference = _enc.getCommunityListReference(source);
+        if (reference != null) {
+          if (!reference.getCandidates().get(0).equals(x.getName())) {
+            throw new IllegalStateException(
+                "Native reference changed at " + source.getConfigVarPrefix());
+          }
+          List<BoolExpr> alternatives = new ArrayList<>();
+          List<String> names = reference.getCandidates();
+          for (int i = 0; i < names.size(); i++) {
+            String candidate = names.get(i);
+            boolean fresh = reference.hasFresh() && i == names.size() - 1;
+            ProgrammableCommunitySet object =
+                fresh
+                    ? _enc.getFreshCommunitySet(conf.getHostname(), candidate)
+                    : _enc.getProgrammableCommunitySet(conf.getHostname(), candidate);
+            BoolExpr nativeValue =
+                fresh
+                    ? _enc.mkFalse()
+                    : i == 0
+                        ? nativeMatch
+                        : matchCommunityList(conf.getCommunityLists().get(candidate), other);
+            ProgrammablePredicate.Evaluation evaluation =
+                object.evaluate(
+                    _enc.getEncoder(),
+                    predicateCallSite(fresh ? "FreshCommunityList" : "CommunityList", candidate),
+                    other.getCommunitiesBitVec(),
+                    nativeValue);
+            if (!fresh) {
+              recordDefinition(p, object.nativeBinding(_enc.getCtx(), evaluation));
+            }
+            alternatives.add(evaluation.getMatches());
+          }
+          return reference.select(_enc.getCtx(), alternatives);
+        }
         ProgrammableCommunitySet object =
             _enc.getProgrammableCommunitySet(conf.getHostname(), x.getName());
         ProgrammablePredicate.Evaluation evaluation =
@@ -971,9 +1043,9 @@ class TransferSSA {
       pCur.debug("MatchCommunitySet");
       MatchCommunitySet mcs = (MatchCommunitySet) expr;
       if (!mcs.getEnableSmtVariable()) {
-        return fromExpr(matchCommunitySet(_conf, mcs.getExpr(), pCur));
+        return fromExpr(matchCommunitySet(_conf, mcs, pCur));
       } else {
-        BoolExpr x = matchCommunitySet(_conf, mcs.getExpr(), pCur);
+        BoolExpr x = matchCommunitySet(_conf, mcs, pCur);
         return fromExpr(x);
         // NOTE: symbolic encoding for the line enable
         // BoolExpr lineEnable = mcs.getConfigLineEnable();
@@ -2258,7 +2330,7 @@ class TransferSSA {
             .getName()
             .replace("_BGP_IMPORT_", "_POLICY_IMPORT_")
             .replace("_BGP_EXPORT_", "_POLICY_EXPORT_");
-    return transfer + "_" + kind + "_" + objectName + "_" + _predicatePath;
+    return transfer + "_" + kind + "_" + objectName + "_" + _referenceCandidate + _predicatePath;
   }
 
   /** Distinguish nested/repeated policy calls without numbering the predicate's output field. */
@@ -2303,11 +2375,107 @@ class TransferSSA {
           "Programmable transfer requires full encoding and an eBGP edge");
     }
     TransferEncoding nativeEncoding = computeEncoding(isEbgp);
+    SymbolicRouteBV originalPreparedInput = _preparedInput;
+    ProgrammableReference reference =
+        _enc.getRoutingPolicyReference(
+            _graphEdge,
+            _isExport ? ModuleInvocation.Direction.EXPORT : ModuleInvocation.Direction.IMPORT);
+    if (reference != null) {
+      List<TransferEncoding> encodings = new ArrayList<>();
+      encodings.add(nativeEncoding);
+      List<Statement> originalStatements = _statements;
+      try {
+        for (int i = 1; i < reference.getCandidates().size() - 1; i++) {
+          _statements =
+              _conf.getRoutingPolicies().get(reference.getCandidates().get(i)).getStatements();
+          _referenceCandidate = "candidate" + i + "_";
+          encodings.add(computeEncoding(isEbgp));
+        }
+      } finally {
+        _statements = originalStatements;
+        _referenceCandidate = "";
+        _preparedInput = originalPreparedInput;
+      }
+      List<BoolExpr> alternatives = new ArrayList<>();
+      List<TransferEncoding.Definition> definitions = new ArrayList<>();
+      for (int i = 0; i < encodings.size(); i++) {
+        TransferEncoding candidate = encodings.get(i);
+        BoolExpr selected = _enc.mkEq(reference.getChoice(), _enc.mkInt(i));
+        alternatives.add(candidate.getRelation());
+        for (TransferEncoding.Definition definition : candidate.getDefinitions()) {
+          definitions.add(
+              new TransferEncoding.Definition(
+                  definition.getPhase(),
+                  definition.getPolicyScope(),
+                  definition.getPhase() == TransferEncoding.Phase.POLICY
+                      ? _enc.getCtx().mkImplies(selected, definition.getConstraint())
+                      : definition.getConstraint()));
+        }
+      }
+      // The fresh candidate uses the symbolic branch, so its native relation is inactive.
+      alternatives.add(_enc.mkTrue());
+      // Metadata must describe the selected native object too. These are only ITE
+      // expressions over existing SSA values, not duplicate route-state variables.
+      SymbolicRouteBV selectedResult = new SymbolicRouteBV(originalPreparedInput);
+      selectedResult.setPermitted(
+          (BoolExpr)
+              selectNativeMetadata(reference, encodings, e -> e.getPolicyResult().getPermitted()));
+      selectedResult.setPrefixLength(
+          (ArithExpr)
+              selectNativeMetadata(
+                  reference, encodings, e -> e.getPolicyResult().getPrefixLength()));
+      selectedResult.setMetric(
+          (ArithExpr)
+              selectNativeMetadata(reference, encodings, e -> e.getPolicyResult().getMetric()));
+      selectedResult.setMed(
+          (ArithExpr)
+              selectNativeMetadata(reference, encodings, e -> e.getPolicyResult().getMed()));
+      selectedResult.setLocalPref(
+          (ArithExpr)
+              selectNativeMetadata(reference, encodings, e -> e.getPolicyResult().getLocalPref()));
+      selectedResult.setAdminDist(
+          (ArithExpr)
+              selectNativeMetadata(reference, encodings, e -> e.getPolicyResult().getAdminDist()));
+      selectedResult.setCommunitiesBitVec(
+          (BitVecExpr)
+              selectNativeMetadata(
+                  reference, encodings, e -> e.getPolicyResult().getCommunities()));
+      Map<TransferEncoding.OutputField, BoolExpr> selectedBindings = new HashMap<>();
+      for (TransferEncoding candidate : encodings) {
+        if (!candidate
+            .getOutputBindings()
+            .keySet()
+            .equals(nativeEncoding.getOutputBindings().keySet())) {
+          throw new IllegalArgumentException(
+              "Routing-policy candidates have different output schemas");
+        }
+      }
+      for (TransferEncoding.OutputField field : nativeEncoding.getOutputBindings().keySet()) {
+        selectedBindings.put(
+            field,
+            (BoolExpr)
+                selectNativeMetadata(reference, encodings, e -> e.getOutputBindings().get(field)));
+      }
+      nativeEncoding =
+          new TransferEncoding(
+              nativeEncoding.getPolicyInput(),
+              new RouteInterface(selectedResult, _enc.getSymbolicPacket().getDstIp()),
+              definitions,
+              selectedBindings,
+              (BoolExpr)
+                  selectNativeMetadata(reference, encodings, TransferEncoding::getOutputValidity),
+              reference.select(_enc.getCtx(), alternatives));
+    }
     SymbolicRouteBV result = new SymbolicRouteBV(_preparedInput);
     com.microsoft.z3.Context ctx = _enc.getCtx();
     String name = _current.getName() + "_programmable";
-    BoolExpr enabled = ctx.mkBoolConst(name + "_enabled");
-    _enc.getEncoder().registerProgrammableEnable(enabled);
+    BoolExpr enabled;
+    if (reference == null) {
+      enabled = ctx.mkBoolConst(name + "_enabled");
+      _enc.getEncoder().registerProgrammableEnable(enabled);
+    } else {
+      enabled = ctx.mkEq(reference.getChoice(), ctx.mkInt(reference.getCandidates().size() - 1));
+    }
 
     BoolExpr invoked = ctx.mkBoolConst(name + "_invoked");
     _enc.getAllVariables().put(invoked.toString(), invoked);
@@ -2343,6 +2511,29 @@ class TransferSSA {
             _outputValidity,
             relation);
     return new ProgrammableTransfer(enabled, invoked, nativeEncoding, symbolicEncoding);
+  }
+
+  /** Metadata is interpreted only in native mode; the fresh branch has its own interface. */
+  private Expr selectNativeMetadata(
+      ProgrammableReference reference,
+      List<TransferEncoding> encodings,
+      Function<TransferEncoding, Expr> attribute) {
+    Expr result = attribute.apply(encodings.get(0));
+    for (int i = 1; i < encodings.size(); i++) {
+      Expr alternative = attribute.apply(encodings.get(i));
+      if (result == null && alternative == null) {
+        continue;
+      }
+      if (result == null
+          || alternative == null
+          || !result.getSort().equals(alternative.getSort())) {
+        throw new IllegalArgumentException(
+            "Routing-policy candidates have different route schemas");
+      }
+      result =
+          _enc.getCtx().mkITE(_enc.mkEq(reference.getChoice(), _enc.mkInt(i)), alternative, result);
+    }
+    return result;
   }
 
   private TransferParam<SymbolicRouteBV> preparePolicyInput(boolean isEbgp) {

@@ -9,4 +9,8 @@ final class ProgrammablePrefixSet extends ProgrammablePredicate {
   ProgrammablePrefixSet(Encoder encoder, String name) {
     super(encoder, name);
   }
+
+  ProgrammablePrefixSet(Encoder encoder, String name, boolean fresh) {
+    super(encoder, name, fresh);
+  }
 }
