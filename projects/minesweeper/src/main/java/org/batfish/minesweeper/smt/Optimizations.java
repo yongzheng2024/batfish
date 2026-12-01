@@ -53,6 +53,9 @@ class Optimizations {
   private static final String AGGREGATION_SUPPRESS_NAME = "MATCH_SUPPRESSED_SUMMARY_ONLY";
 
   private EncoderSlice _encoderSlice;
+
+  // Snapshot the construction-time setting; it is not a symbolic policy-enable variable.
+  private final boolean _fullEncoding;
   // <HostName, List<Protocol>>, Protocol is enum that involving OSPF, BGP, STATIC, and CONNECTED
   private Map<String, List<Protocol>> _protocols;
 
@@ -82,6 +85,7 @@ class Optimizations {
 
   Optimizations(EncoderSlice encoderSlice) {
     _encoderSlice = encoderSlice;
+    _fullEncoding = encoderSlice.getEncoder().getQuestion().getFullEncoding();
     _protocols = new HashMap<>();
     _relevantAggregates = new HashMap<>();
     _suppressedAggregates = new HashMap<>();
@@ -149,7 +153,7 @@ class Optimizations {
    * then the variable can be removed from the encoding.
    */
   private boolean computeKeepLocalPref() {
-    if (!Optimizations.ENABLE_SLICING_OPTIMIZATION) {
+    if (_fullEncoding || !Optimizations.ENABLE_SLICING_OPTIMIZATION) {
       return true;
     }
     Boolean[] val = new Boolean[1];
@@ -183,7 +187,7 @@ class Optimizations {
    * on the default protocol value.
    */
   private boolean computeKeepAdminDistance() {
-    if (!Optimizations.ENABLE_SLICING_OPTIMIZATION) {
+    if (_fullEncoding || !Optimizations.ENABLE_SLICING_OPTIMIZATION) {
       return true;
     }
     AstVisitor v = new AstVisitor();
@@ -382,7 +386,9 @@ class Optimizations {
         .getConfigurations()
         .forEach(
             (router, conf) -> {
-              if (getProtocols().get(router).size() == 1) {
+              // Keep BGP best and overall best as separate encoding boundaries.
+              if (getProtocols().get(router).size() == 1
+                  && !(_fullEncoding && getProtocols().get(router).contains(Protocol.BGP))) {
                 _sliceHasSingleProtocol.add(router);
               }
             });
@@ -452,7 +458,12 @@ class Optimizations {
                       break;
                     }
                   }
-                  map.put(proto, noFailures && acc && ENABLE_EXPORT_MERGE_OPTIMIZATION);
+                  map.put(
+                      proto,
+                      !_fullEncoding
+                          && noFailures
+                          && acc
+                          && ENABLE_EXPORT_MERGE_OPTIMIZATION);
 
                 } else {
                   throw new BatfishException("Error: unkown protocol: " + proto.name());
@@ -478,6 +489,7 @@ class Optimizations {
 
                 List<GraphEdge> edges = new ArrayList<>();
                 if (Optimizations.ENABLE_IMPORT_EXPORT_MERGE_OPTIMIZATION
+                    && !_fullEncoding
                     && !proto.isConnected()
                     && !proto.isStatic()
                     && !proto.isOspf()) {

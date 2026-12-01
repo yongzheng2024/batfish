@@ -2115,7 +2115,10 @@ class TransferSSA {
         BoolExpr isBGP;
         String router = _conf.getHostname();
         boolean hasProtocolVar = _other.getProtocolHistory() != null;
-        boolean onlyBGP = _enc.getOptimizations().getSliceHasSingleProtocol().contains(router);
+        // Protocol identity must not depend on whether best records were merged.
+        boolean onlyBGP =
+            _enc.getProtocols().get(router).size() == 1
+                && _enc.getProtocols().get(router).contains(Protocol.BGP);
         if (hasProtocolVar) {
           isBGP = _other.getProtocolHistory().checkIfValue(Protocol.BGP);
         } else if (onlyBGP) {
@@ -2157,6 +2160,17 @@ class TransferSSA {
   public BoolExpr compute(boolean isEbgp) {
     SymbolicRouteBV o = new SymbolicRouteBV(_other);
     TransferParam<SymbolicRouteBV> p = new TransferParam<>(o, Encoder.ENABLE_DEBUGGING);
+
+    // Administrative distance is local to the receiving router, not an eBGP attribute.
+    // Initialize it before the import policy; otherwise retaining this field propagates
+    // the peer's static/connected administrative distance into the local BGP candidate.
+    if (!_isExport
+        && _proto.isBgp()
+        && _enc.getGraph().peerType(_graphEdge) == Graph.BgpSendType.TO_EBGP) {
+      p.getData()
+          .setAdminDist(
+              _enc.mkInt(_conf.getDefaultVrf().getBgpProcess().getAdminCost(RoutingProtocol.BGP)));
+    }
 
     // compute aggregate route with suppress aggregate
     computeIntermediatePrefixLen(p);

@@ -231,9 +231,10 @@ junit_tests(
 junit_tests(
     name = "smt_tests",
     size = "small",
-    srcs = glob([
-        "src/test/java/org/batfish/minesweeper/smt/*.java",
-    ]),
+    srcs = glob(
+        ["src/test/java/org/batfish/minesweeper/smt/*.java"],
+        exclude = ["src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java"],
+    ),
     tags = ["z3"],
     data = [
         "//networks:all",
@@ -250,6 +251,23 @@ junit_tests(
         "@maven//:junit_junit",
         "@maven//:org_hamcrest_hamcrest",
         "@bazel_tools//tools/java/runfiles",
+    ],
+)
+
+junit_tests(
+    name = "full_encoding_tests",
+    size = "small",
+    srcs = ["src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java"],
+    tags = ["z3"],
+    deps = [
+        "//projects/batfish",
+        "//projects/batfish:batfish_testlib",
+        "//projects/batfish-common-protocol:common",
+        "//projects/lib/z3",
+        "//projects/minesweeper",
+        "@maven//:com_google_guava_guava",
+        "@maven//:junit_junit",
+        "@maven//:org_hamcrest_hamcrest",
     ],
 )
 

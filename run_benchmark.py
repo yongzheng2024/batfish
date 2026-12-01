@@ -93,7 +93,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         usage=(
             "%(prog)s [--subspec | --noscope | --fullsym | --all] [-c] "
             "[--property INDEX] [--benchmark NAME] [--threads THREADS] "
-            "[--timeout DURATION] [--internet2] [-v] "
+            "[--timeout DURATION] [--internet2] [--full-encoding] [-v] "
             "work_directory [-h]"
         ),
         description=(
@@ -165,6 +165,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "override the timeout for each property's SpecLens workflow "
             "(for example: 7200, 2h, or 1h30m)"
         ),
+    )
+    parser.add_argument(
+        "--full-encoding",
+        action="store_true",
+        help="retain route attributes and separate BGP records normally removed by encoding optimizations",
     )
     parser.add_argument(
         "--internet2",
@@ -245,6 +250,8 @@ def _report_run_options(options: argparse.Namespace) -> None:
     if options.property is not None:
         print(f"[!] Note: Property: {options.property}")
     print(f"[!] Note: Workflow: {_workflow_name(options)}")
+    if options.full_encoding:
+        print("[!] Note: Full encoding: true")
     print(
         "[!] Note: Community subspec extension: "
         f"{str(options.community).lower()}"
@@ -382,6 +389,7 @@ def generate_property(
     *,
     output_root: Path,
     verbose: bool,
+    full_encoding: bool = False,
 ) -> tuple[Path | None, CommandResult]:
     relative_work_directory = work_directory.relative_to(ROOT_DIRECTORY)
     command = (
@@ -396,6 +404,7 @@ def generate_property(
         f"--test_env=SMT_WORK_DIRECTORY={relative_work_directory}",
         f"--test_env=SMT_DIRECTORY_PREFIX={output_root}",
         f"--test_env=SMT_PROPERTY_INDEX={property_index}",
+        f"--test_env=SMT_FULL_ENCODING={str(full_encoding).lower()}",
     )
     description = (
         f"Running: Property {property_index:02d} "
@@ -524,6 +533,7 @@ def run_pipeline(options: argparse.Namespace) -> bool:
             property_index,
             output_root=output_root,
             verbose=options.verbose,
+            full_encoding=options.full_encoding,
         )
         if output_directory is None:
             report_failure(
