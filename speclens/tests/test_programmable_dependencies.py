@@ -40,6 +40,30 @@ class ProgrammableDependenciesTest(unittest.TestCase):
                 self.assertIn(required, local)
                 self.assertNotIn(required, other)
 
+    def test_reference_domain_mode_and_fresh_object_follow_use(self):
+        stem = "0_Reference_Config_r0_RoutingPolicy_IMPORT_1__Seq1__Line1__match_prefixlist_programmable"
+        flag, choice = f"|{stem}_enabled|", f"|{stem}_choice|"
+        first = "|0_r0_POLICY_IMPORT_to-r1_FreshPrefixList_NEW_block1_expr1_programmable_matches|"
+        second = "|0_r0_POLICY_IMPORT_to-r2_FreshPrefixList_NEW_block1_expr1_programmable_matches|"
+        support = [f"(assert (>= {choice} 0))", f"(assert (< {choice} 3))",
+                   f"(assert (=> (not {flag}) (= {choice} 0)))",
+                   f"(assert (not {flag}))", f"(assert (= {first} {second}))"]
+        roots = [f"(assert (= |0_r0_OVERALL_BEST_None_permitted| (ite (= {choice} 0) false {first})))",
+                 "(assert (= |0_r1_OVERALL_BEST_None_permitted| true))"]
+        declarations = [f"(declare-fun {name} () Bool)" for name in
+                        (flag, first, second, "|0_r0_OVERALL_BEST_None_permitted|",
+                         "|0_r1_OVERALL_BEST_None_permitted|")]
+        declarations.append(f"(declare-fun {choice} () Int)")
+        with tempfile.TemporaryDirectory() as directory:
+            builder = module.RouterLocalEncodingBuilder(["r0", "r1"], Path(directory))
+            builder._load_program(declarations, roots + support)
+            builder._classify_assertions()
+            builder._validate_classification()
+            builder._resolve_dependencies()
+            for constraint in support:
+                self.assertIn(constraint, builder._final_assertions("r0"))
+                self.assertNotIn(constraint, builder._final_assertions("r1"))
+
     def test_unknown_assertions_still_fail(self):
         with tempfile.TemporaryDirectory() as directory:
             builder = module.RouterLocalEncodingBuilder(["r1"], Path(directory))
