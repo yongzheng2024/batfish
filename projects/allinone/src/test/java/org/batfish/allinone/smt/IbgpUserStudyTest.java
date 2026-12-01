@@ -49,7 +49,10 @@ public class IbgpUserStudyTest {
       List<Object> traceEvidence = new ArrayList<>();
       for (Ip destination :
           new Ip[] {
-            prefix.getStartIp(), Ip.create(prefix.getStartIp().asLong() + 1), prefix.getEndIp()
+            prefix.getStartIp(),
+            // BUGFIX: For /32, start+1 is outside the verified prefix. Keep every probe inside it.
+            Ip.create(Math.min(prefix.getStartIp().asLong() + 1, prefix.getEndIp().asLong())),
+            prefix.getEndIp()
           }) {
         Flow flow =
             Flow.builder()

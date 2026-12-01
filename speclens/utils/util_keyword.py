@@ -15,9 +15,11 @@ OSPF_PEERS_FILE                     = "0_sim_ospf_peers.txt"
 
 HOSTNAMES_FILE                      = "0_all_hostnames.txt"
 INTERFACES_FILE                     = "0_all_interfaces.txt"
+DESTINATION_PORTS_FILE              = "0_smt_destination_ports.txt"
 DST_IPS_FILE                        = "0_all_dst_ips.txt"
 MODEL_IGP_FILE                      = "0_all_model_igp.txt"
 
+ISIS_PEERS_FILE                     = "0_sim_isis_peers.txt"
 HISTORY_ENUMS_FILE                  = "0_smt_history_enums.txt"
 CLUSTER_INDEXES_FILE                = "0_smt_cluster_indexes.txt"
 COMMUNITY_INDEXES_FILE              = "0_smt_community_indexes.txt"
@@ -243,6 +245,15 @@ OVERALL_BEST_ATTRIBUTES_BY_PROTOCOL = {
         ATTR_COMMUNITY      : False,
     }
 }
+
+
+# IS-IS attributes, including redistributed routes, come from the simulated main RIB.
+# Omitting EL1/EL2 silently weakens guarantees to permission and forwarding alone.
+for _isis_protocol in ("isisl1", "isisl2", "isisel1", "isisel2"):
+    OVERALL_BEST_ATTRIBUTES_BY_PROTOCOL[_isis_protocol] = {
+        **OVERALL_BEST_ATTRIBUTES_BY_PROTOCOL[PROTOCOL_CONNECTED],
+        ATTR_METRIC: True,
+    }
 
 
 ######################################################################

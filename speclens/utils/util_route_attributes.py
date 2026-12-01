@@ -302,10 +302,11 @@ def _bgp_state(
 
 @dataclass(frozen=True)
 class DefaultRouteAttributeHandler:
-    """Construct dynamic static/connected attributes using symbolic defaults."""
+    """Construct static/connected defaults or native IGP attributes from the main RIB."""
 
     protocol: RouteProtocol
     history_key: str
+    use_dataplane_metric: bool = False
 
     def analyze(
         self,
@@ -341,7 +342,7 @@ class DefaultRouteAttributeHandler:
             ),
             metric=resolver.resolve(
                 util_keyword.ATTR_METRIC,
-                None,
+                route.metric if self.use_dataplane_metric else None,
                 util_keyword.DEFAULT_ATTR_METRIC,
                 source_file=source_file,
             ),
@@ -646,9 +647,13 @@ def build_protocol_handlers() -> Dict[RouteProtocol, RouteAttributeHandler]:
             RouteProtocol.CONNECTED, util_keyword.HISTORY_KEY_CONNECTED
         ),
         RouteProtocol.STATIC: DefaultRouteAttributeHandler(
-            RouteProtocol.STATIC, util_keyword.HISTORY_KEY_STATIC
+            RouteProtocol.STATIC, util_keyword.HISTORY_KEY_STATIC, True
         ),
         RouteProtocol.EBGP: BgpRouteAttributeHandler(RouteProtocol.EBGP),
         RouteProtocol.IBGP: BgpRouteAttributeHandler(RouteProtocol.IBGP),
         RouteProtocol.OSPF: OspfRouteAttributeHandler(),
+        RouteProtocol.ISIS_EL1: DefaultRouteAttributeHandler(RouteProtocol.ISIS_EL1, "ISIS_EL1", True),
+        RouteProtocol.ISIS_EL2: DefaultRouteAttributeHandler(RouteProtocol.ISIS_EL2, "ISIS_EL2", True),
+        RouteProtocol.ISIS_L1: DefaultRouteAttributeHandler(RouteProtocol.ISIS_L1, "ISIS_L1", True),
+        RouteProtocol.ISIS_L2: DefaultRouteAttributeHandler(RouteProtocol.ISIS_L2, "ISIS_L2", True),
     }

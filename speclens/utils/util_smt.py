@@ -244,7 +244,7 @@ class SmtConstraintBuilder:
         return tuple(
             self._equality(
                 self.namer.control_forwarding(router, interface),
-                interface in state.active_interfaces,
+                state.conditional_interfaces.get(interface, interface in state.active_interfaces),
             )
             for interface in state.considered_interfaces
         )
@@ -258,7 +258,7 @@ class SmtConstraintBuilder:
             self._mismatch_control(
                 router,
                 interface,
-                interface in state.active_interfaces,
+                state.conditional_interfaces.get(interface, interface in state.active_interfaces),
             )
             for interface in state.considered_interfaces
         ]
@@ -271,7 +271,7 @@ class SmtConstraintBuilder:
         self,
         router: str,
         interface: str,
-        active: bool,
+        active: Union[bool, str],
     ) -> str:
         variable = self.namer.control_forwarding(router, interface)
         return f"(not (= {variable} {self._literal(active)}))"

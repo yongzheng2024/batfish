@@ -22,11 +22,23 @@ class RouteProtocol(str, Enum):
     EBGP = util_keyword.PROTOCOL_EBGP
     IBGP = util_keyword.PROTOCOL_IBGP
     OSPF = util_keyword.PROTOCOL_OSPF
+    ISIS_L1 = "isisl1"
+    ISIS_L2 = "isisl2"
+    ISIS_EL1 = "isisel1"
+    ISIS_EL2 = "isisel2"
     UNKNOWN = "unknown"
 
     @classmethod
     def from_token(cls, token: str) -> "RouteProtocol":
         normalized = token.lower()
+        if normalized in ("isis_el1", "isis-el1"):
+            return cls.ISIS_EL1
+        if normalized in ("isis_el2", "isis-el2"):
+            return cls.ISIS_EL2
+        if normalized in ("isis_l1", "isis-l1"):
+            return cls.ISIS_L1
+        if normalized in ("isis_l2", "isis-l2"):
+            return cls.ISIS_L2
         if normalized in (util_keyword.PROTOCOL_BGP, util_keyword.PROTOCOL_EBGP):
             return cls.EBGP
         if normalized.startswith(util_keyword.PROTOCOL_OSPF):
@@ -168,9 +180,11 @@ class RouterLevelInputs:
     target_prefixes: List[str] = field(default_factory=list)
     bgp_peers: BgpPeerTables = field(default_factory=BgpPeerTables)
     ospf_peers: OspfPeerTables = field(default_factory=OspfPeerTables)
+    isis_peers: PeerTables = field(default_factory=PeerTables)
     unused_control_forwarding: Set[str] = field(default_factory=set)
     history: HistoryEnumTables = field(default_factory=HistoryEnumTables)
     device_interfaces: Dict[str, Set[str]] = field(default_factory=dict)
+    destination_ports: Dict[str, Set[str]] = field(default_factory=dict)
 
 
 # Router-level analysis results.
@@ -201,6 +215,7 @@ class ControlForwardingState:
 
     considered_interfaces: Tuple[str, ...]
     active_interfaces: FrozenSet[str]
+    conditional_interfaces: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

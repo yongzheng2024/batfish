@@ -5,34 +5,44 @@ IbgpEncodingTest with Bazel --strategy=TestRunner=local and
 --test_env=SPECLENS_TEST_EXPORT_DIR=<directory>. Then run unittest with the
 same environment variable. Without it, only the standalone contracts run.
 """
-import importlib.util
 import os
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'speclens'))
-
-
-def stage(number, name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'speclens' / f'{number}_{name}.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-stage1 = stage(1, 'router_level_subspec')
-stage2 = stage(2, 'router_local_encoding')
+from pipeline_test_utils import stage1, stage2
 from utils import util_keyword as k
 from utils.util_file import _parse_bgp_route, load_overall_attributes
 from utils.util_route_attributes import _bgp_state
-from utils.util_data import RouteProtocol
+from utils.util_data import RouteProtocol, Route, RouterLevelInputs
 from utils.util_smt import run_z3_text, require_successful_z3_output
 
 
 class OverlayContractTest(unittest.TestCase):
+    def test_local_host_delivery_does_not_require_loopback_forwarding(self):
+        analyzer = stage1.RouterLevelSubspecAnalyzer.__new__(stage1.RouterLevelSubspecAnalyzer)
+        route = Route('c', 'default', '10.255.0.1/32', 'connected', 'AUTO/NONE(-1l)',
+                      'lo0.0', 'null', 0, 0, '-')
+        analyzer.inputs = RouterLevelInputs(routes=[route])
+        control = stage1.ControlForwardingAnalyzer(
+            {'c': {'lo0.0', 'uplink'}}, set(), stage1.SmtVariableNamer(False),
+            lambda *_: set())
+        self.assertTrue(analyzer._is_local_destination('c', '10.255.0.1/32'))
+        self.assertFalse(analyzer._is_local_destination('b', '10.255.0.1/32'))
+        self.assertFalse(analyzer._is_local_destination('c', '10.255.0.0/24'))
+        state = control.analyze('c', [route], locally_delivered=True)
+        self.assertFalse(state.active_interfaces)
+        self.assertEqual(state.considered_interfaces, ('lo0.0', 'uplink'))
+        analyzer.inputs.destination_ports = {'c': {'lo0.0'}}
+        self.assertFalse(analyzer._is_local_destination('c', '10.255.0.1/32'))
+        self.assertEqual(control.analyze('c', [route]).active_interfaces, frozenset({'lo0.0'}))
+        analyzer.inputs.destination_ports = {}
+        route.protocol = 'local'
+        self.assertTrue(analyzer._is_local_destination('c', '10.255.0.1/32'))
+        route.protocol = 'isisL2'
+        self.assertFalse(analyzer._is_local_destination('c', '10.255.0.1/32'))
+
+
     def test_packet_domains_survive_local_slicing(self):
         for model_igp in (False, True):
             prefix = '0_SLICE-MAIN_' if model_igp else '0_'
@@ -80,6 +90,7 @@ class OverlayContractTest(unittest.TestCase):
             self.assertEqual(require_successful_z3_output(run_z3_text(program + '\n(check-sat)'), 'baseline'), 'sat')
             query = program + f'\n(assert {variables["leaf"]})\n(check-sat)'
             self.assertEqual(require_successful_z3_output(run_z3_text(query), 'phantom OSPF route'), 'unsat')
+
 
     def test_old_and_extended_bgp_rows(self):
         row = 'c default 203.0.113.0/24 ibgp 10.0.0.1 [65100] [] 100 0 0'
@@ -152,6 +163,9 @@ class OverlayContractTest(unittest.TestCase):
 class ActualExportTest(unittest.TestCase):
     def test_actual_export(self):
         self.check_export(Path(os.environ['SPECLENS_TEST_EXPORT_DIR']))
+
+    def test_isis_underlay_export(self):
+        self.check_export(Path(os.environ['SPECLENS_TEST_EXPORT_DIR']) / 'isis')
 
     def test_ospf_underlay_export(self):
         self.check_export(Path(os.environ['SPECLENS_TEST_EXPORT_DIR']) / 'ospf')

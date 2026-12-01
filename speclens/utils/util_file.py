@@ -1085,6 +1085,25 @@ def load_ospf_peers(work_dir: Path) -> OspfPeerTables:
     return tables
 
 
+def load_isis_peers(work_dir: Path) -> PeerTables:
+    """Load native IS-IS physical adjacencies; absent in legacy exports."""
+    tables = PeerTables()
+    path = work_dir / util_keyword.ISIS_PEERS_FILE
+    if not path.exists():
+        return tables
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        try:
+            left, right = line.split("->")
+            local, interface, _ = _parse_neighbor_endpoint(left)
+            peer, _, _ = _parse_neighbor_endpoint(right)
+            _store_peer_interface(tables, local, peer, interface)
+        except (ValueError, IndexError) as exc:
+            raise _peer_parse_error(path, number, line, str(exc)) from exc
+    return tables
+
+
 def _peer_parse_error(
     file_path: Path,
     line_number: int,
@@ -1261,13 +1280,13 @@ def _store_history_table(
         tables.bit_widths[device] = bit_width
 
 
-def load_interfaces(work_dir: Path) -> Dict[str, Set[str]]:
+def load_interfaces(work_dir: Path, filename: str = util_keyword.INTERFACES_FILE) -> Dict[str, Set[str]]:
     """Load control-edge identifiers from the legacy interface inventory.
 
     Overlay exports include BGP-SESSION identifiers as well as interfaces.
     These identify control decisions, not additional physical interfaces.
     """
-    interfaces_file = work_dir / util_keyword.INTERFACES_FILE
+    interfaces_file = work_dir / filename
     logger.info("Loading interfaces from %s", interfaces_file)
 
     interfaces: Dict[str, Set[str]] = {}

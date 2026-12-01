@@ -61,6 +61,10 @@ class RouterLocalEncodingBuilder:
         "STATIC_BEST",
         "BGP_BEST",
         "OSPF_BEST",
+        "ISIS_EL1_BEST",
+        "ISIS_EL2_BEST",
+        "ISIS_L1_BEST",
+        "ISIS_L2_BEST",
         "OSPF_Redistributed",
         "OVERALL_BEST",
     )
@@ -77,6 +81,8 @@ class RouterLocalEncodingBuilder:
         "_OSPF_IMPORT",
         "_OSPF_BEST",
         "_OSPF_Redistributed",
+        # Shared physical SPF equations are dependencies, not free boundary inputs.
+        "_ISIS-SPF_",
     )
 
     def __init__(
@@ -340,6 +346,13 @@ class RouterLocalEncodingBuilder:
         ]
         indexed = False
         for variable in dependency_variables:
+            if "_ISIS-SPF_" in variable and any(
+                "_BEST_" in other or "FORWARDING_" in other for other in variables
+            ):
+                # A route consumes shared SPF. Pulling every consumer into the closure
+                # would also fix peer MAIN RIBs and contradict the boundary assumptions
+                # after a metric change. Only SPF definitions are shared producers.
+                continue
             # BGP EXPORT -> IMPORT assertions consume an exported route. They
             # already belong to the receiving router and must not be pulled into
             # another router merely because it references that export record.
@@ -360,6 +373,7 @@ class RouterLocalEncodingBuilder:
             variable
             for variable in variables
             if "FAILED-EDGE_" in variable or "FAILED-NODE_" in variable
+            or "FAILED-INTERFACE_" in variable
         ]
 
         for variable in config_vars:
@@ -561,7 +575,7 @@ def build_property_smt_slice(
     output_path: Path,
     verbose_flag: bool = False,
 ) -> List[str]:
-    """Build the global dependency slice rooted at property variables."""
+    """Retain the property and exported route outputs used by consistency checks."""
     smt_lines = load_smt_source_lines(smt_encoding_path)
     declarations = extract_smt_declarations(smt_lines)
     assertions = extract_smt_assertions(smt_lines)
@@ -577,6 +591,11 @@ def build_property_smt_slice(
         declarations, ssa_return_names
     )
     target_variables = load_target_smt_variables(target_variables_path)
+    route_outputs = smt_encoding_path.parent / util_keyword.OVERALL_ATTRIBUTES_FILE
+    if route_outputs.is_file():
+        # A constant no-route forwarding result need not depend on OVERALL_BEST.
+        # Its exported false-permitted/default attributes are still consistency roots.
+        target_variables.update(load_target_smt_variables(route_outputs))
     sliced_expressions = slice_smt_dependency_closure(
         declarations,
         assertions,

@@ -43,6 +43,7 @@ from utils.util_file import (
     load_model_igp,
     load_overall_attributes,
     load_ospf_peers,
+    load_isis_peers,
     load_ospf_routes,
     load_target_prefixes,
     load_unused_control_forwarding_variables,
@@ -84,19 +85,30 @@ class ControlForwardingAnalyzer:
         namer: SmtVariableNamer,
         get_peer_interfaces: Callable[[str, str, RouteProtocol], Set[str]],
         get_bgp_sessions: Optional[Callable[[str, Route], Set[str]]] = None,
+        get_isis_next_hops: Optional[Callable[[str, Route], Set[str]]] = None,
+        get_connected_edges: Optional[Callable[[str, Route], Dict[str, str]]] = None,
     ):
         self.device_interfaces = device_interfaces
         self.unused_variables = unused_variables
         self.namer = namer
         self.get_peer_interfaces = get_peer_interfaces
         self.get_bgp_sessions = get_bgp_sessions
+        self.get_isis_next_hops = get_isis_next_hops
+        self.get_connected_edges = get_connected_edges
 
     def analyze(
         self,
         router: str,
         routes: Iterable[Route],
+        locally_delivered: bool = False,
     ) -> ControlForwardingState:
-        route_interfaces = self._route_interfaces(router, routes)
+        routes = tuple(routes)
+        conditional = {}
+        if not locally_delivered and self.get_connected_edges is not None:
+            for route in routes:
+                if RouteProtocol.from_token(route.protocol) is RouteProtocol.CONNECTED:
+                    conditional.update(self.get_connected_edges(router, route))
+        route_interfaces = set() if locally_delivered else self._route_interfaces(router, routes)
         self._validate_interfaces(router, route_interfaces)
 
         active_interfaces = {
@@ -111,7 +123,8 @@ class ControlForwardingAnalyzer:
         )
         return ControlForwardingState(
             considered_interfaces=considered_interfaces,
-            active_interfaces=frozenset(active_interfaces),
+            active_interfaces=frozenset(active_interfaces - conditional.keys()),
+            conditional_interfaces={k: v for k, v in conditional.items() if k in considered_interfaces},
         )
 
     def _route_interfaces(
@@ -121,6 +134,16 @@ class ControlForwardingAnalyzer:
     ) -> Set[str]:
         interfaces: Set[str] = set()
         for route in routes:
+            if (RouteProtocol.from_token(route.protocol) is RouteProtocol.CONNECTED
+                    and self.get_connected_edges is not None):
+                connected_edges = self.get_connected_edges(router, route)
+                if connected_edges:
+                    interfaces.update(connected_edges)
+                    continue
+            if (RouteProtocol.from_token(route.protocol) in (RouteProtocol.ISIS_L1, RouteProtocol.ISIS_L2, RouteProtocol.ISIS_EL1, RouteProtocol.ISIS_EL2)
+                    and self.get_isis_next_hops is not None):
+                interfaces.update(self.get_isis_next_hops(router, route))
+                continue
             if (
                 RouteProtocol.from_token(route.protocol) is RouteProtocol.IBGP
                 and self.get_bgp_sessions is not None
@@ -139,6 +162,10 @@ class ControlForwardingAnalyzer:
                 RouteProtocol.EBGP,
                 RouteProtocol.IBGP,
                 RouteProtocol.OSPF,
+                RouteProtocol.ISIS_L1,
+                RouteProtocol.ISIS_L2,
+                RouteProtocol.ISIS_EL1,
+                RouteProtocol.ISIS_EL2,
             ):
                 continue
             if not route.nexthop or route.nexthop.lower() == _NULL_NEXTHOP:
@@ -208,11 +235,16 @@ class RouterLevelSubspecAnalyzer:
             target_prefixes=load_target_prefixes(self.work_dir),
             bgp_peers=load_bgp_peers(self.work_dir),
             ospf_peers=load_ospf_peers(self.work_dir),
+            isis_peers=load_isis_peers(self.work_dir),
             unused_control_forwarding=(
                 load_unused_control_forwarding_variables(self.work_dir)
             ),
             history=load_history_enums(self.work_dir),
             device_interfaces=load_interfaces(self.work_dir),
+            destination_ports=(
+                load_interfaces(self.work_dir, util_keyword.DESTINATION_PORTS_FILE)
+                if (self.work_dir / util_keyword.DESTINATION_PORTS_FILE).exists() else {}
+            ),
         )
         self._validate_device_inventory()
         self.target_prefix = self._require_one_target_prefix(
@@ -267,6 +299,9 @@ class RouterLevelSubspecAnalyzer:
             namer=self.namer,
             get_peer_interfaces=self._require_peer_interfaces,
             get_bgp_sessions=self._selected_bgp_sessions,
+            get_isis_next_hops=(self._selected_isis_next_hops
+                if (self.work_dir / "0_sim_isis_next_hops.txt").exists() else None),
+            get_connected_edges=self._connected_edges,
         )
         routers = {}
         for device in sorted(self.inputs.hostnames):
@@ -522,9 +557,36 @@ class RouterLevelSubspecAnalyzer:
     ) -> List[OspfRoute]:
         return self.inputs.ospf_routes.get(f'{device}_{network}', [])
 
+    def _connected_edges(self, device: str, route: Route) -> Dict[str, str]:
+        # A connected route has an interface next hop. On a physical adjacency, the
+        # destination IP determines which neighbor edge can forward (including LANs).
+        path = self.work_dir / '0_physical_next_hops.txt'
+        if not path.exists():
+            return {}  # Legacy exports retain their original interface convention.
+        matches = {}
+        destination = self.namer.name(f'{self.namer.variable_prefix}dst-ip')
+        for line in path.read_text().splitlines():
+            router, interface, edge, address = line.split('\t')
+            if router == device and interface == route.nexthop_interface:
+                matches[edge] = f'(= {destination} (_ bv{int(ipaddress.IPv4Address(address))} 32))'
+        return matches
+
+    def _selected_isis_next_hops(self, device: str, route: Route) -> Set[str]:
+        # Match the concrete next-hop IP, not every parallel circuit to its router.
+        matches = set()
+        for line in (self.work_dir / "0_sim_isis_next_hops.txt").read_text().splitlines():
+            router, address, interface = line.split("\t")
+            if router == device and address == route.nexthop_ip:
+                matches.add(interface)
+        if not matches:
+            raise ValueError(f"Missing IS-IS adjacency for {device} next hop {route.nexthop_ip}")
+        return matches
+
     def _peer_table(self, protocol: RouteProtocol) -> PeerTables:
         if protocol is RouteProtocol.OSPF:
             return self.inputs.ospf_peers
+        if protocol in (RouteProtocol.ISIS_L1, RouteProtocol.ISIS_L2, RouteProtocol.ISIS_EL1, RouteProtocol.ISIS_EL2):
+            return self.inputs.isis_peers
         if protocol in (RouteProtocol.EBGP, RouteProtocol.IBGP):
             return self.inputs.bgp_peers
         raise ValueError(f"Protocol '{protocol.value}' does not use peer mappings")
@@ -543,6 +605,8 @@ class RouterLevelSubspecAnalyzer:
         source_file = (
             util_keyword.OSPF_PEERS_FILE
             if protocol is RouteProtocol.OSPF
+            else util_keyword.ISIS_PEERS_FILE
+            if protocol in (RouteProtocol.ISIS_L1, RouteProtocol.ISIS_L2, RouteProtocol.ISIS_EL1, RouteProtocol.ISIS_EL2)
             else util_keyword.BGP_PEERS_FILE
         )
         raise ValueError(
@@ -559,6 +623,7 @@ class RouterLevelSubspecAnalyzer:
         peer_tables = (
             (util_keyword.BGP_PEERS_FILE, self.inputs.bgp_peers),
             (util_keyword.OSPF_PEERS_FILE, self.inputs.ospf_peers),
+            (util_keyword.ISIS_PEERS_FILE, self.inputs.isis_peers),
         )
         for source_file, peer_table in peer_tables:
             for peer in sorted(peer_table.peers(device)):
@@ -667,6 +732,20 @@ class RouterLevelSubspecAnalyzer:
         )
         return destination_network.subnet_of(route_network)
 
+    def _is_local_destination(self, device: str, target_prefix: str) -> bool:
+        destination = self._parse_ipv4_network(target_prefix, source=util_keyword.DST_IPS_FILE)
+        if destination.prefixlen != 32:
+            return False
+        return any(
+            route.node == device
+            and route.vrf == "default"
+            and route.protocol.lower() in (util_keyword.PROTOCOL_LOCAL, util_keyword.PROTOCOL_CONNECTED)
+            and route.prefix_length == 32
+            and route.nexthop_interface not in self.inputs.destination_ports.get(device, set())
+            and self._route_matches_target(route, target_prefix)
+            for route in self.inputs.routes
+        )
+
     def _analyze_device_for_prefix(
         self,
         device: str,
@@ -696,7 +775,12 @@ class RouterLevelSubspecAnalyzer:
         attributes = self._analyze_protocol_attributes(
             device, protocol, selected_routes
         )
-        control_state = control_analyzer.analyze(device, selected_routes)
+        # BUGFIX: A connected host address is received locally, not forwarded on its interface.
+        # Derive ownership from simulation's local/connected host routes, including Juniper lo0.0.
+        # Explicit terminal ports retain the encoder's delivery-edge convention (exported metadata).
+        control_state = control_analyzer.analyze(
+            device, selected_routes, locally_delivered=self._is_local_destination(device, target_prefix)
+        )
 
         normal_route_constraints = (
             self.constraint_builder.normal_route_constraints(
