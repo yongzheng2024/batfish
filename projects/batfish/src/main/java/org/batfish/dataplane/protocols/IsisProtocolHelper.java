@@ -88,7 +88,26 @@ public class IsisProtocolHelper {
         exportPolicy.process(exportCandidate, transformedOutgoingRouteBuilder, Direction.OUT);
 
     // If route was accepted by export policy, return it
-    return policyAcceptsRoute ? transformedOutgoingRouteBuilder.build() : null;
+    if (!policyAcceptsRoute) {
+      return null;
+    }
+    IsisRoute result = transformedOutgoingRouteBuilder.build();
+    // BUGFIX: SetIsisLevel used to change only the level, leaving the source default's
+    // protocol/admin (e.g. ISIS_EL1 on an L2 export). Normalize after policy evaluation.
+    return result.getLevel() == IsisLevel.LEVEL_1_2
+        ? result
+        : externalRouteAtLevel(result, result.getLevel(), c);
+  }
+
+  /** Normalize one level of an external advertisement, including a level-1-2 policy result. */
+  public static IsisRoute externalRouteAtLevel(IsisRoute route, IsisLevel level, Configuration c) {
+    RoutingProtocol protocol =
+        level == IsisLevel.LEVEL_1 ? RoutingProtocol.ISIS_EL1 : RoutingProtocol.ISIS_EL2;
+    return route.toBuilder()
+        .setLevel(level)
+        .setProtocol(protocol)
+        .setAdmin(protocol.getDefaultAdministrativeCost(c.getConfigurationFormat()))
+        .build();
   }
 
   /**

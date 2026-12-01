@@ -35,7 +35,6 @@ import org.batfish.datamodel.IsisRoute;
 import org.batfish.datamodel.IsoAddress;
 import org.batfish.datamodel.NetworkFactory;
 import org.batfish.datamodel.Prefix;
-import org.batfish.datamodel.Route;
 import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.Topology;
 import org.batfish.datamodel.Vrf;
@@ -196,21 +195,21 @@ public class IsisTest {
     Set<IsisRoute> r2L2RibRoutes =
         dp.getNodes().get(R2).getVirtualRouterOrThrow(DEFAULT_VRF_NAME)._isisL2Rib.getTypedRoutes();
 
-    // L1 RIBs lack the other's loopback, but have default route (see VirtualRouter.initIsisImports)
+    // BUGFIX: Same-area L2 connectivity does not set attached or originate a default.
+    // L1 RIBs lack the other's loopback.
     assertThat(
         r1L1RibRoutes,
         containsInAnyOrder(
             ImmutableList.of(
                 isisRouteWith(r1LoopbackPrefix, R1_LOOPBACK_IP, 0),
-                isisRouteWith(R1_R2_PREFIX, R1_TO_R2_IP, 0), // 0 because passive
-                isisRouteWith(Prefix.ZERO, Route.UNSET_ROUTE_NEXT_HOP_IP, 0))));
+                // 0 because passive
+                isisRouteWith(R1_R2_PREFIX, R1_TO_R2_IP, 0))));
     assertThat(
         r2L1RibRoutes,
         containsInAnyOrder(
             ImmutableList.of(
                 isisRouteWith(r2LoopbackPrefix, R2_LOOPBACK_IP, 0),
-                isisRouteWith(R1_R2_PREFIX, R2_TO_R1_IP, 10),
-                isisRouteWith(Prefix.ZERO, Route.UNSET_ROUTE_NEXT_HOP_IP, 0))));
+                isisRouteWith(R1_R2_PREFIX, R2_TO_R1_IP, 10))));
 
     // L2 RIBs have the other's loopback
     assertThat(
@@ -255,23 +254,22 @@ public class IsisTest {
     Set<IsisRoute> r2L2RibRoutes =
         dp.getNodes().get(R2).getVirtualRouterOrThrow(DEFAULT_VRF_NAME)._isisL2Rib.getTypedRoutes();
 
-    // L1 RIBs have the other's loopback and default route (see VirtualRouter.initIsisImports)
+    // BUGFIX: Same-area L1/L2 enablement must not originate an attached default.
+    // L1 RIBs have the other's loopback.
     assertThat(
         r1L1RibRoutes,
         containsInAnyOrder(
             ImmutableList.of(
                 isisRouteWith(r1LoopbackPrefix, R1_LOOPBACK_IP, 0),
                 isisRouteWith(r2LoopbackPrefix, R2_TO_R1_IP, 10),
-                isisRouteWith(R1_R2_PREFIX, R1_TO_R2_IP, 10),
-                isisRouteWith(Prefix.ZERO, Route.UNSET_ROUTE_NEXT_HOP_IP, 0))));
+                isisRouteWith(R1_R2_PREFIX, R1_TO_R2_IP, 10))));
     assertThat(
         r2L1RibRoutes,
         containsInAnyOrder(
             ImmutableList.of(
                 isisRouteWith(r1LoopbackPrefix, R1_TO_R2_IP, 10),
                 isisRouteWith(r2LoopbackPrefix, R2_LOOPBACK_IP, 0),
-                isisRouteWith(R1_R2_PREFIX, R2_TO_R1_IP, 10),
-                isisRouteWith(Prefix.ZERO, Route.UNSET_ROUTE_NEXT_HOP_IP, 0))));
+                isisRouteWith(R1_R2_PREFIX, R2_TO_R1_IP, 10))));
 
     // L2 RIBs lack the other's loopback
     assertThat(
@@ -304,6 +302,10 @@ public class IsisTest {
    R5 are L1 only.
    */
   private IbdpResult computeDataPlane() {
+    return computeDataPlane(false);
+  }
+
+  private IbdpResult computeDataPlane(boolean otherArea) {
     NetworkFactory nf = new NetworkFactory();
     Configuration.Builder cb =
         nf.configurationBuilder().setConfigurationFormat(ConfigurationFormat.CISCO_IOS);
@@ -323,7 +325,7 @@ public class IsisTest {
     ib.setOwner(r1).setVrf(v1);
     iib.setLevel1(null);
     ipb.setVrf(v1)
-        .setNetAddress(new IsoAddress("49.0001.0100.0100.1001.00"))
+        .setNetAddress(new IsoAddress((otherArea ? "49.0002." : "49.0001.") + "0100.0100.1001.00"))
         .setLevel1(null)
         .setLevel2(levelSettings)
         .build();
@@ -346,7 +348,7 @@ public class IsisTest {
     ib.setOwner(r2).setVrf(v2);
     iib.setLevel1(null);
     ipb.setVrf(v2)
-        .setNetAddress(new IsoAddress("49.0001.0100.0200.2002.00"))
+        .setNetAddress(new IsoAddress((otherArea ? "49.0002." : "49.0001.") + "0100.0200.2002.00"))
         .setLevel1(null)
         .setLevel2(levelSettings)
         .build();
@@ -464,6 +466,16 @@ public class IsisTest {
   }
 
   @Test
+  public void testAttachedDefaultRequiresOtherArea() {
+    IbdpResult dp = computeDataPlane(true);
+    SortedMap<String, SortedMap<String, Set<AbstractRoute>>> routes =
+        IncrementalBdpEngine.getRoutes((IncrementalDataPlane) dp._dataPlane);
+    assertRoute(routes, ISIS_L1, R4, Prefix.ZERO, 10L);
+    assertRoute(routes, ISIS_L1, R5, Prefix.ZERO, 10L);
+    assertNoRoute(routes, R3, Prefix.ZERO);
+  }
+
+  @Test
   public void testL1AndL2Routes() {
     IbdpResult dp = computeDataPlane();
     SortedMap<String, SortedMap<String, Set<AbstractRoute>>> routes =
@@ -501,13 +513,13 @@ public class IsisTest {
     assertRoute(routes, ISIS_L1, R3, R5_LOOPBACK_IP.toPrefix(), 10L);
 
     // R4 is directly connected to R3 and R5; no R1/R2 routes because those are L2 and R4 is L1 only
-    assertRoute(routes, ISIS_L1, R4, Prefix.ZERO, 10L);
+    assertNoRoute(routes, R4, Prefix.ZERO);
     assertRoute(routes, ISIS_L1, R4, R3_LOOPBACK_IP.toPrefix(), 10L);
     assertRoute(routes, ISIS_L1, R4, R3_R5_PREFIX, 20L);
     assertRoute(routes, ISIS_L1, R4, R5_LOOPBACK_IP.toPrefix(), 10L);
 
     // R5 is directly connected to R3 and R4; no R1/R2 routes because those are L2 and R5 is L1 only
-    assertRoute(routes, ISIS_L1, R5, Prefix.ZERO, 10L);
+    assertNoRoute(routes, R5, Prefix.ZERO);
     assertRoute(routes, ISIS_L1, R5, R3_LOOPBACK_IP.toPrefix(), 10L);
     assertRoute(routes, ISIS_L1, R5, R3_R4_PREFIX, 20L);
     assertRoute(routes, ISIS_L1, R5, R4_LOOPBACK_IP.toPrefix(), 10L);
@@ -738,5 +750,195 @@ public class IsisTest {
     assertRoute(routes, ISIS_L2, R2, Prefix.parse("10.3.3.100/32"), 10L);
     assertRoute(routes, ISIS_L1, R4, Prefix.parse("10.3.3.100/32"), 10L);
     assertRoute(routes, ISIS_L1, R5, Prefix.parse("10.3.3.100/32"), 10L);
+  }
+
+  @Test
+  public void redistributionTracksWithdrawalsDuplicateSourcesAndBothLevels() {
+    NetworkFactory nf = new NetworkFactory();
+    Configuration c =
+        nf.configurationBuilder()
+            .setHostname("exporter")
+            .setConfigurationFormat(ConfigurationFormat.JUNIPER)
+            .build();
+    Vrf vrf = nf.vrfBuilder().setOwner(c).setName(DEFAULT_VRF_NAME).build();
+    org.batfish.datamodel.routing_policy.RoutingPolicy.builder()
+        .setOwner(c)
+        .setName("export")
+        .setStatements(
+            ImmutableList.of(
+                new org.batfish.datamodel.routing_policy.statement.SetIsisLevel(
+                    new org.batfish.datamodel.routing_policy.expr.LiteralIsisLevel(
+                        org.batfish.datamodel.isis.IsisLevel.LEVEL_1_2)),
+                org.batfish.datamodel.routing_policy.statement.Statements.ExitAccept
+                    .toStaticStatement()))
+        .build();
+    IsisProcess proc =
+        IsisProcess.builder()
+            .setVrf(vrf)
+            .setNetAddress(new IsoAddress("49.0001.0000.0000.0001.00"))
+            .setLevel1(IsisLevelSettings.builder().setWideMetricsOnly(true).build())
+            .setLevel2(IsisLevelSettings.builder().setWideMetricsOnly(true).build())
+            .setExportPolicy("export")
+            .build();
+    VirtualRouter router = new Node(c).getVirtualRouterOrThrow(DEFAULT_VRF_NAME);
+    org.batfish.datamodel.AnnotatedRoute<AbstractRoute> a =
+        new org.batfish.datamodel.AnnotatedRoute<>(
+            new org.batfish.datamodel.ConnectedRoute(Prefix.parse("203.0.113.0/24"), "a"),
+            DEFAULT_VRF_NAME);
+    org.batfish.datamodel.AnnotatedRoute<AbstractRoute> b =
+        new org.batfish.datamodel.AnnotatedRoute<>(
+            new org.batfish.datamodel.ConnectedRoute(Prefix.parse("203.0.113.0/24"), "b"),
+            DEFAULT_VRF_NAME);
+    router._routesForIsisRedistribution.add(a).add(b);
+    router.addRedistributedRoutesToDeltas(
+        org.batfish.dataplane.rib.RibDelta.builder(),
+        org.batfish.dataplane.rib.RibDelta.builder(),
+        proc);
+    org.junit.Assert.assertEquals(1, router._isisL1Rib.getRoutes().size());
+    org.junit.Assert.assertEquals(1, router._isisL2Rib.getRoutes().size());
+    org.junit.Assert.assertEquals(
+        RoutingProtocol.ISIS_EL1, router._isisL1Rib.getRoutes().iterator().next().getProtocol());
+    org.junit.Assert.assertEquals(
+        RoutingProtocol.ISIS_EL2, router._isisL2Rib.getRoutes().iterator().next().getProtocol());
+    org.junit.Assert.assertEquals(
+        165, router._isisL2Rib.getRoutes().iterator().next().getAdministrativeCost());
+    router._routesForIsisRedistribution = org.batfish.dataplane.rib.RibDelta.builder();
+    router._routesForIsisRedistribution.remove(
+        a, org.batfish.dataplane.rib.RouteAdvertisement.Reason.WITHDRAW);
+    router.addRedistributedRoutesToDeltas(
+        org.batfish.dataplane.rib.RibDelta.builder(),
+        org.batfish.dataplane.rib.RibDelta.builder(),
+        proc);
+    org.junit.Assert.assertEquals(1, router._isisL2Rib.getRoutes().size());
+    router._routesForIsisRedistribution = org.batfish.dataplane.rib.RibDelta.builder();
+    router._routesForIsisRedistribution.remove(
+        b, org.batfish.dataplane.rib.RouteAdvertisement.Reason.WITHDRAW);
+    router.addRedistributedRoutesToDeltas(
+        org.batfish.dataplane.rib.RibDelta.builder(),
+        org.batfish.dataplane.rib.RibDelta.builder(),
+        proc);
+    org.junit.Assert.assertTrue(router._isisL1Rib.getRoutes().isEmpty());
+    org.junit.Assert.assertTrue(router._isisL2Rib.getRoutes().isEmpty());
+  }
+
+  @Test
+  public void redistributionLevelOverrideNormalizesProtocolAndAdmin() {
+    NetworkFactory nf = new NetworkFactory();
+    Configuration c =
+        nf.configurationBuilder()
+            .setHostname("exporter")
+            .setConfigurationFormat(ConfigurationFormat.JUNIPER)
+            .build();
+    Vrf vrf = nf.vrfBuilder().setOwner(c).setName(DEFAULT_VRF_NAME).build();
+    org.batfish.datamodel.routing_policy.RoutingPolicy.builder()
+        .setOwner(c)
+        .setName("export")
+        .setStatements(
+            ImmutableList.of(
+                new org.batfish.datamodel.routing_policy.statement.SetIsisLevel(
+                    new org.batfish.datamodel.routing_policy.expr.LiteralIsisLevel(
+                        org.batfish.datamodel.isis.IsisLevel.LEVEL_2)),
+                org.batfish.datamodel.routing_policy.statement.Statements.ExitAccept
+                    .toStaticStatement()))
+        .build();
+    IsisProcess proc =
+        IsisProcess.builder()
+            .setVrf(vrf)
+            .setNetAddress(new IsoAddress("49.0001.0000.0000.0001.00"))
+            .setLevel1(IsisLevelSettings.builder().build())
+            .setLevel2(IsisLevelSettings.builder().build())
+            .setExportPolicy("export")
+            .build();
+    IsisRoute exported =
+        org.batfish.dataplane.protocols.IsisProtocolHelper.exportNonIsisRouteToIsis(
+            new org.batfish.datamodel.AnnotatedRoute<>(
+                new org.batfish.datamodel.ConnectedRoute(Prefix.ZERO, "a"), DEFAULT_VRF_NAME),
+            proc,
+            true,
+            c);
+    org.junit.Assert.assertEquals(RoutingProtocol.ISIS_EL2, exported.getProtocol());
+    org.junit.Assert.assertEquals(
+        org.batfish.datamodel.isis.IsisLevel.LEVEL_2, exported.getLevel());
+    org.junit.Assert.assertEquals(165, exported.getAdministrativeCost());
+  }
+
+  @Test
+  public void upwardAdvertisementReactsToMainChangesWithoutL1Delta() {
+    NetworkFactory nf = new NetworkFactory();
+    Configuration c =
+        nf.configurationBuilder()
+            .setHostname("boundary")
+            .setConfigurationFormat(ConfigurationFormat.CISCO_IOS)
+            .build();
+    Vrf vrf = nf.vrfBuilder().setOwner(c).setName(DEFAULT_VRF_NAME).build();
+    IsisProcess.builder()
+        .setVrf(vrf)
+        .setNetAddress(new IsoAddress("49.0001.0000.0000.0002.00"))
+        .setLevel1(IsisLevelSettings.builder().setWideMetricsOnly(true).build())
+        .setLevel2(IsisLevelSettings.builder().setWideMetricsOnly(true).build())
+        .build();
+    VirtualRouter router = new Node(c).getVirtualRouterOrThrow(DEFAULT_VRF_NAME);
+    IsisRoute l1 =
+        IsisRoute.builder()
+            .setNetwork(Prefix.parse("203.0.113.0/24"))
+            .setProtocol(ISIS_L1)
+            .setLevel(org.batfish.datamodel.isis.IsisLevel.LEVEL_1)
+            .setArea("0001")
+            .setSystemId("0000.0000.0001")
+            .setAdmin(115)
+            .setMetric(30L)
+            .setNextHopIp(Ip.parse("10.0.0.1"))
+            .build();
+    router.unstageIsisRoutes(
+        Collections.emptyMap(),
+        org.batfish.datamodel.NetworkConfigurations.of(Collections.emptyMap()),
+        org.batfish.dataplane.rib.RibDelta.<IsisRoute>builder().add(l1).build(),
+        org.batfish.dataplane.rib.RibDelta.empty());
+    org.batfish.dataplane.rib.RibDelta<IsisRoute> initial = router.computeIsisL2Advertisements();
+    org.junit.Assert.assertEquals(1, initial.getActions().count());
+    org.junit.Assert.assertFalse(initial.getActions().findFirst().get().isWithdrawn());
+    org.junit.Assert.assertTrue(router.computeIsisL2Advertisements().isEmpty());
+    org.batfish.datamodel.AnnotatedRoute<AbstractRoute> fixed =
+        new org.batfish.datamodel.AnnotatedRoute<>(
+            org.batfish.datamodel.StaticRoute.testBuilder()
+                .setNetwork(l1.getNetwork())
+                .setNextHopInterface("null_interface")
+                .setAdministrativeCost(1)
+                .build(),
+            DEFAULT_VRF_NAME);
+    router.getMainRib().mergeRoute(fixed);
+    org.batfish.dataplane.rib.RibDelta<IsisRoute> withdrawn = router.computeIsisL2Advertisements();
+    org.junit.Assert.assertEquals(1, withdrawn.getActions().count());
+    org.junit.Assert.assertTrue(withdrawn.getActions().findFirst().get().isWithdrawn());
+    // A native L2 owner with different transport fields denotes the same advertisement.
+    IsisRoute nativeL2 =
+        initial.getActions().findFirst().get().getRoute().toBuilder()
+            .setNextHopIp(Ip.parse("10.0.2.1"))
+            .setNonRouting(false)
+            .build();
+    router.unstageIsisRoutes(
+        Collections.emptyMap(),
+        org.batfish.datamodel.NetworkConfigurations.of(Collections.emptyMap()),
+        org.batfish.dataplane.rib.RibDelta.empty(),
+        org.batfish.dataplane.rib.RibDelta.<IsisRoute>builder().add(nativeL2).build());
+    org.junit.Assert.assertEquals(1, router.computeIsisL2Advertisements().getActions().count());
+    router.getMainRib().removeRoute(fixed);
+    // Upward owner returns, but the wire advertisement is already present from native L2.
+    org.junit.Assert.assertTrue(router.computeIsisL2Advertisements().isEmpty());
+    router.unstageIsisRoutes(
+        Collections.emptyMap(),
+        org.batfish.datamodel.NetworkConfigurations.of(Collections.emptyMap()),
+        org.batfish.dataplane.rib.RibDelta.empty(),
+        org.batfish.dataplane.rib.RibDelta.<IsisRoute>builder()
+            .remove(nativeL2, org.batfish.dataplane.rib.RouteAdvertisement.Reason.WITHDRAW)
+            .build());
+    org.junit.Assert.assertTrue(router.computeIsisL2Advertisements().isEmpty());
+    router.getMainRib().mergeRoute(fixed);
+    org.junit.Assert.assertTrue(
+        router.computeIsisL2Advertisements().getActions().findFirst().get().isWithdrawn());
+    // The L1 RIB has not changed; removing only the MAIN competitor must re-advertise it.
+    router.getMainRib().removeRoute(fixed);
+    org.junit.Assert.assertFalse(
+        router.computeIsisL2Advertisements().getActions().findFirst().get().isWithdrawn());
   }
 }

@@ -1,13 +1,13 @@
 package org.batfish.dataplane.ibdp;
 
+import static org.batfish.dataplane.protocols.IsisProtocolHelper.convertRouteLevel1ToLevel2;
+import static org.batfish.dataplane.protocols.IsisProtocolHelper.exportNonIsisRouteToIsis;
+import static org.batfish.dataplane.protocols.IsisProtocolHelper.setOverloadOnAllRoutes;
 import static com.google.common.base.MoreObjects.firstNonNull;
 import static com.google.common.base.Preconditions.checkState;
 import static org.batfish.common.util.CollectionUtil.toImmutableSortedMap;
 import static org.batfish.common.util.CollectionUtil.toOrderedHashCode;
 import static org.batfish.datamodel.routing_policy.Environment.Direction.IN;
-import static org.batfish.dataplane.protocols.IsisProtocolHelper.convertRouteLevel1ToLevel2;
-import static org.batfish.dataplane.protocols.IsisProtocolHelper.exportNonIsisRouteToIsis;
-import static org.batfish.dataplane.protocols.IsisProtocolHelper.setOverloadOnAllRoutes;
 import static org.batfish.dataplane.protocols.StaticRouteHelper.shouldActivateNextHopIpRoute;
 import static org.batfish.dataplane.rib.AbstractRib.importRib;
 import static org.batfish.dataplane.rib.RibDelta.importRibDelta;
@@ -20,10 +20,13 @@ import com.google.common.collect.Ordering;
 import com.google.common.collect.Streams;
 import com.google.common.graph.Network;
 import java.util.AbstractMap.SimpleEntry;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.PriorityQueue;
 import java.util.Queue;
 import java.util.Set;
 import java.util.SortedMap;
@@ -88,6 +91,7 @@ import org.batfish.datamodel.routing_policy.RoutingPolicy;
 import org.batfish.datamodel.vxlan.Layer2Vni;
 import org.batfish.datamodel.vxlan.Layer3Vni;
 import org.batfish.dataplane.protocols.GeneratedRouteHelper;
+import org.batfish.dataplane.protocols.IsisProtocolHelper;
 import org.batfish.dataplane.rib.AnnotatedRib;
 import org.batfish.dataplane.rib.ConnectedRib;
 import org.batfish.dataplane.rib.IsisLevelRib;
@@ -132,6 +136,10 @@ public final class VirtualRouter {
 
   /** Routes in main RIB to redistribute into IS-IS */
   RibDelta.Builder<AnnotatedRoute<AbstractRoute>> _routesForIsisRedistribution;
+
+  private final Map<AnnotatedRoute<AbstractRoute>, Set<IsisRoute>> _isisRedistributedOrigins =
+      new HashMap<>();
+  private Set<IsisRoute> _isisL2Advertisements = ImmutableSet.of();
 
   IsisLevelRib _isisL1Rib;
   IsisLevelRib _isisL2Rib;
@@ -699,7 +707,13 @@ public final class VirtualRouter {
                     d1, d2, l1Admin, l2Admin, l1Settings, l2Settings, ifaceRouteBuilder, iface));
 
     // export default route for L1 neighbors on L1L2 routers that are not overloaded
-    if (l1Settings != null && l2Settings != null && !proc.getOverload()) {
+    // BUGFIX: L1/L2 enablement alone does not establish attachment to another area.
+    // Check L2 topology reachability so isolated/same-area boundaries do not advertise a false
+    // default. See IsisEncodingTest attached-default tests and RFC 1195 / ISO 10589 7.2.9.2.
+    if (l1Settings != null
+        && l2Settings != null
+        && !proc.getOverload()
+        && isIsisAttachedToOtherArea(allNodes, nc)) {
       IsisRoute defaultRoute =
           new IsisRoute.Builder()
               .setAdmin(l1Admin)
@@ -722,7 +736,60 @@ public final class VirtualRouter {
     addRedistributedRoutesToDeltas(d1, d2, proc);
     _routesForIsisRedistribution = RibDelta.builder();
 
-    queueOutgoingIsisRoutes(allNodes, nc, d1.build(), d2.build());
+    queueOutgoingIsisRoutes(allNodes, nc, d1.build());
+  }
+
+  private boolean isIsisAttachedToOtherArea(Map<String, Node> nodes, NetworkConfigurations nc) {
+    String area = _vrf.getIsisProcess().getNetAddress().getAreaIdString();
+    Map<VirtualRouter, Long> distances = new HashMap<>();
+    PriorityQueue<Entry<VirtualRouter, Long>> pending =
+        new PriorityQueue<>(Entry.comparingByValue());
+    distances.put(this, 0L);
+    pending.add(new SimpleEntry<>(this, 0L));
+    while (!pending.isEmpty()) {
+      Entry<VirtualRouter, Long> next = pending.remove();
+      VirtualRouter current = next.getKey();
+      long distance = next.getValue();
+      if (distance != distances.get(current) || current._isisIncomingRoutes == null) {
+        continue;
+      }
+      for (IsisEdge edge : current._isisIncomingRoutes.keySet()) {
+        if (!edge.getCircuitType().includes(IsisLevel.LEVEL_2)) {
+          continue;
+        }
+        Interface local = edge.getNode2().getInterface(nc);
+        Interface remote = edge.getNode1().getInterface(nc);
+        IsisInterfaceLevelSettings a = local.getIsis().getLevel2();
+        IsisInterfaceLevelSettings b = remote.getIsis().getLevel2();
+        if (a == null
+            || b == null
+            || a.getMode() != IsisInterfaceMode.ACTIVE
+            || b.getMode() != IsisInterfaceMode.ACTIVE
+            || !local.getActive()
+            || !remote.getActive()) {
+          continue;
+        }
+        long cost = firstNonNull(a.getCost(), IsisRoute.DEFAULT_METRIC);
+        if (cost >= 0xFFFFFFL || distance + cost >= 0xFE000000L) {
+          continue;
+        }
+        VirtualRouter peer =
+            nodes.get(edge.getNode1().getNode()).getVirtualRouterOrThrow(remote.getVrfName());
+        IsisProcess process = peer._vrf.getIsisProcess();
+        long candidate = distance + cost;
+        if (process == null || candidate >= distances.getOrDefault(peer, Long.MAX_VALUE)) {
+          continue;
+        }
+        distances.put(peer, candidate);
+        if (!area.equals(process.getNetAddress().getAreaIdString())) {
+          return true;
+        }
+        if (!process.getOverload()) {
+          pending.add(new SimpleEntry<>(peer, candidate));
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -748,21 +815,62 @@ public final class VirtualRouter {
       // Neither level enabled
       return;
     }
+    Set<IsisRoute> before =
+        _isisRedistributedOrigins.values().stream()
+            .flatMap(Set::stream)
+            .collect(Collectors.toSet());
+    // BUGFIX: preserve withdrawals and source ownership. Mapping deltas directly to
+    // mergeRouteGetDelta resurrected withdrawn routes; removing one of two sources that
+    // export the same advertisement must also not withdraw the remaining source.
+    final boolean defaultL1 = isLevel1;
     _routesForIsisRedistribution
         .build()
         .getActions()
-        // Don't redistribute IS-IS routes into IS-IS...
         .filter(ra -> !(ra.getRoute().getRoute() instanceof IsisRoute))
-        .map(ra -> exportNonIsisRouteToIsis(ra.getRoute(), proc, isLevel1, _c))
-        .filter(Objects::nonNull)
         .forEach(
-            isisRoute -> {
-              if (isisRoute.getLevel() == IsisLevel.LEVEL_1) {
-                l1Delta.from(_isisL1Rib.mergeRouteGetDelta(isisRoute));
-              } else if (isisRoute.getLevel() == IsisLevel.LEVEL_2) {
-                l2Delta.from(_isisL2Rib.mergeRouteGetDelta(isisRoute));
+            ra -> {
+              _isisRedistributedOrigins.remove(ra.getRoute());
+              if (ra.isWithdrawn()) {
+                return;
               }
+              IsisRoute exported = exportNonIsisRouteToIsis(ra.getRoute(), proc, defaultL1, _c);
+              if (exported == null) {
+                return;
+              }
+              Set<IsisRoute> levels = new HashSet<>();
+              // BUGFIX: a level-1-2 export must produce an advertisement in each enabled
+              // level; the previous equality checks silently discarded it altogether.
+              for (IsisLevel level : new IsisLevel[] {IsisLevel.LEVEL_1, IsisLevel.LEVEL_2}) {
+                if ((level == IsisLevel.LEVEL_1 ? proc.getLevel1() : proc.getLevel2()) != null
+                    && (exported.getLevel() == level
+                        || exported.getLevel() == IsisLevel.LEVEL_1_2)) {
+                  levels.add(IsisProtocolHelper.externalRouteAtLevel(exported, level, _c));
+                }
+              }
+              _isisRedistributedOrigins.put(ra.getRoute(), levels);
             });
+    Set<IsisRoute> after =
+        _isisRedistributedOrigins.values().stream()
+            .flatMap(Set::stream)
+            .collect(Collectors.toSet());
+    for (IsisRoute route : before) {
+      if (!after.contains(route)) {
+        if (route.getLevel() == IsisLevel.LEVEL_1) {
+          l1Delta.from(_isisL1Rib.removeRouteGetDelta(route, RouteAdvertisement.Reason.WITHDRAW));
+        } else {
+          l2Delta.from(_isisL2Rib.removeRouteGetDelta(route, RouteAdvertisement.Reason.WITHDRAW));
+        }
+      }
+    }
+    for (IsisRoute route : after) {
+      if (!before.contains(route)) {
+        if (route.getLevel() == IsisLevel.LEVEL_1) {
+          l1Delta.from(_isisL1Rib.mergeRouteGetDelta(route));
+        } else {
+          l2Delta.from(_isisL2Rib.mergeRouteGetDelta(route));
+        }
+      }
+    }
   }
 
   /**
@@ -914,6 +1022,13 @@ public final class VirtualRouter {
           while (queue.peek() != null) {
             RouteAdvertisement<IsisRoute> routeAdvert = queue.remove();
             IsisRoute neighborRoute = routeAdvert.getRoute();
+            // BUGFIX: a local LSP must not return as an independently usable remote route.
+            // In particular, an upward advertisement cannot sustain its own withdrawn source.
+            if (neighborRoute
+                .getSystemId()
+                .equals(_vrf.getIsisProcess().getNetAddress().getSystemIdString())) {
+              continue;
+            }
             IsisLevel routeLevel = neighborRoute.getLevel();
             IsisInterfaceLevelSettings isisLevelSettings =
                 routeLevel == IsisLevel.LEVEL_1
@@ -1031,28 +1146,108 @@ public final class VirtualRouter {
     return changed;
   }
 
-  private void queueOutgoingIsisRoutes(
+  /** Recompute L2 advertisements from their owners, including exact-prefix MAIN selection. */
+  @VisibleForTesting
+  RibDelta<IsisRoute> computeIsisL2Advertisements() {
+    IsisProcess process = _vrf.getIsisProcess();
+    // BUGFIX: MAIN does not retain displaced protocol backups. Re-offer the selected IS-IS
+    // RIB when a competing MAIN source vanishes, even if no IS-IS delta was generated.
+    _mainRibRouteDeltaBuilder.from(importRib(_mainRib, _isisRib, _name));
+    Set<IsisRoute> next = new HashSet<>(_isisL2Rib.getTypedRoutes());
+    if (process.getLevel1() != null && process.getLevel2() != null && !process.getOverload()) {
+      Set<AbstractRoute> main = _mainRib.getRoutes();
+      Set<IsisRoute> eligible =
+          _isisL1Rib.getTypedRoutes().stream().filter(main::contains).collect(Collectors.toSet());
+      // Locally originated prefixes are backed by their selected connected/static source,
+      // even if a cheaper remote advertisement hides them in the protocol RIB.
+      for (Interface iface : _c.getActiveInterfaces(_name).values()) {
+        if (iface.getIsis() == null || iface.getIsis().getLevel1() == null) {
+          continue;
+        }
+        IsisRoute.Builder builder =
+            IsisRoute.builder()
+                .setArea(process.getNetAddress().getAreaIdString())
+                .setSystemId(process.getNetAddress().getSystemIdString());
+        for (IsisRoute route :
+            generateIsisInterfaceRoutesPerLevel(
+                RoutingProtocol.ISIS_L1.getDefaultAdministrativeCost(_c.getConfigurationFormat()),
+                builder,
+                iface,
+                IsisLevel.LEVEL_1)) {
+          if (main.stream()
+              .anyMatch(
+                  r ->
+                      r instanceof ConnectedRoute
+                          && r.getNetwork().equals(route.getNetwork())
+                          && r.getNextHopInterface().equals(iface.getName()))) {
+            eligible.add(route);
+          }
+        }
+      }
+      _isisRedistributedOrigins.forEach(
+          (source, routes) -> {
+            if (_mainRib.getTypedRoutes().contains(source)) {
+              routes.stream().filter(r -> r.getLevel() == IsisLevel.LEVEL_1).forEach(eligible::add);
+            }
+          });
+      for (IsisRoute route : eligible) {
+        RoutingProtocol protocol =
+            route.getProtocol() == RoutingProtocol.ISIS_EL1
+                ? RoutingProtocol.ISIS_EL2
+                : RoutingProtocol.ISIS_L2;
+        convertRouteLevel1ToLevel2(
+                route, protocol, protocol.getDefaultAdministrativeCost(_c.getConfigurationFormat()))
+            .map(
+                r ->
+                    r.toBuilder()
+                        .setSystemId(process.getNetAddress().getSystemIdString())
+                        .setArea(process.getNetAddress().getAreaIdString())
+                        .setNextHopIp(Route.UNSET_ROUTE_NEXT_HOP_IP)
+                        .setNonRouting(true)
+                        .build())
+            .ifPresent(next::add);
+      }
+    }
+    // BUGFIX: The receiving neighbor replaces these transport fields. Normalize them before
+    // deduplicating owners; otherwise withdrawing one owner can erase an identical live route.
+    next =
+        next.stream()
+            .map(
+                r ->
+                    r.toBuilder()
+                        .setNextHopIp(Route.UNSET_ROUTE_NEXT_HOP_IP)
+                        .setNonRouting(true)
+                        .setOverload(process.getOverload() || r.getOverload())
+                        .build())
+            .collect(Collectors.toSet());
+    // BUGFIX: L1 changes are not the only reason an upward advertisement changes. Reconcile
+    // every MAIN-RIB change (RFC 5302 section 3.3), withdraw obsolete advertisements, and
+    // deduplicate native/upward owners. An upward advertisement is never a local MAIN source.
+    RibDelta.Builder<IsisRoute> delta = RibDelta.builder();
+    for (IsisRoute old : _isisL2Advertisements) {
+      if (!next.contains(old)) {
+        delta.remove(old, Reason.WITHDRAW);
+      }
+    }
+    for (IsisRoute route : next) {
+      if (!_isisL2Advertisements.contains(route)) {
+        delta.add(route);
+      }
+    }
+    _isisL2Advertisements = next;
+    return delta.build();
+  }
+
+  private boolean queueOutgoingIsisRoutes(
       @Nonnull Map<String, Node> allNodes,
       NetworkConfigurations nc,
-      @Nonnull RibDelta<IsisRoute> l1delta,
-      @Nonnull RibDelta<IsisRoute> l2delta) {
+      @Nonnull RibDelta<IsisRoute> l1delta) {
     if (_vrf.getIsisProcess() == null || _isisIncomingRoutes == null) {
-      return;
+      return false;
     }
-    // All outgoing routes should have overload bit set
     RibDelta<IsisRoute> correctedL1Delta =
         _vrf.getIsisProcess().getOverload() ? setOverloadOnAllRoutes(l1delta) : l1delta;
-    RibDelta<IsisRoute> correctedL2Delta =
-        _vrf.getIsisProcess().getOverload() ? setOverloadOnAllRoutes(l2delta) : l2delta;
-
-    // If this is an L1_L2 router, it must "upgrade" L1 routes to L2 routes
-    boolean upgradeL1Routes =
-        _vrf.getIsisProcess().getLevel1() != null
-            && _vrf.getIsisProcess().getLevel2() != null
-            // An L1-L2 router in overload mode stops leaking route information between L1 and L2
-            // levels and clears its attached bit.
-            && !_vrf.getIsisProcess().getOverload();
-
+    RibDelta<IsisRoute> l2Advertisements = computeIsisL2Advertisements();
     // Loop over neighbors, enqueue messages
     for (IsisEdge edge : _isisIncomingRoutes.keySet()) {
       // Do not queue routes on non-active ISIS interface levels
@@ -1080,44 +1275,10 @@ public final class VirtualRouter {
         queueDelta(queue, correctedL1Delta);
       }
       if (circuitType.includes(IsisLevel.LEVEL_2) && activeLevels.includes(IsisLevel.LEVEL_2)) {
-        queueDelta(queue, correctedL2Delta);
-        if (upgradeL1Routes) {
-          // TODO: a little cumbersome, simplify later
-          RibDelta.Builder<IsisRoute> upgradedRoutes = RibDelta.builder();
-          correctedL1Delta
-              .getActions()
-              .forEach(
-                  ra -> {
-                    IsisRoute l1Route = ra.getRoute();
-                    RoutingProtocol l1Protocol = l1Route.getProtocol();
-                    RoutingProtocol upgradedProtocol;
-                    if (l1Protocol == RoutingProtocol.ISIS_L1) {
-                      upgradedProtocol = RoutingProtocol.ISIS_L2;
-                    } else if (l1Protocol == RoutingProtocol.ISIS_EL1) {
-                      upgradedProtocol = RoutingProtocol.ISIS_EL2;
-                    } else {
-                      throw new IllegalStateException(
-                          String.format("Unrecognized ISIS level 1 protocol: %s", l1Protocol));
-                    }
-                    int upgradedAdmin =
-                        upgradedProtocol.getDefaultAdministrativeCost(_c.getConfigurationFormat());
-                    Optional<IsisRoute> newRoute =
-                        convertRouteLevel1ToLevel2(ra.getRoute(), upgradedProtocol, upgradedAdmin);
-                    if (newRoute.isPresent()) {
-                      IsisRoute r = newRoute.get();
-                      if (ra.isWithdrawn()) {
-                        _isisL2StagingRib.removeRoute(r);
-                        upgradedRoutes.remove(newRoute.get(), ra.getReason());
-                      } else {
-                        _isisL2StagingRib.mergeRoute(r);
-                        upgradedRoutes.add(newRoute.get());
-                      }
-                    }
-                  });
-          queueDelta(queue, upgradedRoutes.build());
-        }
+        queueDelta(queue, l2Advertisements);
       }
     }
+    return !l2Advertisements.isEmpty();
   }
 
   /**
@@ -1136,13 +1297,13 @@ public final class VirtualRouter {
       RibDelta<IsisRoute> l2Delta) {
     RibDelta<IsisRoute> d1 = importRibDelta(_isisL1Rib, l1Delta);
     RibDelta<IsisRoute> d2 = importRibDelta(_isisL2Rib, l2Delta);
-    queueOutgoingIsisRoutes(allNodes, nc, d1, d2);
     Builder<IsisRoute> isisDeltaBuilder = RibDelta.builder();
     isisDeltaBuilder.from(importRibDelta(_isisRib, d1));
     isisDeltaBuilder.from(importRibDelta(_isisRib, d2));
     _mainRibRouteDeltaBuilder.from(
         RibDelta.importRibDelta(_mainRib, isisDeltaBuilder.build(), _name));
-    return !d1.isEmpty() || !d2.isEmpty();
+    boolean advertisementsChanged = queueOutgoingIsisRoutes(allNodes, nc, d1);
+    return !d1.isEmpty() || !d2.isEmpty() || advertisementsChanged;
   }
 
   /** Merges staged RIP routes into the "real" RIP RIB */
