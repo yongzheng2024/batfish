@@ -242,6 +242,7 @@ junit_tests(
             "src/test/java/org/batfish/minesweeper/smt/ProgrammablePrefixReferenceTest.java",
             "src/test/java/org/batfish/minesweeper/smt/ProgrammableCommunityReferenceTest.java",
             "src/test/java/org/batfish/minesweeper/smt/ProgrammableRoutingPolicyTest.java",
+            "src/test/java/org/batfish/minesweeper/smt/DefaultRoutingPolicyReferenceTest.java",
         ],
     ),
     tags = ["z3"],
@@ -275,6 +276,7 @@ junit_tests(
         "src/test/java/org/batfish/minesweeper/smt/ProgrammablePrefixReferenceTest.java",
         "src/test/java/org/batfish/minesweeper/smt/ProgrammableCommunityReferenceTest.java",
         "src/test/java/org/batfish/minesweeper/smt/ProgrammableRoutingPolicyTest.java",
+        "src/test/java/org/batfish/minesweeper/smt/DefaultRoutingPolicyReferenceTest.java",
     ],
     tags = ["z3"],
     deps = [

@@ -30,8 +30,10 @@ Peer identity, host bits outside the prefix and receiver-local administrative
 distance are not policy inputs. Prepend-only remains an explicit capability of the
 current open transfer. Same-direction import/export sharing is supported; sharing
 one NEW across both directions is rejected until their postprocessing boundaries
-are reconciled. The bounded policy-reference API currently requires a named
-current policy. Existing default-policy call-level opening is separate.
+are reconciled. A null/default current policy is also a valid candidate zero: its
+native transfer is reused, including protocol processing. Vendor-generated named
+wrappers remain named policies. Selecting default as a replacement for an originally
+named policy is not yet supported; supplied existing alternatives must be named.
 
 Community experiments use only communities present in the configuration and the
 unchanged native dictionary. The observation is the whole current set, including

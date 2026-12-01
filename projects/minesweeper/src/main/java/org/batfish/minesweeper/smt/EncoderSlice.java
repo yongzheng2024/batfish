@@ -2834,15 +2834,19 @@ class EncoderSlice {
     return _fullRepair;
   }
 
+  /** Internal reference label only; the native default body is compiled at the original call. */
+  static final String DEFAULT_ROUTING_POLICY = "~NATIVE_DEFAULT~";
+
   private static String policyReferenceKey(
       String router, String interfaceName, ModuleInvocation.Direction direction) {
     return router + ":" + direction + ":" + interfaceName;
   }
 
   /**
-   * Register one explicit neighbor import/export reference. Existing alternatives use their native
-   * policy bodies; the last candidate is one router-scoped shared NEW object. Candidate discovery,
-   * nested policy-reference rewriting and peer-group source-location recovery are not inferred.
+   * Register one neighbor import/export reference, preserving its named or default native body.
+   * Existing alternatives use their native policy bodies; the last candidate is one router-scoped
+   * shared NEW object. Candidate discovery, nested policy-reference rewriting and peer-group
+   * source-location recovery are not inferred.
    */
   void addRoutingPolicyReference(
       String router,
@@ -2866,9 +2870,11 @@ class EncoderSlice {
         direction == ModuleInvocation.Direction.IMPORT
             ? getGraph().findImportRoutingPolicy(router, Protocol.BGP, edge)
             : getGraph().findExportRoutingPolicy(router, Protocol.BGP, edge);
-    if (policy == null) {
+    if (owner.getRoutingPolicies().containsKey(DEFAULT_ROUTING_POLICY)
+        || alternatives.contains(DEFAULT_ROUTING_POLICY)
+        || freshName.equals(DEFAULT_ROUTING_POLICY)) {
       throw new IllegalArgumentException(
-          "Explicit reference candidates require a named current policy");
+          "Reserved routing-policy candidate: " + DEFAULT_ROUTING_POLICY);
     }
     String key = policyReferenceKey(router, interfaceName, direction);
     if (_routingPolicyReferences.containsKey(key)) {
@@ -2878,9 +2884,9 @@ class EncoderSlice {
       throw new IllegalArgumentException("Routing policy name is not fresh: " + freshName);
     }
     List<String> candidates = new ArrayList<>();
-    candidates.add(policy.getName());
+    candidates.add(policy == null ? DEFAULT_ROUTING_POLICY : policy.getName());
     candidates.addAll(alternatives);
-    for (String name : candidates) {
+    for (String name : alternatives) {
       if (!owner.getRoutingPolicies().containsKey(name)) {
         throw new IllegalArgumentException("Unknown routing policy candidate: " + name);
       }
