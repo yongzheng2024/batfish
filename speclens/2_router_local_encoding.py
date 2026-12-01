@@ -8,7 +8,7 @@ the local import policies, best-route selection, and final best route.
 import re
 import sys
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
@@ -93,6 +93,8 @@ class RouterLocalEncodingBuilder:
         self.verbose_flag = verbose_flag
         self.state = RouterLocalEncodingState()
         self.last_resolve_dependencies_seconds = 0.0
+        self._symbolic_variable_cache: Dict[str, List[str]] = {}
+        self._assertion_variable_cache: Dict[str, Set[str]] = {}
         self._routers_longest_first = tuple(
             sorted(self.routers, key=lambda router: (-len(router), router))
         )
@@ -170,6 +172,8 @@ class RouterLocalEncodingBuilder:
             raise ValueError("Router-local SMT program has no assertions")
 
         self.state = RouterLocalEncodingState()
+        self._symbolic_variable_cache.clear()
+        self._assertion_variable_cache.clear()
         for declaration in declarations:
             variables = extract_smt_symbolic_variables(declaration)
             if len(variables) != 1:
@@ -209,6 +213,13 @@ class RouterLocalEncodingBuilder:
                 )
         self._load_program(declarations, assertions)
         self._build()
+
+    def _symbolic_variables(self, expression: str) -> List[str]:
+        variables = self._symbolic_variable_cache.get(expression)
+        if variables is None:
+            variables = extract_smt_symbolic_variables(expression)
+            self._symbolic_variable_cache[expression] = variables
+        return variables
 
     def _classify_assertions(self) -> None:
         """Classify source assertions by ownership and dependency role."""
@@ -288,7 +299,7 @@ class RouterLocalEncodingBuilder:
 
     def _has_device_slice_variable(self, line: str) -> bool:
         """Retain complete underlay resolution and TCP session probe constraints."""
-        for variable in extract_smt_symbolic_variables(line):
+        for variable in self._symbolic_variables(line):
             content = variable.strip("|")
             if content.startswith(("0_NEXTHOP-", "0_SESSION-")):
                 return True
@@ -300,7 +311,7 @@ class RouterLocalEncodingBuilder:
 
     def _is_bgp_outbound_export_assertion(self, line: str, router: str) -> bool:
         """Return whether an assertion sends a local BGP route toward a peer."""
-        variables = extract_smt_symbolic_variables(line)
+        variables = self._symbolic_variables(line)
         router_prefixes = (
             f"0_{router}_",
             f"0_SLICE-MAIN_{router}_",
@@ -320,7 +331,7 @@ class RouterLocalEncodingBuilder:
 
     def _index_route_dependency(self, line: str) -> bool:
         """Index route producers independently of router ownership."""
-        variables = extract_smt_symbolic_variables(line)
+        variables = self._symbolic_variables(line)
         has_bgp_import = any("_BGP_IMPORT" in variable for variable in variables)
         dependency_variables = [
             variable
@@ -340,7 +351,7 @@ class RouterLocalEncodingBuilder:
 
     def _index_supporting_dependencies(self, line: str) -> bool:
         """Index unowned Config, failure, and SSA support assertions."""
-        variables = extract_smt_symbolic_variables(line)
+        variables = self._symbolic_variables(line)
         indexed = False
         config_vars = [
             variable for variable in variables if "Config_" in variable
@@ -380,53 +391,47 @@ class RouterLocalEncodingBuilder:
             return True
         return False
 
-    def _resolve_ssa_orphans_for_router(
-        self,
-        router: str,
-        ssa_owners: Dict[str, Set[str]],
-    ) -> None:
-        """Assign SSA definitions reachable only through another SSA symbol."""
-        for ssa_var, lines in self.state.ssa_dependencies.items():
-            if lines.issubset(self.state.assertions_by_router[router]):
-                continue
-            for line in lines:
-                if line in self.state.assertions_by_router[router]:
-                    continue
-                deps = extract_ssa_variables(line, exclude=ssa_var)
-                if not deps:
-                    continue
-                target_routers: Set[str] = set()
-                for dep in deps:
-                    target_routers.update(ssa_owners.get(dep, set()))
-                if router in target_routers:
-                    self.state.assertions_by_router[router].add(line)
-
     def _resolve_dependencies(self) -> None:
-        """Resolve dependencies until ownership reaches a global fixed point."""
+        """Compute the same closure using indexed edges instead of repeated full scans."""
         started_at = time.time()
         verbose_info(self.verbose_flag, "Step 3: Resolving dependencies...")
-        variable_cache: Dict[str, Set[str]] = {}
-        pass_index = 0
-
-        while True:
-            pass_index += 1
-            initial_size = sum(
-                len(assertions)
-                for assertions in self.state.assertions_by_router.values()
-            )
-            verbose_info(
-                self.verbose_flag,
-                f"  -> Dependency resolution pass {pass_index}...",
-            )
-            for router in self.routers:
-                self._resolve_router_dependencies(router, variable_cache)
-            final_size = sum(
-                len(assertions)
-                for assertions in self.state.assertions_by_router.values()
-            )
-            if final_size == initial_size:
-                break
+        # Existing SSA ownership also follows definitions whose RHS contains an
+        # SSA symbol already referenced by this router. Index those reverse edges
+        # once, preserving that rule without rescanning every router/definition.
+        ssa_consumers = defaultdict(set)
+        for variable, lines in self.state.ssa_dependencies.items():
+            for line in lines:
+                for dependency in extract_ssa_variables(line, exclude=variable):
+                    ssa_consumers[dependency].add(line)
+        indexes = (
+            self.state.route_dependencies,
+            self.state.config_dependencies,
+            self.state.failure_dependencies,
+            self.state.ssa_dependencies,
+            ssa_consumers,
+        )
+        for router in self.routers:
+            assertions = self.state.assertions_by_router[router]
+            pending = deque(assertions)
+            visited_variables = set()
+            while pending:
+                assertion = pending.popleft()
+                for variable in self._variables_in_assertion(
+                    assertion, self._assertion_variable_cache
+                ):
+                    if variable in visited_variables:
+                        continue
+                    visited_variables.add(variable)
+                    for index in indexes:
+                        for dependency in index.get(variable, ()):
+                            if dependency not in assertions:
+                                assertions.add(dependency)
+                                pending.append(dependency)
         self.last_resolve_dependencies_seconds = time.time() - started_at
+        verbose_info(
+            self.verbose_flag, "Dependency closure took %.2fs",
+            self.last_resolve_dependencies_seconds,
+        )
 
     @staticmethod
     def _variables_in_assertion(
@@ -439,63 +444,6 @@ class RouterLocalEncodingBuilder:
             cache[assertion] = variables
         return variables
 
-    def _referenced_variables(
-        self,
-        router: str,
-        cache: Dict[str, Set[str]],
-    ) -> Set[str]:
-        variables = set()
-        for assertion in self.state.assertions_by_router[router]:
-            variables.update(self._variables_in_assertion(assertion, cache))
-        return variables
-
-    def _ssa_owners(
-        self,
-        cache: Dict[str, Set[str]],
-    ) -> Dict[str, Set[str]]:
-        owners: Dict[str, Set[str]] = defaultdict(set)
-        for router in self.routers:
-            for assertion in self.state.assertions_by_router[router]:
-                for variable in self._variables_in_assertion(assertion, cache):
-                    if variable.startswith("SSA_"):
-                        owners[variable].add(router)
-        return owners
-
-    def _add_variable_dependencies(
-        self,
-        router: str,
-        referenced_variables: Set[str],
-    ) -> None:
-        assertions = self.state.assertions_by_router[router]
-        dependency_indexes = (
-            self.state.route_dependencies,
-            self.state.config_dependencies,
-            self.state.failure_dependencies,
-            self.state.ssa_dependencies,
-        )
-        for variable in referenced_variables:
-            for dependency_index in dependency_indexes:
-                assertions.update(dependency_index.get(variable, set()))
-
-    def _resolve_router_dependencies(
-        self,
-        router: str,
-        variable_cache: Dict[str, Set[str]],
-    ) -> None:
-        while True:
-            assertions = self.state.assertions_by_router[router]
-            initial_size = len(assertions)
-            self._add_variable_dependencies(
-                router,
-                self._referenced_variables(router, variable_cache),
-            )
-            self._resolve_ssa_orphans_for_router(
-                router,
-                self._ssa_owners(variable_cache),
-            )
-            if len(assertions) == initial_size:
-                return
-
     def _validate_resolved_slices(self) -> None:
         """Require every router slice to contain its final local best route."""
         missing_local_best = []
@@ -507,7 +455,7 @@ class RouterLocalEncodingBuilder:
             variables = {
                 variable.strip("|")
                 for assertion in self._final_assertions(router)
-                for variable in extract_smt_symbolic_variables(assertion)
+                for variable in self._symbolic_variables(assertion)
             }
             if not any(
                 variable.startswith(prefixes) for variable in variables
@@ -573,7 +521,9 @@ class RouterLocalEncodingBuilder:
         variables = {
             variable
             for assertion in assertions
-            for variable in extract_symbolic_variables_let_aware(assertion)
+            for variable in self._variables_in_assertion(
+                assertion, self._assertion_variable_cache
+            )
         }
         missing_variables = sorted(
             variables - self.state.declarations_by_variable.keys()
