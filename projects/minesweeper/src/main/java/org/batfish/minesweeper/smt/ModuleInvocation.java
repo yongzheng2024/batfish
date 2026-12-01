@@ -31,6 +31,7 @@ final class ModuleInvocation {
   private final RouteInterface _input;
   private final RouteInterface _output;
   private final BoolExpr _invoked;
+  private final TransferEncoding _encoding;
 
   ModuleInvocation(
       GraphEdge edge,
@@ -38,13 +39,15 @@ final class ModuleInvocation {
       @Nullable String policyName,
       RouteInterface input,
       RouteInterface output,
-      BoolExpr invoked) {
+      BoolExpr invoked,
+      TransferEncoding encoding) {
     _edge = requireNonNull(edge);
     _direction = requireNonNull(direction);
     _policyName = policyName;
     _input = requireNonNull(input);
     _output = requireNonNull(output);
     _invoked = requireNonNull(invoked);
+    _encoding = requireNonNull(encoding);
   }
 
   GraphEdge getEdge() {
@@ -72,8 +75,13 @@ final class ModuleInvocation {
     return _invoked;
   }
 
-  /** Reproduces the native guard without adding any variables or assertions to the solver. */
-  BoolExpr guard(Context ctx, BoolExpr transfer) {
-    return (BoolExpr) ctx.mkITE(_invoked, transfer, ctx.mkNot(_output.getPermitted()));
+  TransferEncoding getEncoding() {
+    return _encoding;
+  }
+
+  /** Reproduces the native guard; auxiliary definitions are emitted separately, unconditionally. */
+  BoolExpr guard(Context ctx) {
+    return (BoolExpr)
+        ctx.mkITE(_invoked, _encoding.getRelation(), ctx.mkNot(_output.getPermitted()));
   }
 }

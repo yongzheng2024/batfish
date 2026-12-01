@@ -11,6 +11,7 @@ import static org.junit.Assert.assertTrue;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSortedMap;
+import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Expr;
@@ -28,12 +29,19 @@ import org.batfish.datamodel.BgpProcess;
 import org.batfish.datamodel.ConcreteInterfaceAddress;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.ConfigurationFormat;
+import org.batfish.datamodel.GeneratedRoute;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.IpWildcard;
 import org.batfish.datamodel.NetworkFactory;
+import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.Vrf;
 import org.batfish.datamodel.bgp.Ipv4UnicastAddressFamily;
+import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.expr.CallExpr;
+import org.batfish.datamodel.routing_policy.expr.IncrementLocalPreference;
+import org.batfish.datamodel.routing_policy.statement.If;
+import org.batfish.datamodel.routing_policy.statement.SetLocalPreference;
 import org.batfish.datamodel.routing_policy.statement.Statements;
 import org.batfish.main.Batfish;
 import org.batfish.main.BatfishTestUtils;
@@ -256,6 +264,27 @@ public final class FullEncodingTest {
               output.getPrefixLength());
           assertEquals(fullEncoding, output.getAdminDist() != null);
           assertEquals(fullEncoding, output.getLocalPref() != null);
+          TransferEncoding encoding = call.getEncoding();
+          // Grouping must preserve both rejection paths and the conditional nature of bindings.
+          Context ctx = e.getCtx();
+          BoolExpr success =
+              ctx.mkAnd(encoding.getPolicyResult().getPermitted(), encoding.getOutputValidity());
+          BoolExpr bindings =
+              ctx.mkAnd(encoding.getOutputBindings().values().toArray(new BoolExpr[0]));
+          Solver equivalence = ctx.mkSolver();
+          equivalence.add(
+              ctx.mkXor(
+                  call.guard(ctx),
+                  ctx.mkAnd(
+                      ctx.mkImplies(ctx.mkNot(call.getInvoked()), ctx.mkNot(output.getPermitted())),
+                      ctx.mkImplies(ctx.mkAnd(call.getInvoked(), success), bindings),
+                      ctx.mkImplies(
+                          ctx.mkAnd(call.getInvoked(), ctx.mkNot(success)),
+                          ctx.mkNot(output.getPermitted())))));
+          assertEquals(Status.UNSATISFIABLE, equivalence.check());
+          if (call.getDirection() == ModuleInvocation.Direction.IMPORT) {
+            assertEquals(ctx.mkInt(20), encoding.getPolicyInput().getAdminDist());
+          }
           if (call.getDirection() == ModuleInvocation.Direction.IMPORT) {
             e.getSolver().push();
             e.getSolver().add(e.getCtx().mkNot(call.getInvoked()), output.getPermitted());
@@ -269,6 +298,158 @@ public final class FullEncodingTest {
         e._smtWriter.close();
         e.getCtx().close();
       }
+    }
+  }
+
+  @Test
+  public void testPolicyDefinitionsAreExplicitAndRequired() throws IOException {
+    Encoder e = encode(graph(), true);
+    try {
+      EncoderSlice slice = e.getMainSlice();
+      Context ctx = e.getCtx();
+      GraphEdge edge = slice.getGraph().getEdgeMap().get("r0").get(0);
+      SymbolicRouteBV input =
+          new SymbolicRouteBV(
+              slice, "probe_BGP_EXPORT", "r1", Protocol.BGP, slice.getOptimizations(), null, false);
+      SymbolicRouteBV output =
+          new SymbolicRouteBV(
+              slice, "probe_BGP_IMPORT", "r0", Protocol.BGP, slice.getOptimizations(), null, false);
+      // Exceed the native inlining threshold so a policy SSA definition is really emitted.
+      ArithExpr[] terms = new ArithExpr[160];
+      for (int i = 0; i < terms.length; i++) {
+        terms[i] = ctx.mkIntConst("long_local_preference_component_" + i);
+      }
+      input.setLocalPref(ctx.mkAdd(terms));
+      RoutingPolicy.builder()
+          .setOwner(slice.getGraph().getConfigurations().get("r0"))
+          .setName("CHILD")
+          .setStatements(
+              ImmutableList.of(
+                  new SetLocalPreference(new IncrementLocalPreference(1)),
+                  Statements.ReturnTrue.toStaticStatement()))
+          .build();
+      TransferSSA transfer =
+          new TransferSSA(
+              slice,
+              slice.getGraph().getConfigurations().get("r0"),
+              input,
+              output,
+              Protocol.BGP,
+              ImmutableList.of(
+                  new If(
+                      new CallExpr("CHILD"),
+                      ImmutableList.of(Statements.ExitAccept.toStaticStatement()),
+                      ImmutableList.of(Statements.ExitReject.toStaticStatement()))),
+              0,
+              edge,
+              false,
+              slice.getGraph().getAllCommunitiesIndex());
+      int assertionCount = e.getSolver().getAssertions().length;
+      TransferEncoding encoding = transfer.computeEncoding(false);
+      assertEquals(assertionCount, e.getSolver().getAssertions().length);
+      assertFalse(encoding.getDefinitions().isEmpty());
+      assertSame(input.getLocalPref(), encoding.getPolicyInput().getLocalPref());
+      assertEquals(ctx.mkInt(20), encoding.getPolicyInput().getAdminDist());
+      assertTrue(encoding.getPolicyResult().getPermitted().isTrue());
+      BoolExpr wrong =
+          ctx.mkNot(ctx.mkEq(output.getLocalPref(), ctx.mkAdd(input.getLocalPref(), ctx.mkInt(1))));
+      Solver s = ctx.mkSolver();
+      s.add(input.getPermitted(), encoding.getRelation(), wrong);
+      // Omitting the owned SSA definition incorrectly permits arbitrary local preference.
+      assertEquals(Status.SATISFIABLE, s.check());
+      for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
+        assertEquals(TransferEncoding.Phase.POLICY, definition.getPhase());
+        assertEquals("CHILD", definition.getPolicyScope());
+        s.add(definition.getConstraint());
+      }
+      assertEquals(Status.UNSATISFIABLE, s.check());
+      s = ctx.mkSolver();
+      s.add(input.getPermitted(), encoding.getRelation());
+      for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
+        s.add(definition.getConstraint());
+      }
+      assertEquals(Status.SATISFIABLE, s.check());
+      // Native output binding keeps receiver-local AD initialized before the policy.
+      s.add(ctx.mkNot(ctx.mkEq(output.getAdminDist(), ctx.mkInt(20))));
+      assertEquals(Status.UNSATISFIABLE, s.check());
+    } finally {
+      e._smtWriter.close();
+      e.getCtx().close();
+    }
+  }
+
+  @Test
+  public void testProtocolPreprocessingDefinitionsHaveSeparateOwnership() throws IOException {
+    Encoder e = encode(graph(), true);
+    try {
+      EncoderSlice slice = e.getMainSlice();
+      Context ctx = e.getCtx();
+      Prefix aggregate = Prefix.parse("203.0.0.0/16");
+      slice
+          .getOptimizations()
+          .getRelevantAggregates()
+          .put(
+              "r0",
+              ImmutableList.of(
+                  GeneratedRoute.builder().setNetwork(aggregate).setAdmin(200).build()));
+      slice.getOptimizations().getSuppressedAggregates().put("r0", ImmutableSet.of(aggregate));
+      SymbolicRouteBV input =
+          new SymbolicRouteBV(
+              slice,
+              "aggregate_BGP_BEST",
+              "r0",
+              Protocol.BGP,
+              slice.getOptimizations(),
+              null,
+              false);
+      SymbolicRouteBV output =
+          new SymbolicRouteBV(
+              slice,
+              "aggregate_BGP_EXPORT",
+              "r0",
+              Protocol.BGP,
+              slice.getOptimizations(),
+              null,
+              false);
+      ArithExpr[] terms = new ArithExpr[160];
+      for (int i = 0; i < terms.length; i++) {
+        terms[i] = ctx.mkIntConst("long_prefix_length_component_" + i);
+      }
+      input.setPrefixLength(ctx.mkAdd(terms));
+      TransferSSA transfer =
+          new TransferSSA(
+              slice,
+              slice.getGraph().getConfigurations().get("r0"),
+              input,
+              output,
+              Protocol.BGP,
+              ImmutableList.of(Statements.ExitAccept.toStaticStatement()),
+              1,
+              slice.getGraph().getEdgeMap().get("r0").get(0),
+              true,
+              slice.getGraph().getAllCommunitiesIndex());
+      int assertionCount = e.getSolver().getAssertions().length;
+      TransferEncoding encoding = transfer.computeEncoding(true);
+      assertEquals(assertionCount, e.getSolver().getAssertions().length);
+      assertFalse(encoding.getDefinitions().isEmpty());
+      Solver s = ctx.mkSolver();
+      for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
+        assertEquals(TransferEncoding.Phase.PROTOCOL_INPUT, definition.getPhase());
+        s.add(definition.getConstraint());
+      }
+      s.add(
+          encoding.getRelation(),
+          input.getPermitted(),
+          ctx.mkEq(input.getPrefixLength(), ctx.mkInt(24)),
+          ctx.mkEq(
+              slice.getSymbolicPacket().getDstIp(),
+              ctx.mkBV(Ip.parse("203.0.113.1").asLong(), 32)));
+      assertEquals(Status.SATISFIABLE, s.check());
+      s.add(ctx.mkNot(ctx.mkEq(encoding.getPolicyInput().getPrefixLength(), ctx.mkInt(16))));
+      assertEquals(Status.UNSATISFIABLE, s.check());
+    } finally {
+      e._smtWriter.close();
+      e.getCtx().close();
     }
   }
 

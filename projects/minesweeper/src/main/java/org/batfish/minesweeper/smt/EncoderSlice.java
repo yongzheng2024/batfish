@@ -2200,7 +2200,9 @@ class EncoderSlice {
           TransferSSA f = new TransferSSA(
               this, conf, varsOther, vars, proto, statements, cost, ge, false,
               _logicalGraph.getGraph().getAllCommunitiesIndex());
-          importFunction = f.compute();
+          TransferEncoding encoding = f.computeEncoding(false);
+          addTransferDefinitions(encoding);
+          importFunction = encoding.getRelation();
 
           // IF
           //   not control forwarding to ebgp neighbor to prevent loop /\
@@ -2215,7 +2217,7 @@ class EncoderSlice {
           BoolExpr acc =
               guardTransfer(
                   proto, ge, ModuleInvocation.Direction.IMPORT, pol,
-                  varsOther, vars, usable, importFunction);
+                  varsOther, vars, usable, encoding);
 
           if (Encoder.ENABLE_DEBUGGING) {
             System.out.println("IMPORT FUNCTION: " + router + " " + varsOther.getName());
@@ -2355,7 +2357,9 @@ class EncoderSlice {
         TransferSSA f = new TransferSSA(
             this, conf, varsOther, vars, proto, statements, cost, ge, true,
             _logicalGraph.getGraph().getAllCommunitiesIndex());
-        acc = f.compute(isEbgp);
+        TransferEncoding encoding = f.computeEncoding(isEbgp);
+        addTransferDefinitions(encoding);
+        acc = encoding.getRelation();
 
         BoolExpr usable =
             mkAnd(active, doExport, varsOther.getPermitted(), notFailed, notFailedNode);
@@ -2384,7 +2388,7 @@ class EncoderSlice {
           acc =
               guardTransfer(
                   proto, ge, ModuleInvocation.Direction.EXPORT, pol,
-                  varsOther, vars, usable, acc);
+                  varsOther, vars, usable, encoding);
         }
 
         for (Prefix p : originations) {
@@ -2668,8 +2672,8 @@ class EncoderSlice {
 
   /**
    * Record interfaces for eBGP transfers that actually survive native record merging. With full
-   * encoding enabled, import and export records are separate. This does not split the policy from
-   * protocol preprocessing or alter any transfer constraints.
+   * encoding enabled, import and export records are separate. The encoding records protocol
+   * preprocessing, policy results, output constraints and any auxiliary SSA definitions.
    */
   private BoolExpr guardTransfer(
       Protocol proto,
@@ -2679,9 +2683,9 @@ class EncoderSlice {
       SymbolicRouteBV input,
       SymbolicRouteBV output,
       BoolExpr invoked,
-      BoolExpr transfer) {
+      TransferEncoding encoding) {
     if (!proto.isBgp() || getGraph().peerType(edge) != Graph.BgpSendType.TO_EBGP) {
-      return mkIf(invoked, transfer, mkNot(output.getPermitted()));
+      return mkIf(invoked, encoding.getRelation(), mkNot(output.getPermitted()));
     }
     ModuleInvocation invocation =
         new ModuleInvocation(
@@ -2690,9 +2694,16 @@ class EncoderSlice {
             policy == null ? null : policy.getName(),
             new RouteInterface(input, _symbolicPacket.getDstIp()),
             new RouteInterface(output, _symbolicPacket.getDstIp()),
-            invoked);
+            invoked,
+            encoding);
     _moduleInvocations.add(invocation);
-    return invocation.guard(getCtx(), transfer);
+    return invocation.guard(getCtx());
+  }
+
+  private void addTransferDefinitions(TransferEncoding encoding) {
+    for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
+      add(definition.getConstraint());
+    }
   }
 
   List<ModuleInvocation> getModuleInvocations() {

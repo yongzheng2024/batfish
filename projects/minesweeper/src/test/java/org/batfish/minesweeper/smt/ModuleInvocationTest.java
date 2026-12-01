@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Solver;
@@ -49,6 +51,13 @@ public final class ModuleInvocationTest {
       SymbolicRouteBV output = route(ctx, "output");
       BoolExpr operational = ctx.mkBoolConst("operational");
       BoolExpr invoked = ctx.mkAnd(operational, input.getPermitted());
+      BoolExpr accept = ctx.mkBoolConst("policy_accept");
+      BoolExpr transfer =
+          ctx.mkAnd(
+              ctx.mkEq(output.getPermitted(), accept),
+              ctx.mkImplies(accept, ctx.mkEq(output.getMetric(), input.getMetric())));
+      SymbolicRouteBV result = new SymbolicRouteBV(input);
+      result.setPermitted(accept);
       ModuleInvocation call =
           new ModuleInvocation(
               new GraphEdge(
@@ -57,13 +66,15 @@ public final class ModuleInvocationTest {
               "IMPORT",
               new RouteInterface(input, ctx.mkBVConst("dst-ip", 32)),
               new RouteInterface(output, ctx.mkBVConst("dst-ip", 32)),
-              invoked);
-      BoolExpr accept = ctx.mkBoolConst("policy_accept");
-      BoolExpr transfer =
-          ctx.mkAnd(
-              ctx.mkEq(output.getPermitted(), accept),
-              ctx.mkImplies(accept, ctx.mkEq(output.getMetric(), input.getMetric())));
-      BoolExpr guarded = call.guard(ctx, transfer);
+              invoked,
+              new TransferEncoding(
+                  new RouteInterface(input, ctx.mkBVConst("dst-ip", 32)),
+                  new RouteInterface(result, ctx.mkBVConst("dst-ip", 32)),
+                  ImmutableList.of(),
+                  ImmutableMap.of(),
+                  ctx.mkTrue(),
+                  transfer));
+      BoolExpr guarded = call.guard(ctx);
       Solver solver = ctx.mkSolver();
       solver.add(
           ctx.mkXor(

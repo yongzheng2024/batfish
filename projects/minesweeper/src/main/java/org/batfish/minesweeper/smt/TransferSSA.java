@@ -155,6 +155,12 @@ class TransferSSA {
 
   private ImmutableMap<CommunityVar, Integer> _commsIndex;
 
+  private final List<TransferEncoding.Definition> _definitions = new ArrayList<>();
+  private TransferEncoding.Phase _definitionPhase;
+  private RouteInterface _policyResult;
+  private Map<TransferEncoding.OutputField, BoolExpr> _outputBindings;
+  private BoolExpr _outputValidity;
+
   TransferSSA(
       EncoderSlice encoderSlice,
       Configuration conf,
@@ -1257,12 +1263,28 @@ class TransferSSA {
       cid = _enc.mkIf(_enc.mkAnd(fromExternal, edgeIsInternal), setNewValue, copyOver);
     }
 
-    BoolExpr updates =
-        _enc.mkAnd(
-            per, len, ad, med, lp, met, id, cid, type, area, comms, history, isInternal, igpMet);
-    BoolExpr noOverflow = noOverflow(otherMet, _proto);
+    // Preserve the native ordering while recording the role of every output constraint.
+    _outputBindings =
+        ImmutableMap.<TransferEncoding.OutputField, BoolExpr>builder()
+            .put(TransferEncoding.OutputField.PERMITTED, per)
+            .put(TransferEncoding.OutputField.PREFIX_LENGTH, len)
+            .put(TransferEncoding.OutputField.ADMIN_DISTANCE, ad)
+            .put(TransferEncoding.OutputField.MED, med)
+            .put(TransferEncoding.OutputField.LOCAL_PREFERENCE, lp)
+            .put(TransferEncoding.OutputField.METRIC, met)
+            .put(TransferEncoding.OutputField.ROUTER_ID, id)
+            .put(TransferEncoding.OutputField.ORIGINATOR_ID, cid)
+            .put(TransferEncoding.OutputField.OSPF_TYPE, type)
+            .put(TransferEncoding.OutputField.OSPF_AREA, area)
+            .put(TransferEncoding.OutputField.COMMUNITIES, comms)
+            .put(TransferEncoding.OutputField.PROTOCOL_HISTORY, history)
+            .put(TransferEncoding.OutputField.BGP_INTERNAL, isInternal)
+            .put(TransferEncoding.OutputField.IGP_METRIC, igpMet)
+            .build();
+    BoolExpr updates = _enc.mkAnd(_outputBindings.values().toArray(new BoolExpr[0]));
+    _outputValidity = noOverflow(otherMet, _proto);
 
-    return _enc.mkIf(noOverflow, updates, _enc.mkNot(_current.getPermitted()));
+    return _enc.mkIf(_outputValidity, updates, _enc.mkNot(_current.getPermitted()));
   }
 
   /*
@@ -2003,6 +2025,10 @@ class TransferSSA {
           curResult = returnValue(curP, curResult, false);
         }
       }
+      // Capture the actual final SSA state, including changes from nested policy calls.
+      SymbolicRouteBV policyResult = new SymbolicRouteBV(curP.getData());
+      policyResult.setPermitted(curResult.getReturnValue());
+      _policyResult = new RouteInterface(policyResult, _enc.getSymbolicPacket().getDstIp());
       BoolExpr related = relateVariables(curP, curResult);
       BoolExpr retValue =
           _enc.mkIf(curResult.getReturnValue(), related, _enc.mkNot(_current.getPermitted()));
@@ -2040,7 +2066,7 @@ class TransferSSA {
     ArithExpr x = _enc.getCtx().mkIntConst(s);
     // _enc.getAllVariables().add(x);
     BoolExpr eq = _enc.mkEq(x, eSimple);
-    _enc.add(eq);
+    recordDefinition(p, eq);
     p.debug(eq.toString());
     return x;
   }
@@ -2055,7 +2081,7 @@ class TransferSSA {
     BoolExpr x = _enc.getCtx().mkBoolConst(s);
     // _enc.getAllVariables().add(x);
     BoolExpr eq = _enc.mkEq(x, simpleE);
-    _enc.add(eq);
+    recordDefinition(p, eq);
     p.debug(eq.toString());
     return x;
   }
@@ -2072,7 +2098,7 @@ class TransferSSA {
     BitVecExpr x = _enc.getCtx().mkBVConst(s, size);
     // _enc.getAllVariables().add(x);
     BoolExpr eq = _enc.mkEq(x, simpleE);
-    _enc.add(eq);
+    recordDefinition(p, eq);
     p.debug(eq.toString());
     return x;
   }
@@ -2158,6 +2184,35 @@ class TransferSSA {
   }
 
   public BoolExpr compute(boolean isEbgp) {
+    TransferEncoding encoding = computeEncoding(isEbgp);
+    for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
+      _enc.add(definition.getConstraint());
+    }
+    return encoding.getRelation();
+  }
+
+  /** Computes the complete result without writing SSA definitions into the solver. */
+  TransferEncoding computeEncoding(boolean isEbgp) {
+    _definitions.clear();
+    _definitionPhase = TransferEncoding.Phase.PROTOCOL_INPUT;
+    _policyResult = null;
+    _outputBindings = null;
+    _outputValidity = null;
+    TransferParam<SymbolicRouteBV> p = preparePolicyInput(isEbgp);
+    RouteInterface policyInput =
+        new RouteInterface(p.getData(), _enc.getSymbolicPacket().getDstIp());
+    _definitionPhase = TransferEncoding.Phase.POLICY;
+    TransferResult<BoolExpr, BoolExpr> result = compute(_statements, p, initialResult());
+    return new TransferEncoding(
+        policyInput, _policyResult, _definitions, _outputBindings, _outputValidity,
+        result.getReturnValue());
+  }
+
+  private void recordDefinition(TransferParam<SymbolicRouteBV> p, BoolExpr constraint) {
+    _definitions.add(new TransferEncoding.Definition(_definitionPhase, p.getScope(), constraint));
+  }
+
+  private TransferParam<SymbolicRouteBV> preparePolicyInput(boolean isEbgp) {
     SymbolicRouteBV o = new SymbolicRouteBV(_other);
     TransferParam<SymbolicRouteBV> p = new TransferParam<>(o, Encoder.ENABLE_DEBUGGING);
 
@@ -2186,7 +2241,6 @@ class TransferSSA {
     // set default med to 0
     setDefaultMed(p, isEbgp);
 
-    TransferResult<BoolExpr, BoolExpr> result = compute(_statements, p, initialResult());
-    return result.getReturnValue();
+    return p;
   }
 }
