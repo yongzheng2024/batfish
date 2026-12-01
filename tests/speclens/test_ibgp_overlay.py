@@ -109,9 +109,11 @@ class OverlayContractTest(unittest.TestCase):
             (path / k.OVERALL_ATTRIBUTES_FILE).write_text(
                 '|0_SLICE-MAIN_c_OVERALL_BEST_None_nextHop|\n'
                 '|0_SLICE-MAIN_c_OVERALL_BEST_None_receivedFromClient|\n'
+                '|0_idle_OVERALL_BEST_None_permitted|\n'
                 '|0_old_OVERALL_BEST_None_metric|\n')
             self.assertEqual(load_overall_attributes(path), {
                 'c': frozenset({'nextHop', 'receivedFromClient'}),
+                'idle': frozenset({'permitted'}),
                 'old': frozenset({'metric'}),
             })
 

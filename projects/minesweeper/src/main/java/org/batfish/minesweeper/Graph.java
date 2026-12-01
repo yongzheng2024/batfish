@@ -461,10 +461,7 @@ public class Graph {
     // collect interface ip prefix address according to configuration (default VRF only)
     if (proto.isConnected()) {
       for (Interface iface : conf.getAllInterfaces(Configuration.DEFAULT_VRF_NAME).values()) {
-        ConcreteInterfaceAddress address = iface.getConcreteAddress();
-        if (address != null) {
-          acc.add(address.getPrefix());
-        }
+        iface.getAllConcreteAddresses().forEach(address -> acc.add(address.getPrefix()));
       }
       return acc;
     }

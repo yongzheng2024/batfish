@@ -36,6 +36,28 @@ class FixedPointBuilder(stage2.RouterLocalEncodingBuilder):
 
 
 class RouterClosureTest(unittest.TestCase):
+    def test_peer_owned_ssa_policy_definition_is_not_a_free_boundary_input(self):
+        best = '|0_b_OVERALL_BEST_None_permitted|'
+        exported = '|0_b_BGP_EXPORT_link_permitted|'
+        imported = '|0_a_BGP_IMPORT_link_permitted|'
+        declarations = [f'(declare-fun {v} () Bool)'
+                        for v in (best, exported, imported, 'SSA_POLICY1')]
+        assertions = [f'(assert (= SSA_POLICY1 {best}))',
+                      f'(assert (= {exported} SSA_POLICY1))',
+                      f'(assert (= {imported} {exported}))']
+        with tempfile.TemporaryDirectory() as tmp:
+            builder = stage2.RouterLocalEncodingBuilder(['a', 'b'], Path(tmp))
+            builder._load_program(declarations, assertions)
+            builder._classify_assertions()
+            builder._validate_classification()
+            builder._resolve_dependencies()
+            local = builder._final_assertions('a')
+            query = '\n'.join([*builder._required_declarations(local), *local,
+                               f'(assert {best})', f'(assert (not {imported}))',
+                               '(check-sat)'])
+            self.assertEqual(require_successful_z3_output(run_z3_text(query), 'peer SSA'),
+                             'unsat')
+
     def test_external_input_constraints_survive_router_slicing(self):
         best = '|0_r_OVERALL_BEST_None_permitted|'
         imported = '|0_r_BGP_IMPORT_link_permitted|'

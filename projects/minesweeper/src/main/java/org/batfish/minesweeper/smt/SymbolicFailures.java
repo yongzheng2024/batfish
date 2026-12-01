@@ -63,7 +63,7 @@ class SymbolicFailures {
 
   @Nullable
   ArithExpr getFailedVariable(GraphEdge ge) {
-    if (ge.isAbstract() || ge.isNullEdge()) {
+    if (ge.isAbstract() || ge.isNullEdge() || ge.getStart().isLoopback()) {
       return _zero;
     }
     if (_circuitFailures.containsKey(ge)) {

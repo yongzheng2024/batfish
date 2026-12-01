@@ -8,7 +8,7 @@ A's expected route to the destination is ISIS_L2, metric 30, physical next hop B
 C uses its connected route. The baseline path is A→B→C.
 
 Run `python3 tests/speclens/run_isis_study.py --output /tmp/fresh-isis-study` from the repository
-root. It copies these fixtures into an output directory, constructs 14 variants, and runs parser,
+root. It copies these fixtures into an output directory, constructs 15 variants (including an isolated addressless interface), and runs parser,
 simulation, symbolic, consistency, and metric subspec checks. Source configurations are not
 mutated. Full support boundaries and the known overload simulation discrepancy are documented in
 [the encoder design](../../../../projects/minesweeper/docs/isis-symbolic-encoding.md).

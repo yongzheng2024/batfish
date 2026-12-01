@@ -4,9 +4,12 @@ Three real Juniper routers: the original triangle, a second A–B circuit, and a
 C exports a non-IS-IS connected prefix through a protocol + prefix-list policy with metric 5.
 There are no virtual neighbor nodes or iBGP sessions.
 
-`tests/speclens/run_isis_study.py` derives seven cases here: baseline, parallel ECMP, one parallel
+`tests/speclens/run_isis_study.py` derives ten cases here: baseline, parallel ECMP, one parallel
 link down, broadcast-only forwarding, export rejection, static discard export, and an unused
-parallel cost mutation. Configurations stay separate from user-study inputs.
+parallel cost mutation. Three further static-tag cases use 910, 911 and 912 with a tag=911
+export predicate. Only 911 produces the external advertisement; every case is unreachable at the
+discard origin, so the runner separately checks the route protocol/metric rather than relying
+on the negative reachability result. Configurations stay separate from user-study inputs.
 
 Expected baseline: A uses the first A–B circuit then B–C, metric 35. With the first A–B circuit down,
 A uses the second one, metric 45. Broadcast-only A→C has metric 105. The discard case is unreachable

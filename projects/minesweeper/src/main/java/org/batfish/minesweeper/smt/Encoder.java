@@ -576,9 +576,9 @@ public class Encoder {
       }
     }
     for (GraphEdge ge : _graph.getAllRealEdges()) {
-      if (ge.isNullEdge()) {
+      if (ge.isNullEdge() || ge.getStart().isLoopback()) {
         continue;
-      } // Discard is not a physical failure domain.
+      } // Neither discard nor loopback is a physical link failure domain.
       if (ge.getPeer() == null) {
         ArithExpr var =
             getCtx()

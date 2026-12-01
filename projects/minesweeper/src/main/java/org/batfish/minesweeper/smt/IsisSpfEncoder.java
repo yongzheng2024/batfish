@@ -26,6 +26,7 @@ import org.batfish.datamodel.AbstractRoute;
 import org.batfish.datamodel.BgpProcess;
 import org.batfish.datamodel.ConcreteInterfaceAddress;
 import org.batfish.datamodel.Configuration;
+import org.batfish.datamodel.ConfigurationFormat;
 import org.batfish.datamodel.ConnectedRoute;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.IsisRoute;
@@ -57,6 +58,7 @@ import org.batfish.minesweeper.Protocol;
  * <p>See docs/isis-symbolic-encoding.md for the intentionally checked support boundary.
  */
 final class IsisSpfEncoder {
+  static final long MAX_COMPATIBILITY_METRIC = 63;
   static final long MAX_LINK_METRIC = 0xFFFFFFL;
   static final long INFINITY = 0xFE000000L;
   private static final List<Protocol> LEVELS = List.of(Protocol.ISIS_L1, Protocol.ISIS_L2);
@@ -163,7 +165,7 @@ final class IsisSpfEncoder {
             new TreeMap<>(config(router).getAllInterfaces(Configuration.DEFAULT_VRF_NAME))
                 .values()) {
           IsisInterfaceLevelSettings settings = settings(iface, level);
-          if (!iface.getActive() || settings == null) {
+          if (!iface.getActive() || settings == null || iface.getAllConcreteAddresses().isEmpty()) {
             continue;
           }
           ArithExpr metric =
@@ -338,6 +340,12 @@ final class IsisSpfEncoder {
                   .getLevel()
                   .includes(level.isIsisL1() ? IsisLevel.LEVEL_1 : IsisLevel.LEVEL_2)) {
             continue;
+          }
+          if (level.isIsisL1()
+              && !process.getLevel1().getWideMetricsOnly()
+              && exported.getMetric() > MAX_COMPATIBILITY_METRIC) {
+            unsupported(
+                c, "redistribution into narrow/mixed L1 exceeds the shared 0..63 metric domain");
           }
           long maximumTransit =
               (long) (routers(Protocol.ISIS_L1).size() + routers(Protocol.ISIS_L2).size())
@@ -729,7 +737,11 @@ final class IsisSpfEncoder {
   }
 
   private boolean adjacent(GraphEdge edge, Protocol level) {
-    if (_base.getGraph().getOtherEnd().get(edge) == null
+    return adjacent(_base.getGraph(), edge, level);
+  }
+
+  private static boolean adjacent(Graph graph, GraphEdge edge, Protocol level) {
+    if (graph.getOtherEnd().get(edge) == null
         || edge.isAbstract()
         || edge.getPeer() == null
         || edge.getEnd() == null
@@ -737,7 +749,8 @@ final class IsisSpfEncoder {
         || !edge.getEnd().getActive()) {
       return false;
     }
-    IsisProcess peer = process(edge.getPeer());
+    IsisProcess peer =
+        graph.getConfigurations().get(edge.getPeer()).getDefaultVrf().getIsisProcess();
     IsisInterfaceLevelSettings a = settings(edge.getStart(), level);
     IsisInterfaceLevelSettings b = settings(edge.getEnd(), level);
     if (peer == null
@@ -748,7 +761,8 @@ final class IsisSpfEncoder {
         || b.getMode() != IsisInterfaceMode.ACTIVE) {
       return false;
     }
-    IsisProcess local = process(edge.getRouter());
+    IsisProcess local =
+        graph.getConfigurations().get(edge.getRouter()).getDefaultVrf().getIsisProcess();
     return !Arrays.equals(local.getNetAddress().getSystemId(), peer.getNetAddress().getSystemId())
         && (!level.isIsisL1()
             || Arrays.equals(local.getNetAddress().getAreaId(), peer.getNetAddress().getAreaId()));
@@ -834,19 +848,45 @@ final class IsisSpfEncoder {
         if (ls == null) {
           continue;
         }
+        long maximumCost = MAX_LINK_METRIC;
         if (!ls.getWideMetricsOnly()) {
-          unsupported(c, "narrow/mixed metrics (use a wide-metrics-only domain)");
+          // Junos compatibility mode emits both TLV styles with an effective cost <= 63.
+          // Without a potential L1 adjacency, no received TLV or multi-hop narrow path can
+          // affect SPF: only local native/exported prefixes contribute to upward L2 origination.
+          // Check topology before symbolic failures/cost pins; a failed neighbor is not proof
+          // of isolation. Other vendors and L2 compatibility SPF need explicit metric-style data.
+          if (!level.isIsisL1()
+              || (c.getConfigurationFormat() != ConfigurationFormat.JUNIPER
+                  && c.getConfigurationFormat() != ConfigurationFormat.FLAT_JUNIPER)) {
+            unsupported(c, "narrow/mixed metrics require isolated Juniper L1 origination");
+          }
+          if (graph.getEdgeMap().getOrDefault(c.getHostname(), Collections.emptyList()).stream()
+              .anyMatch(edge -> adjacent(graph, edge, level))) {
+            unsupported(c, "narrow/mixed L1 adjacency requires TLV-aware SPF");
+          }
+          maximumCost = MAX_COMPATIBILITY_METRIC;
         }
         for (Interface iface : c.getAllInterfaces(Configuration.DEFAULT_VRF_NAME).values()) {
           IsisInterfaceLevelSettings settings = settings(iface, level);
           if (settings == null || !iface.getActive()) {
             continue;
           }
-          if (iface.getAllConcreteAddresses().size() > 1) {
-            unsupported(c, "secondary IPv4 addresses on " + iface.getName());
+          if (iface.getAllConcreteAddresses().size() > 1
+              && (!iface.isLoopback()
+                  || settings.getMode() != IsisInterfaceMode.PASSIVE
+                  || iface.getAllConcreteAddresses().stream()
+                      .anyMatch(a -> a.getNetworkBits() != 32))) {
+            unsupported(
+                c, "secondary IPv4 requires passive loopback /32 addresses on " + iface.getName());
           }
           if (iface.getConcreteAddress() == null) {
-            unsupported(c, "unnumbered circuit " + iface.getName());
+            if (graph.getEdgeMap().getOrDefault(c.getHostname(), Collections.emptyList()).stream()
+                .anyMatch(edge -> edge.getStart().getName().equals(iface.getName()))) {
+              unsupported(c, "unnumbered IPv4 adjacency on " + iface.getName());
+            }
+            // In the fixed IPv4 topology this interface has neither a prefix nor an edge.
+            // It contributes no IPv4 SPF state; this is not support for unnumbered transit.
+            continue;
           }
           if (settings.getMode() == IsisInterfaceMode.PASSIVE) {
             continue; // Passive prefix metric is zero; no circuit metric influences SPF.
@@ -856,7 +896,7 @@ final class IsisSpfEncoder {
             unsupported(c, "authenticated adjacency on " + iface.getName());
           }
           long pin = settings.getCost() == null ? IsisRoute.DEFAULT_METRIC : settings.getCost();
-          if (pin < 1 || pin > MAX_LINK_METRIC) {
+          if (pin < 1 || pin > maximumCost) {
             unsupported(c, "non-positive/out-of-range circuit cost on " + iface.getName());
           }
           String name = costName(c.getHostname(), iface.getName(), level);
@@ -867,7 +907,7 @@ final class IsisSpfEncoder {
           solver.add(ctx.mkEq(value, ctx.mkInt(pin)));
           // Keep these domain constraints when SpecLens removes the concrete pin.
           solver.add(ctx.mkGe(value, ctx.mkInt(1)));
-          solver.add(ctx.mkLe(value, ctx.mkInt(MAX_LINK_METRIC)));
+          solver.add(ctx.mkLe(value, ctx.mkInt(maximumCost)));
         }
       }
     }

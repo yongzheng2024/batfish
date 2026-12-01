@@ -168,6 +168,8 @@ DEFAULT_ATTR_COMMUNITY              = "0b"
 
 OVERALL_BEST_ATTRIBUTES = frozenset(
     {
+        # Permission is also an explicit slicing root for routers with no route.
+        ATTR_PERMITTED,
         ATTR_PREFIX_LENGTH,
         ATTR_ADMIN_DIST,
         ATTR_LOCAL_PREF,

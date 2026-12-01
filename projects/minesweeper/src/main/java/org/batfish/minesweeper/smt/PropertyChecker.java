@@ -38,7 +38,6 @@ import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.EmptyIpSpace;
 import org.batfish.datamodel.Flow;
 import org.batfish.datamodel.HeaderSpace;
-import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.IpWildcard;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.StaticRoute;
@@ -107,25 +106,21 @@ public class PropertyChecker {
         headerSpace.setNotDstIps(Collections.emptySet());
         break;
       }
-      // If we don't know what is on the other end
-      if (ge.getPeer() == null) {
-        Prefix pfx = ge.getStart().getConcreteAddress().getPrefix();
-        IpWildcard dst = IpWildcard.create(pfx);
+      for (org.batfish.datamodel.ConcreteInterfaceAddress address :
+          ge.getStart().getAllConcreteAddresses()) {
+        // Unknown peers/hosts identify attached subnets; router endpoints identify owned IPs.
+        IpWildcard dst =
+            IpWildcard.create(
+                ge.getPeer() == null || g.isHost(ge.getRouter())
+                    ? address.getPrefix()
+                    : address.getIp().toPrefix());
         headerSpace.setDstIps(AclIpSpace.union(headerSpace.getDstIps(), dst.toIpSpace()));
-      } else {
-        // If host, add the subnet but not the neighbor's address
-        if (g.isHost(ge.getRouter())) {
-          Prefix pfx = ge.getStart().getConcreteAddress().getPrefix();
-          IpWildcard dst = IpWildcard.create(pfx);
-          headerSpace.setDstIps(AclIpSpace.union(headerSpace.getDstIps(), dst.toIpSpace()));
-          Ip ip = ge.getEnd().getConcreteAddress().getIp();
-          IpWildcard dst2 = IpWildcard.create(ip);
-          headerSpace.setNotDstIps(AclIpSpace.union(headerSpace.getNotDstIps(), dst2.toIpSpace()));
-        } else {
-          // Otherwise, we add the exact address
-          Ip ip = ge.getStart().getConcreteAddress().getIp();
-          IpWildcard dst = IpWildcard.create(ip);
-          headerSpace.setDstIps(AclIpSpace.union(headerSpace.getDstIps(), dst.toIpSpace()));
+      }
+      if (ge.getPeer() != null && g.isHost(ge.getRouter())) {
+        for (org.batfish.datamodel.ConcreteInterfaceAddress address :
+            ge.getEnd().getAllConcreteAddresses()) {
+          headerSpace.setNotDstIps(
+              AclIpSpace.union(headerSpace.getNotDstIps(), address.getIp().toIpSpace()));
         }
       }
     }
@@ -217,9 +212,13 @@ public class PropertyChecker {
         } else if (dstPorts.contains(ge)) {
           // Don't fail an interface if it is for the destination ip we are considering
           // Otherwise, any failure can trivially make equivalence false
-          Prefix pfx = ge.getStart().getConcreteAddress().getPrefix();
           BitVecExpr dstIp = enc.getMainSlice().getSymbolicPacket().getDstIp();
-          BoolExpr relevant = enc.getMainSlice().isRelevantFor(pfx, dstIp);
+          BoolExpr relevant = enc.mkFalse();
+          for (org.batfish.datamodel.ConcreteInterfaceAddress address :
+              ge.getStart().getAllConcreteAddresses()) {
+            relevant =
+                enc.mkOr(relevant, enc.getMainSlice().isRelevantFor(address.getPrefix(), dstIp));
+          }
           BoolExpr notFailed = enc.mkEq(f, enc.mkInt(0));
           enc.add(enc.mkImplies(relevant, notFailed));
         }

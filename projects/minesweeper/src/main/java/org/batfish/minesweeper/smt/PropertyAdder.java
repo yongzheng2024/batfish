@@ -1,7 +1,6 @@
 package org.batfish.minesweeper.smt;
 
 import com.microsoft.z3.ArithExpr;
-import com.microsoft.z3.BitVecExpr;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Expr;
@@ -155,9 +154,8 @@ class PropertyAdder {
           }
           // Also reachable if connected route and we use it despite not forwarding
           if (r != null) {
-            BitVecExpr dstIp = _encoderSlice.getSymbolicPacket().getDstIp();
-            BitVecExpr ip = ctx.mkBV(ge.getStart().getConcreteAddress().getIp().asLong(), 32);
-            BoolExpr reach = ctx.mkAnd(r.getPermitted(), ctx.mkEq(dstIp, ip));
+            BoolExpr reach =
+                ctx.mkAnd(r.getPermitted(), _encoderSlice.ownsDestination(ge.getStart()));
             isAbsorbed = ctx.mkOr(isAbsorbed, reach);
           }
         }
@@ -370,9 +368,8 @@ class PropertyAdder {
           }
           // Also reachable if connected route and we use it despite not forwarding
           if (r != null) {
-            BitVecExpr dstIp = _encoderSlice.getSymbolicPacket().getDstIp();
-            BitVecExpr ip = ctx.mkBV(ge.getStart().getConcreteAddress().getIp().asLong(), 32);
-            BoolExpr reach = ctx.mkAnd(r.getPermitted(), ctx.mkEq(dstIp, ip));
+            BoolExpr reach =
+                ctx.mkAnd(r.getPermitted(), _encoderSlice.ownsDestination(ge.getStart()));
             isAbsorbed = ctx.mkOr(isAbsorbed, reach);
           }
         }
@@ -446,9 +443,8 @@ class PropertyAdder {
           }
           // if connected route and we use it despite not forwarding
           if (r != null) {
-            BitVecExpr dstIp = _encoderSlice.getSymbolicPacket().getDstIp();
-            BitVecExpr ip = ctx.mkBV(ge.getStart().getConcreteAddress().getIp().asLong(), 32);
-            BoolExpr reach = ctx.mkAnd(r.getPermitted(), ctx.mkEq(dstIp, ip));
+            BoolExpr reach =
+                ctx.mkAnd(r.getPermitted(), _encoderSlice.ownsDestination(ge.getStart()));
             isAbsorbed = ctx.mkOr(isAbsorbed, reach);
           }
         }

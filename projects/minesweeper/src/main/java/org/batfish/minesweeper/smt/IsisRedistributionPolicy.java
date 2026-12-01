@@ -33,6 +33,7 @@ import org.batfish.datamodel.routing_policy.expr.MatchIpv6;
 import org.batfish.datamodel.routing_policy.expr.MatchPrefix6Set;
 import org.batfish.datamodel.routing_policy.expr.MatchPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.MatchProtocol;
+import org.batfish.datamodel.routing_policy.expr.MatchTag;
 import org.batfish.datamodel.routing_policy.expr.NamedPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.Not;
 import org.batfish.datamodel.routing_policy.expr.PrefixSetExpr;
@@ -48,9 +49,10 @@ import org.batfish.dataplane.protocols.IsisProtocolHelper;
  * Checked, fixed IPv4 export policies for connected/static redistribution.
  *
  * <p>Policies and their prefix lists are deliberately not repair variables yet. The supported
- * predicates depend only on protocol, address family, prefix, and call context. Partitioning all
- * IPv4 prefix lengths at every filter boundary therefore proves that no other source protocol can
- * be exported; testing just the current simulation RIB would not establish this under failures.
+ * predicates depend only on protocol, address family, prefix, tag, and call context. Partitioning
+ * all IPv4 prefix lengths and all tag comparisons at their boundaries therefore proves that no
+ * other source protocol can be exported; testing just the current simulation RIB would not
+ * establish this under failures.
  */
 final class IsisRedistributionPolicy {
   final Set<String> policies = new HashSet<>();
@@ -58,6 +60,7 @@ final class IsisRedistributionPolicy {
   private final Configuration _config;
   private final Set<String> _visiting = new HashSet<>();
   private final Set<Long> _boundaries = new TreeSet<>();
+  private final Set<Long> _tags = new TreeSet<>(java.util.Arrays.asList(0L));
 
   IsisRedistributionPolicy(Configuration config) {
     _config = config;
@@ -93,8 +96,11 @@ final class IsisRedistributionPolicy {
         continue;
       }
       for (Prefix prefix : representatives) {
-        if (export(new ProbeRoute(prefix, protocol)) != null) {
-          unsupported("policy can redistribute " + protocol + " for " + prefix);
+        for (long tag : _tags) {
+          if (export(new ProbeRoute(prefix, protocol, tag)) != null) {
+            unsupported(
+                "policy can redistribute " + protocol + " for " + prefix + " with tag " + tag);
+          }
         }
       }
     }
@@ -188,6 +194,19 @@ final class IsisRedistributionPolicy {
       ((ConjunctionChain) expression).getSubroutines().forEach(this::expression);
     } else if (expression instanceof CallExpr) {
       policy(((CallExpr) expression).getCalledPolicyName());
+    } else if (expression instanceof MatchTag
+        && ((MatchTag) expression).getTag() instanceof LiteralLong) {
+      // Literal comparisons are constant on the intervals between thresholds. Include each
+      // threshold and both neighboring cells, guarding overflow at the signed-long endpoints.
+      // This proof covers unseen routes too; current RIB tags alone would be unsound.
+      long tag = ((LiteralLong) ((MatchTag) expression).getTag()).getValue();
+      _tags.add(tag);
+      if (tag > Long.MIN_VALUE) {
+        _tags.add(tag - 1);
+      }
+      if (tag < Long.MAX_VALUE) {
+        _tags.add(tag + 1);
+      }
     } else if (expression instanceof MatchPrefixSet) {
       MatchPrefixSet match = (MatchPrefixSet) expression;
       if (!(match.getPrefix() instanceof DestinationNetwork)) {
@@ -234,8 +253,8 @@ final class IsisRedistributionPolicy {
   private static final class ProbeRoute extends AbstractRoute {
     private final RoutingProtocol _protocol;
 
-    ProbeRoute(Prefix prefix, RoutingProtocol protocol) {
-      super(prefix, 0, 0, false, false);
+    ProbeRoute(Prefix prefix, RoutingProtocol protocol, long tag) {
+      super(prefix, 0, tag, false, false);
       _protocol = protocol;
     }
 

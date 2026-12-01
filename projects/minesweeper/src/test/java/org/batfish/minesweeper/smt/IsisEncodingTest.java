@@ -1,6 +1,7 @@
 package org.batfish.minesweeper.smt;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -249,6 +250,284 @@ public class IsisEncodingTest {
     iface(configs.get("a"), "ab", "10.0.1.1/30", 90000, false);
     iface(configs.get("a"), "ac", "10.0.3.1/30", 100000, false);
     differential(configs, 90020);
+  }
+
+  private SortedMap<String, Configuration> isolatedCompatibilityL1(long cost, boolean passive) {
+    SortedMap<String, Configuration> configs = hierarchy(false, 2, ConfigurationFormat.JUNIPER);
+    configs.remove("a");
+    configs.get("c").getAllInterfaces().get("Loopback0").setActive(false);
+    configs.get("b").getDefaultVrf().getIsisProcess().getLevel1().setWideMetricsOnly(false);
+    Interface stub = iface(configs.get("b"), "stub", "203.0.113.1/24", cost, passive);
+    stub.setIsis(
+        IsisInterfaceSettings.builder()
+            .setPointToPoint(true)
+            .setLevel1(stub.getIsis().getLevel1())
+            .build());
+    iface(configs.get("c"), "cb", "10.0.2.2/30", 2000, false);
+    return configs;
+  }
+
+  @Test
+  public void isolatedJuniperL1OriginUsesItsMetricInWideL2() throws Exception {
+    for (long cost : new long[] {10, 63}) {
+      for (boolean passive : new boolean[] {false, true}) {
+        SortedMap<String, Configuration> configs = isolatedCompatibilityL1(cost, passive);
+        int expected = 2000 + (passive ? 0 : (int) cost);
+        simulationRoute(configs, "c", DEST, RoutingProtocol.ISIS_L2, expected);
+        Encoder e = encode(configs, 0);
+        try {
+          metric(e, "c", expected);
+        } finally {
+          e.getCtx().close();
+        }
+      }
+    }
+  }
+
+  @Test
+  public void isolatedCompatibilityMetricDomainSurvivesUnpinning() throws Exception {
+    Encoder e = encode(isolatedCompatibilityL1(10, false), 0);
+    try {
+      com.microsoft.z3.ArithExpr cost =
+          (com.microsoft.z3.ArithExpr)
+              e.getAllVariables().get(IsisSpfEncoder.costName("b", "stub", Protocol.ISIS_L1));
+      BoolExpr pin = e.getCtx().mkEq(cost, e.getCtx().mkInt(10));
+      com.microsoft.z3.Solver unpinned = e.getCtx().mkSolver();
+      int removed = 0;
+      for (BoolExpr assertion : e.getSolver().getAssertions()) {
+        if (assertion.equals(pin)) {
+          removed++;
+        } else {
+          unpinned.add(assertion);
+        }
+      }
+      assertEquals(1, removed);
+      for (int value : new int[] {0, 1, 63, 64}) {
+        unpinned.push();
+        unpinned.add(e.getCtx().mkEq(cost, e.getCtx().mkInt(value)));
+        assertEquals(
+            value == 1 || value == 63 ? Status.SATISFIABLE : Status.UNSATISFIABLE,
+            unpinned.check());
+        unpinned.pop();
+      }
+    } finally {
+      e.getCtx().close();
+    }
+  }
+
+  @Test
+  public void isolatedCompatibilityExportUsesWideL2WithoutNarrowTransit() throws Exception {
+    for (long exportedMetric : new long[] {0, 5, 63}) {
+      SortedMap<String, Configuration> configs = isolatedCompatibilityL1(10, false);
+      configs.get("b").getAllInterfaces().get("stub").setIsis(null);
+      exportPolicy(configs.get("b"), RoutingProtocol.CONNECTED, exportedMetric);
+      simulationRoute(configs, "c", DEST, RoutingProtocol.ISIS_EL2, 2000 + exportedMetric);
+      Encoder e = encode(configs, 0);
+      try {
+        metric(e, "c", (int) (2000 + exportedMetric));
+        must(e, best(e, "c").getProtocolHistory().checkIfValue(Protocol.ISIS_EL2));
+      } finally {
+        e.getCtx().close();
+      }
+    }
+  }
+
+  @Test
+  public void isolatedCompatibilityOriginWithdrawsOnInterfaceFailure() throws Exception {
+    Encoder e = encode(isolatedCompatibilityL1(10, false), 1);
+    try {
+      GraphEdge stub =
+          e.getGraph().getEdgeMap().get("b").stream()
+              .filter(edge -> edge.getStart().getName().equals("stub"))
+              .findFirst()
+              .get();
+      e.getSolver()
+          .add(
+              e.getCtx()
+                  .mkEq(e.getSymbolicFailures().getFailedVariable(stub), e.getCtx().mkInt(1)));
+      assertEquals(Status.SATISFIABLE, e.getSolver().check());
+      must(e, e.getCtx().mkNot(best(e, "c").getPermitted()));
+    } finally {
+      e.getCtx().close();
+    }
+  }
+
+  @Test
+  public void compatibilityWithPotentialL1NeighborRemainsRejected() throws Exception {
+    SortedMap<String, Configuration> configs = hierarchy(true, 2, ConfigurationFormat.JUNIPER);
+    configs.get("b").getDefaultVrf().getIsisProcess().getLevel1().setWideMetricsOnly(false);
+    try {
+      encode(configs, 1);
+      fail("failures cannot justify removing a potential L1 adjacency");
+    } catch (org.batfish.common.BatfishException expected) {
+      assertTrue(expected.getMessage().contains("TLV-aware SPF"));
+    }
+  }
+
+  @Test
+  public void otherCompatibilityModesAndInvalidEffectiveCostRemainRejected() throws Exception {
+    for (int mode = 0; mode < 4; mode++) {
+      SortedMap<String, Configuration> configs =
+          isolatedCompatibilityL1(mode == 0 ? 64 : 10, false);
+      String message;
+      if (mode == 0) {
+        message = "out-of-range circuit cost";
+      } else if (mode == 1) {
+        configs.get("c").getDefaultVrf().getIsisProcess().getLevel2().setWideMetricsOnly(false);
+        message = "isolated Juniper L1";
+      } else if (mode == 2) {
+        configs = hierarchy(true, 2);
+        configs.get("b").getDefaultVrf().getIsisProcess().getLevel1().setWideMetricsOnly(false);
+        message = "isolated Juniper L1";
+      } else {
+        exportPolicy(configs.get("b"), RoutingProtocol.CONNECTED, 64);
+        message = "redistribution into narrow/mixed L1";
+      }
+      try {
+        encode(configs, 0);
+        fail("unsupported compatibility case " + mode);
+      } catch (org.batfish.common.BatfishException expected) {
+        assertTrue(expected.getMessage(), expected.getMessage().contains(message));
+      }
+    }
+  }
+
+  private Interface secondaryLoopback(Configuration node) {
+    Interface loopback = iface(node, "Loopback0", "198.51.100.1/32", 1, true);
+    loopback.setAllAddresses(
+        ImmutableSet.of(
+            loopback.getConcreteAddress(), ConcreteInterfaceAddress.parse("203.0.113.9/32")));
+    return loopback;
+  }
+
+  @Test
+  public void policyPrefixAnnotationsDoNotChangeFixedRouteMembership() throws Exception {
+    Encoder e = encode(triangle(false, 1, false), 0);
+    try {
+      Prefix annotated =
+          Prefix.create(
+              DEST.getStartIp(),
+              DEST.getPrefixLength(),
+              e.getCtx().mkBVConst("Config_policy_match_ip", 32),
+              e.getCtx().mkBVConst("Config_policy_match_mask", 32),
+              e.getCtx().mkIntConst("Config_policy_match_length"));
+      e.add(
+          e.getCtx()
+              .mkEq(
+                  annotated.getConfigVarIp(),
+                  e.getCtx().mkBV(Ip.parse("198.51.100.0").asLong(), 32)));
+      e.add(e.getCtx().mkEq(annotated.getConfigVarMask(), e.getCtx().mkBV(0xFFFFFF00L, 32)));
+      must(
+          e,
+          e.getMainSlice()
+              .isRelevantFor(annotated, e.getCtx().mkBV(Ip.parse("203.0.113.9").asLong(), 32)));
+      must(
+          e,
+          e.getCtx()
+              .mkNot(
+                  e.getMainSlice()
+                      .isRelevantFor(
+                          annotated, e.getCtx().mkBV(Ip.parse("198.51.100.9").asLong(), 32))));
+    } finally {
+      e.getCtx().close();
+    }
+  }
+
+  @Test
+  public void routerWithoutRelevantProtocolsStillExportsNoRouteRoot() throws Exception {
+    SortedMap<String, Configuration> configs = triangle(false, 1, false);
+    Configuration idle =
+        _nf.configurationBuilder()
+            .setHostname("idle")
+            .setConfigurationFormat(ConfigurationFormat.CISCO_IOS)
+            .build();
+    _nf.vrfBuilder().setOwner(idle).setName(Configuration.DEFAULT_VRF_NAME).build();
+    configs.put("idle", idle);
+    Encoder e = encode(configs, 0);
+    try {
+      BoolExpr permitted = best(e, "idle").getPermitted();
+      must(e, e.getCtx().mkNot(permitted));
+      assertTrue(e.getMainSlice().getOverallBestAttrs().contains(permitted.toString()));
+    } finally {
+      e.getCtx().close();
+    }
+  }
+
+  @Test
+  public void secondaryLoopbackIsAdvertisedSelectedAndLocallyReceived() throws Exception {
+    SortedMap<String, Configuration> configs = triangle(false, 1, false);
+    secondaryLoopback(configs.get("c"));
+    Prefix destination = Prefix.parse("203.0.113.9/32");
+    simulationRoute(configs, "a", destination, RoutingProtocol.ISIS_L2, 30);
+    simulationRoute(configs, "c", destination, RoutingProtocol.CONNECTED, 0);
+    Encoder e = encode(configs, 0);
+    try {
+      metric(e, "a", 30);
+      metric(e, "c", 0);
+      must(e, e.getCtx().mkEq(best(e, "c").getPrefixLength(), e.getCtx().mkInt(32)));
+      GraphEdge loopback =
+          e.getGraph().getEdgeMap().get("c").stream()
+              .filter(edge -> edge.getStart().getName().equals("Loopback0"))
+              .findFirst()
+              .get();
+      must(e, e.getMainSlice().ownsDestination(loopback.getStart()));
+      must(
+          e,
+          e.getCtx()
+              .mkNot(
+                  e.getMainSlice()
+                      .getSymbolicDecisions()
+                      .getControlForwarding()
+                      .get("c", loopback)));
+      assertEquals("0", e.getSymbolicFailures().getFailedVariable(loopback).toString());
+    } finally {
+      e.getCtx().close();
+    }
+  }
+
+  @Test
+  public void duplicateSecondaryOriginUsesNearestAndWithdrawsOnNodeFailure() throws Exception {
+    SortedMap<String, Configuration> configs = triangle(false, 1, false);
+    secondaryLoopback(configs.get("b"));
+    secondaryLoopback(configs.get("c"));
+    simulationRoute(configs, "a", Prefix.parse("203.0.113.9/32"), RoutingProtocol.ISIS_L2, 10);
+    Encoder e = encode(configs, 0, 1);
+    try {
+      e.getSolver().push();
+      for (com.microsoft.z3.ArithExpr variable :
+          e.getSymbolicFailures().getFailedNodes().values()) {
+        e.getSolver().add(e.getCtx().mkEq(variable, e.getCtx().mkInt(0)));
+      }
+      metric(e, "a", 10);
+      e.getSolver().pop();
+      e.getSolver()
+          .add(
+              e.getCtx()
+                  .mkEq(e.getSymbolicFailures().getFailedNodes().get("b"), e.getCtx().mkInt(1)));
+      assertEquals(Status.SATISFIABLE, e.getSolver().check());
+      metric(e, "a", 50);
+      hop(e, "a", "c", true);
+    } finally {
+      e.getCtx().close();
+    }
+  }
+
+  @Test
+  public void secondarySupportDoesNotAdmitUnmodeledInterfaceForms() throws Exception {
+    for (boolean loopback : new boolean[] {false, true}) {
+      SortedMap<String, Configuration> configs = triangle(false, 1, false);
+      Interface iface =
+          iface(configs.get("c"), loopback ? "Loopback0" : "extra", "198.51.100.1/24", 1, true);
+      iface.setAllAddresses(
+          ImmutableSet.of(
+              iface.getConcreteAddress(), ConcreteInterfaceAddress.parse("203.0.113.9/32")));
+      try {
+        encode(configs, 0);
+        fail("unsupported secondary form");
+      } catch (org.batfish.common.BatfishException expected) {
+        assertTrue(expected.getMessage().contains("passive loopback /32"));
+      }
+    }
   }
 
   @Test
@@ -1063,6 +1342,110 @@ public class IsisEncodingTest {
       fail("No current BGP routes does not prove export safety");
     } catch (org.batfish.common.BatfishException expected) {
       assertTrue(expected.getMessage().toLowerCase().contains("policy can redistribute bgp"));
+    }
+  }
+
+  @Test
+  public void addresslessIsolatedInterfaceHasNoIpv4Contribution() throws Exception {
+    SortedMap<String, Configuration> configs = triangle(false, 1, false);
+    Interface empty = iface(configs.get("c"), "empty", "192.0.2.1/30", 10, false);
+    empty.setAddress(null);
+    empty.setAllAddresses(ImmutableSet.of());
+    simulationRoute(configs, "a", DEST, RoutingProtocol.ISIS_L2, 30);
+    Encoder e = encode(configs, 0);
+    try {
+      metric(e, "a", 30);
+      assertFalse(
+          e.getAllVariables().containsKey(IsisSpfEncoder.costName("c", "empty", Protocol.ISIS_L2)));
+      Graph graph = e.getMainSlice().getGraph();
+      graph
+          .getEdgeMap()
+          .get("c")
+          .add(
+              new GraphEdge(
+                  empty, configs.get("a").getAllInterfaces().get("ac"), "c", "a", false, false));
+      try {
+        IsisSpfEncoder.initCosts(e.getCtx(), e.getSolver(), new java.util.HashMap<>(), graph);
+        fail("An addressless interface with an explicit topology edge needs unnumbered support");
+      } catch (org.batfish.common.BatfishException expected) {
+        assertTrue(expected.getMessage().contains("unnumbered IPv4 adjacency"));
+      }
+    } finally {
+      e.getCtx().close();
+    }
+  }
+
+  @Test
+  public void fixedTagPolicyMatchesSimulation() throws Exception {
+    for (long tag : new long[] {910, 911, 912}) {
+      SortedMap<String, Configuration> configs = triangle(false, 1, false);
+      Configuration c = configs.get("c");
+      c.getAllInterfaces().remove("Loopback0");
+      c.getDefaultVrf()
+          .setStaticRoutes(
+              com.google.common.collect.ImmutableSortedSet.of(
+                  org.batfish.datamodel.StaticRoute.testBuilder()
+                      .setNetwork(DEST)
+                      .setNextHopInterface("null_interface")
+                      .setAdministrativeCost(1)
+                      .setTag(tag)
+                      .build()));
+      exportPolicy(c, RoutingProtocol.STATIC, 20);
+      org.batfish.datamodel.routing_policy.statement.If branch =
+          (org.batfish.datamodel.routing_policy.statement.If)
+              c.getRoutingPolicies().get("export").getStatements().get(0);
+      branch.setGuard(
+          new org.batfish.datamodel.routing_policy.expr.Conjunction(
+              java.util.List.of(
+                  branch.getGuard(),
+                  new org.batfish.datamodel.routing_policy.expr.MatchTag(
+                      org.batfish.datamodel.routing_policy.expr.IntComparator.EQ,
+                      new org.batfish.datamodel.routing_policy.expr.LiteralLong(911)))));
+      simulationRoute(configs, "a", DEST, tag == 911 ? RoutingProtocol.ISIS_EL2 : null, 50);
+      Encoder e = encode(configs, 0);
+      try {
+        if (tag == 911) {
+          metric(e, "a", 50);
+          must(e, best(e, "a").getProtocolHistory().checkIfValue(Protocol.ISIS_EL2));
+        } else {
+          must(e, e.getCtx().mkNot(best(e, "a").getPermitted()));
+        }
+      } finally {
+        e.getCtx().close();
+      }
+    }
+  }
+
+  @Test
+  public void tagPartitionFindsUnseenDynamicSources() throws Exception {
+    for (org.batfish.datamodel.routing_policy.expr.IntComparator cmp :
+        org.batfish.datamodel.routing_policy.expr.IntComparator.values()) {
+      for (long tag : new long[] {Long.MIN_VALUE, 123456789L, Long.MAX_VALUE}) {
+        SortedMap<String, Configuration> configs = triangle(false, 1, false);
+        Configuration c = configs.get("c");
+        exportPolicy(c, RoutingProtocol.BGP, 20);
+        org.batfish.datamodel.routing_policy.statement.If branch =
+            (org.batfish.datamodel.routing_policy.statement.If)
+                c.getRoutingPolicies().get("export").getStatements().get(0);
+        branch.setGuard(
+            new org.batfish.datamodel.routing_policy.expr.Conjunction(
+                java.util.List.of(
+                    branch.getGuard(),
+                    new org.batfish.datamodel.routing_policy.expr.MatchTag(
+                        cmp, new org.batfish.datamodel.routing_policy.expr.LiteralLong(tag)))));
+        boolean satisfiable =
+            !(cmp == org.batfish.datamodel.routing_policy.expr.IntComparator.LT
+                    && tag == Long.MIN_VALUE)
+                && !(cmp == org.batfish.datamodel.routing_policy.expr.IntComparator.GT
+                    && tag == Long.MAX_VALUE);
+        try {
+          new IsisRedistributionPolicy(c).validateSources();
+          assertFalse("A hidden dynamic source must be rejected: " + cmp + " " + tag, satisfiable);
+        } catch (org.batfish.common.BatfishException expected) {
+          assertTrue(satisfiable);
+          assertTrue(expected.getMessage().toLowerCase().contains("policy can redistribute bgp"));
+        }
+      }
     }
   }
 

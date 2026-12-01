@@ -237,6 +237,11 @@ class RouterLocalEncodingBuilder:
             if self._should_remove_assertion(line):
                 continue
 
+            # Definitions remain dependencies even when their RHS gives them a router owner.
+            # Otherwise a peer export can read an unconstrained SSA policy result in this slice.
+            ssa_variable = match_ssa_definition_variable(line)
+            if ssa_variable:
+                self.state.ssa_dependencies[ssa_variable].add(line)
             is_route_dependency = self._index_route_dependency(line)
             if self._assign_assertion(line) or is_route_dependency:
                 continue

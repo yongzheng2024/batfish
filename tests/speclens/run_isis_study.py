@@ -22,10 +22,10 @@ def main():
     baseline = {p.name: p.read_text() for p in (fixture / 'configs').glob('*.cfg')}
     cases = []
 
-    def case(name, edits=(), *, l1=False, expected=True, destination='203.0.113.0/24', mutation=None):
+    def case(name, edits=(), *, l1=False, expected=True, destination='203.0.113.0/24', mutation=None, base=None):
         snapshot = output / 'snapshots' / name
         (snapshot / 'configs').mkdir(parents=True)
-        texts = dict(baseline)
+        texts = dict(baseline if base is None else base)
         if l1:
             texts = {n: text.replace('level 1 disable', 'level 2 disable')
                      .replace('level 2 wide', 'level 1 wide')
@@ -42,6 +42,10 @@ def main():
         cases.append(entry)
 
     case('l2')
+    case('addressless_isolated', [('c', 'set system host-name c',
+         'set system host-name c\nset interfaces ge-0/0/7 unit 13 family inet mtu 9000\n'
+         'set interfaces ge-0/0/7 unit 13 family iso\n'
+         'set protocols isis interface ge-0/0/7.13 level 2 metric 10')])
     case('l1', l1=True)
     case('l1_area_mismatch', [('b', '49.0001.', '49.0002.')], l1=True)
     case('l2_cross_area', [('b', '49.0001.', '49.0002.')])
@@ -61,6 +65,47 @@ def main():
          mutation='Config_a_Interface_ge_0_0_0_0_Isis_L2')
     case('unused_cost_changed', [('a', 'level 2 metric 50\n', 'level 2 metric 60\n')],
          mutation='Config_a_Interface_ge_0_0_1_0_Isis_L2')
+    secondary_base = {p.name: p.read_text() for p in
+                      (ROOT / 'tests/speclens/fixtures/isis-secondary/configs').glob('*.cfg')}
+
+    def secondary_case(name, edits=(), **kwargs):
+        options = dict(base=secondary_base, destination='203.0.114.9/32')
+        options.update(kwargs)
+        case(name, edits, **options)
+
+    secondary_case('secondary_loopback')
+    secondary_case('secondary_primary_swap', [('c', 'address 203.0.114.9/32', 'address 203.0.114.9/32 primary')])
+    secondary_case('secondary_old_primary', [('c', 'address 203.0.114.9/32', 'address 203.0.114.9/32 primary')], destination='10.255.0.3/32')
+    secondary_case('secondary_withdrawn', [('c', 'set interfaces lo0 unit 0 family inet address 203.0.114.9/32', '')], expected=False)
+    secondary_case('secondary_disabled', [('c', 'set system host-name c', 'set system host-name c\nset interfaces lo0 disable')], expected=False)
+    secondary_case('secondary_duplicate_nearest', [('b', 'set system host-name b',
+                   'set system host-name b\nset interfaces lo0 unit 0 family inet address 203.0.114.9/32')], expected=False)
+    # No potential L1 adjacency: Junos compatibility-mode L1 only originates local prefixes.
+    local_l1_base = {p.name: p.read_text() for p in
+                    (ROOT / 'tests/speclens/fixtures/isis-local-l1/configs').glob('*.cfg')}
+    def local_l1_case(name, edits=(), **kwargs):
+        case(name, edits, base=local_l1_base, **kwargs)
+
+    local_l1_case('local_l1')
+    local_l1_case('local_l1_limit', [('c', 'level 1 metric 10', 'level 1 metric 63')])
+    local_l1_case('local_l1_clamped', [('c', 'level 1 metric 10', 'level 1 metric 100')])
+    local_l1_case('local_l1_passive', [('c', 'interface ge-0/0/2.0 point-to-point', 'interface ge-0/0/2.0 passive')])
+    local_l1_case('local_l1_withdrawn', [('c', 'set interfaces ge-0/0/2 unit 0 family iso',
+                              'set interfaces ge-0/0/2 disable')], expected=False)
+    local_l1_case('local_l1_cost_changed', [('c', 'level 1 metric 10', 'level 1 metric 11')])
+    cases[-1]['mutation'] = dict(base='local_l1', match='Config_c_Interface_ge_0_0_2_0_Isis_L1', field='cost')
+    for exported_metric in (0, 5, 63):
+        local_l1_case(f'local_l1_export_{exported_metric}', [
+            ('c', 'set protocols isis interface ge-0/0/2.0 point-to-point',
+             'set protocols isis interface ge-0/0/2.0 disable'),
+            ('c', 'set system host-name c',
+             'set system host-name c\n'
+             'set policy-options policy-statement LOCAL-EXPORT term direct from protocol direct\n'
+             'set policy-options policy-statement LOCAL-EXPORT term direct from route-filter 203.0.113.0/24 exact\n'
+             f'set policy-options policy-statement LOCAL-EXPORT term direct then metric {exported_metric}\n'
+             'set policy-options policy-statement LOCAL-EXPORT term direct then accept\n'
+             'set policy-options policy-statement LOCAL-EXPORT then reject\n'
+             'set protocols isis export LOCAL-EXPORT')])
     hierarchy_base = {p.name: p.read_text() for p in
                       (ROOT / 'tests/speclens/fixtures/isis-hierarchy/configs').glob('*.cfg')}
 
@@ -159,6 +204,18 @@ set protocols isis export ISIS-EXPORT"""
                                    ('c', 'set protocols isis export ISIS-EXPORT',
                                     'set protocols isis export ISIS-EXPORT\nset routing-options static route 192.0.2.0/24 discard')],
                   expected=False, destination='192.0.2.0/24')
+    for tag in (910, 911, 912):
+        circuits_case(f'static_tag_{tag}', [
+            ('c', 'from protocol direct', 'from protocol static'),
+            ('c', 'prefix-list EXPORTED 203.0.113.0/24', 'prefix-list EXPORTED 192.0.2.0/24'),
+            ('c', 'term connected from prefix-list EXPORTED',
+             'term connected from prefix-list EXPORTED\n'
+             'set policy-options policy-statement ISIS-EXPORT term connected from tag 911'),
+            ('c', 'set protocols isis export ISIS-EXPORT',
+             'set protocols isis export ISIS-EXPORT\n'
+             'set routing-options static route 192.0.2.0/24 discard\n'
+             f'set routing-options static route 192.0.2.0/24 tag {tag}')],
+            expected=False, destination='192.0.2.0/24')
     circuits_case('parallel_unused_cost_changed', [('a', 'ge-0/0/9.0 level 2 metric 20',
                                                   'ge-0/0/9.0 level 2 metric 30')],
                   mutation='Config_a_Interface_ge_0_0_9_0_Isis_L2')
@@ -173,8 +230,26 @@ set protocols isis export ISIS-EXPORT"""
         raise SystemExit(f'Java differential checks failed: {output / "java.log"}')
     observations = json.loads((output / 'observations.json').read_text())
     by_name = {row['name']: row for row in observations}
+    for name, expected_metric in {'local_l1': 40, 'local_l1_limit': 93,
+                                  'local_l1_clamped': 93, 'local_l1_passive': 30,
+                                  'local_l1_cost_changed': 41}.items():
+        rows = (Path(by_name[name]['output']) / '0_sim_data_plane.txt').read_text().splitlines()
+        metrics = {int(parts[7]) for line in rows if len(parts := line.split()) == 10
+                   and parts[0] == 'a' and parts[2] == '203.0.113.0/24' and parts[3] == 'isisL2'}
+        assert metrics == {expected_metric}, (name, metrics, expected_metric)
+    for tag in (910, 911, 912):
+        rows = (Path(by_name[f'static_tag_{tag}']['output']) / '0_sim_data_plane.txt').read_text().splitlines()
+        metrics = {int(parts[7]) for line in rows if len(parts := line.split()) == 10
+                   and parts[0] == 'a' and parts[2] == '192.0.2.0/24' and parts[3] == 'isisEL2'}
+        assert metrics == ({35} if tag == 911 else set()), (tag, metrics)
+    for exported_metric in (0, 5, 63):
+        name = f'local_l1_export_{exported_metric}'
+        rows = (Path(by_name[name]['output']) / '0_sim_data_plane.txt').read_text().splitlines()
+        metrics = {int(parts[7]) for line in rows if len(parts := line.split()) == 10
+                   and parts[0] == 'a' and parts[2] == '203.0.113.0/24' and parts[3] == 'isisEL2'}
+        assert metrics == {30 + exported_metric}, (name, metrics)
     consistency = check_all_consistency(by_name, {}, output)
-    for base_name in ('l2', 'circuits', 'boundary_external_l1'):
+    for base_name in ('l2', 'circuits', 'boundary_external_l1', 'local_l1'):
         base = Path(by_name[base_name]['output'])
         for router in ('a', 'b', 'c'):
             code = run([sys.executable, 'speclens/4_subspec_simplifier.py', str(base), '--device', router],
@@ -186,7 +261,7 @@ set protocols isis export ISIS-EXPORT"""
     for audit in audits:
         variable = audit['variable']
         expected = (f'(= {variable} 15)' if audit['name'] == 'boundary_external_cost_changed' else
-                    f'(= {variable} 10)' if audit['name'] == 'used_cost_changed' else
+                    f'(= {variable} 10)' if audit['name'] in ('used_cost_changed', 'local_l1_cost_changed') else
                     f'(and (> {variable} {10 if audit["name"].startswith("parallel_") else 30}) (<= {variable} 16777215))')
         # Prove the whole field predicate, not just two sampled cost values.
         query = f'(declare-fun {variable} () Int)\n(assert (xor {audit["subspec"]} {expected}))\n(check-sat)'
@@ -195,7 +270,7 @@ set protocols isis export ISIS-EXPORT"""
     report = dict(observations=observations, consistency=consistency, metric_audits=audits, range_proofs=proofs)
     (output / 'report.json').write_text(json.dumps(report, indent=2))
     expected_audits = ['correct_attribute_rejection' if a['name'] in
-                       ('used_cost_changed', 'boundary_external_cost_changed') else 'agrees' for a in audits]
+                       ('used_cost_changed', 'boundary_external_cost_changed', 'local_l1_cost_changed') else 'agrees' for a in audits]
     passed = all(row['passed'] for row in consistency) and [a['status'] for a in audits] == expected_audits
     passed = passed and [a['line_status'] for a in audits] == expected_audits
     passed = passed and all(p['xor'] == 'unsat' for p in proofs)

@@ -542,17 +542,11 @@ class EncoderSlice {
     return mkEq(getCtx().mkBVAND(x, configVarMask), getCtx().mkBVAND(configVarIp, configVarMask));
   }
 
+  /** Match a fixed routing prefix; policy match fields use the PrefixRange overload. */
   BoolExpr isRelevantFor(Prefix p, BitVecExpr be) {
-    long pfx = p.getStartIp().asLong();
-    int len = p.getPrefixLength();
-
-    if (p.getEnableSmtVariable()) {
-      BitVecExpr configVarIp = p.getConfigVarIp();
-      BitVecExpr configVarMask = p.getConfigVarMask();
-      return firstBitsEqual(be, configVarIp, configVarMask, pfx, len);
-    } else {
-      return firstBitsEqual(be, pfx, len);
-    }
+    // Converted static/aggregate routes may share a Prefix with an annotated policy match.
+    // Editing that filter must not silently edit a connected/static/IS-IS routing prefix.
+    return firstBitsEqual(be, p.getStartIp().asLong(), p.getPrefixLength());
   }
 
   @Nullable
@@ -648,6 +642,9 @@ class EncoderSlice {
             new SymbolicRouteBV(this, name, router, Protocol.BEST, _optimizations, h, false);
         getAllSymbolicRecords().add(evBest);
         _symbolicDecisions.getBestNeighbor().put(router, evBest);
+        // Even a router with no relevant protocol has a meaningful false-permitted output.
+        // Export it as a slicing root instead of relying on a later route comparison.
+        _overallBestAttrs.add(evBest.getPermitted().toString());
         // record history enum firstly, then write all records together
         // _historyEnumWriter.println("|" + historyName + "|");
         _historyEnumRecords += "|"+ historyName + "| (" + h._numBits + ") \n";
@@ -779,10 +776,11 @@ class EncoderSlice {
                       .contains(e);
 
               Interface i = e.getStart();
-              Prefix p = i.getConcreteAddress().getPrefix();
-
-              // PolicyQuotient: Don't model the connected interfaces that aren't relevant
-              boolean doModel = !(proto.isConnected() && !relevantPrefix(p));
+              // Keep an interface when any of its prefixes is relevant to this slice.
+              boolean doModel =
+                  !proto.isConnected()
+                      || i.getAllConcreteAddresses().stream()
+                          .anyMatch(address -> relevantPrefix(address.getPrefix()));
 
               if (doModel) {
                 if (notNeeded) {
@@ -1878,6 +1876,18 @@ class EncoderSlice {
     }
   }
 
+  /** Whether this interface owns the packet destination, including secondary addresses. */
+  BoolExpr ownsDestination(Interface iface) {
+    BoolExpr matches = mkFalse();
+    for (org.batfish.datamodel.ConcreteInterfaceAddress address : iface.getAllConcreteAddresses()) {
+      matches =
+          mkOr(
+              matches,
+              mkEq(_symbolicPacket.getDstIp(), getCtx().mkBV(address.getIp().asLong(), 32)));
+    }
+    return matches;
+  }
+
   /*
    * Constraints that define control-plane forwarding.
    * If there is some valid import, then control plane forwarding
@@ -1918,16 +1928,15 @@ class EncoderSlice {
           GraphEdge other = getGraph().getOtherEnd().get(ge);
           BoolExpr connectedWillSend;
           if (other == null || getGraph().isHost(ge.getPeer())) {
-            Ip ip = ge.getStart().getConcreteAddress().getIp();
-            BitVecExpr val = getCtx().mkBV(ip.asLong(), 32);
+            BoolExpr ownAddress = ownsDestination(ge.getStart());
             // NOTE: support absorbed connected routes temporarily by yongzheng2024 in 20250629
             // * if the graph edge is destination ports, then always send out
             // * otherwise, send out only if dstIp does not match the interface ip
-            // connectedWillSend = mkNot(mkEq(_symbolicPacket.getDstIp(), val));
+            // connectedWillSend = mkNot(ownAddress);
             if (getEncoder().getDestPorts().contains(ge)) {
               connectedWillSend = mkTrue();
             } else {
-              connectedWillSend = mkNot(mkEq(_symbolicPacket.getDstIp(), val));
+              connectedWillSend = mkNot(ownAddress);
             }
           } else {
             Ip ip = other.getStart().getConcreteAddress().getIp();
@@ -2092,33 +2101,32 @@ class EncoderSlice {
         if (attachment != null) {
           notFailed = mkEq(attachment, mkInt(0));
         }
-        Prefix p = iface.getConcreteAddress().getPrefix();
-        // IF
-        //   interface active (ospf enabled if protocol is ospf) /\
-        //   prefix include the SymbolicPacket's dstIp /\
-        //   no failed link /\
-        //   no failed node
-        // THEN
-        //   set the symbolicRoute's permitted to true
-        //   set the symbolicRoute's prefix length to interface prefix length
-        //   set the symbolicRoute's admin distance to 1 (administrative cost)
-        //   set the symbolicRoute's local preference to 0
-        //   set the symbolicRoute's metric to 0
-        // ELSE
-        //   set the symbolicRoute's permitted to false
-        BoolExpr relevant =
-            mkAnd(
-                interfaceActive(iface, proto),
-                isRelevantFor(p, _symbolicPacket.getDstIp()),
-                notFailed,
-                notFailedNode);
-        BoolExpr per = vars.getPermitted();
-        BoolExpr len = safeEq(vars.getPrefixLength(), mkInt(p.getPrefixLength()));
-        BoolExpr ad = safeEq(vars.getAdminDist(), mkInt(1));
-        BoolExpr lp = safeEq(vars.getLocalPref(), mkInt(0));
-        BoolExpr met = safeEq(vars.getMetric(), mkInt(0));
-        BoolExpr values = mkAnd(per, len, ad, lp, met);
-        add(mkIf(relevant, values, mkNot(vars.getPermitted())));
+        // One import record represents the longest matching connected prefix on this
+        // interface. Secondary loopbacks must not disappear when the primary is irrelevant.
+        List<Prefix> prefixes =
+            iface.getAllConcreteAddresses().stream()
+                .map(org.batfish.datamodel.ConcreteInterfaceAddress::getPrefix)
+                .distinct()
+                .sorted(java.util.Comparator.comparingInt(Prefix::getPrefixLength))
+                .collect(java.util.stream.Collectors.toList());
+        BoolExpr acc = mkNot(vars.getPermitted());
+        for (Prefix prefix : prefixes) {
+          BoolExpr relevant =
+              mkAnd(
+                  interfaceActive(iface, proto),
+                  isRelevantFor(prefix, _symbolicPacket.getDstIp()),
+                  notFailed,
+                  notFailedNode);
+          BoolExpr values =
+              mkAnd(
+                  vars.getPermitted(),
+                  safeEq(vars.getPrefixLength(), mkInt(prefix.getPrefixLength())),
+                  safeEq(vars.getAdminDist(), mkInt(0)),
+                  safeEq(vars.getLocalPref(), mkInt(0)),
+                  safeEq(vars.getMetric(), mkInt(0)));
+          acc = mkIf(relevant, values, acc);
+        }
+        add(acc);
       }
 
       else if (proto.isStatic()) {

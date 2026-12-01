@@ -442,8 +442,8 @@ class CounterExample {
           // Check if there is an accepting interface
           for (GraphEdge graphEdge : slice.getGraph().getEdgeMap().get(currentRouterName)) {
             Interface interf = graphEdge.getStart();
-            Ip ip = interf.getConcreteAddress().getIp();
-            if (ip.equals(flow.getDstIp())) {
+            if (interf.getAllConcreteAddresses().stream()
+                .anyMatch(a -> a.getIp().equals(flow.getDstIp()))) {
               FlowTrace ft = new FlowTrace(FlowDisposition.ACCEPTED, hops, "ACCEPTED");
               return new Tuple<>(flow, ft);
             }
