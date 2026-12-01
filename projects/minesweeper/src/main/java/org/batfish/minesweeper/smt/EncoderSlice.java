@@ -83,6 +83,10 @@ class EncoderSlice {
   private List<SymbolicRouteBV> _allSymbolicRoutes;
 
   private final List<ModuleInvocation> _moduleInvocations = new ArrayList<>();
+  private final Map<String, Map<String, ProgrammablePrefixSet>> _programmablePrefixSets =
+      new java.util.LinkedHashMap<>();
+  private final Map<String, Map<String, ProgrammableCommunitySet>> _programmableCommunitySets =
+      new java.util.LinkedHashMap<>();
   @Nullable private GraphEdge _programmableEdge;
   @Nullable private ModuleInvocation.Direction _programmableDirection;
   private final boolean _fullRepair;
@@ -2684,6 +2688,16 @@ class EncoderSlice {
     addBoundConstraints();
     addCommunityConstraints();
     addTransferFunction();
+    for (ProgrammablePrefixSet object : getProgrammablePrefixSets()) {
+      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
+        add(constraint);
+      }
+    }
+    for (ProgrammableCommunitySet object : getProgrammableCommunitySets()) {
+      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
+        add(constraint);
+      }
+    }
     if (_programmableEdge != null
         && _moduleInvocations.stream().noneMatch(call -> call.getProgrammable() != null)) {
       throw new IllegalStateException(
@@ -2775,9 +2789,59 @@ class EncoderSlice {
     return _fullRepair;
   }
 
+  ProgrammablePrefixSet getProgrammablePrefixSet(String router, String name) {
+    if (!_fullRepair || !isMainSlice()) {
+      throw new IllegalStateException(
+          "Programmable prefix-list requires full repair on the main slice");
+    }
+    return _programmablePrefixSets
+        .computeIfAbsent(router, key -> new java.util.LinkedHashMap<>())
+        .computeIfAbsent(
+            name,
+            key ->
+                new ProgrammablePrefixSet(
+                    _encoder,
+                    _encoder.getId() + "_" + router + "_PrefixList_" + name + "_programmable"));
+  }
+
+  List<ProgrammablePrefixSet> getProgrammablePrefixSets() {
+    List<ProgrammablePrefixSet> objects = new ArrayList<>();
+    for (Map<String, ProgrammablePrefixSet> router : _programmablePrefixSets.values()) {
+      objects.addAll(router.values());
+    }
+    return ImmutableList.copyOf(objects);
+  }
+
+  ProgrammableCommunitySet getProgrammableCommunitySet(String router, String name) {
+    if (!_fullRepair || !isMainSlice()) {
+      throw new IllegalStateException(
+          "Programmable community-list requires full repair on the main slice");
+    }
+    return _programmableCommunitySets
+        .computeIfAbsent(router, key -> new java.util.LinkedHashMap<>())
+        .computeIfAbsent(
+            name,
+            key ->
+                new ProgrammableCommunitySet(
+                    _encoder,
+                    _encoder.getId() + "_" + router + "_CommunityList_" + name + "_programmable"));
+  }
+
+  List<ProgrammableCommunitySet> getProgrammableCommunitySets() {
+    List<ProgrammableCommunitySet> objects = new ArrayList<>();
+    for (Map<String, ProgrammableCommunitySet> router : _programmableCommunitySets.values()) {
+      objects.addAll(router.values());
+    }
+    return ImmutableList.copyOf(objects);
+  }
+
   private boolean isProgrammableCall(GraphEdge edge, ModuleInvocation.Direction direction) {
-    return (_fullRepair && isMainSlice() && isEbgpEdge(edge))
+    return includesProgrammablePolicy(edge)
         || (direction == _programmableDirection && edge.equals(_programmableEdge));
+  }
+
+  boolean includesProgrammablePolicy(GraphEdge edge) {
+    return _fullRepair && isMainSlice() && isEbgpEdge(edge);
   }
 
   private boolean isEbgpEdge(GraphEdge edge) {

@@ -106,6 +106,15 @@ public final class FullEncodingTest {
 
   static Graph graph(TemporaryFolder temp, boolean faultyImport, boolean faultyExport)
       throws IOException {
+    return graph(temp, faultyImport, faultyExport, nodes -> {});
+  }
+
+  static Graph graph(
+      TemporaryFolder temp,
+      boolean faultyImport,
+      boolean faultyExport,
+      java.util.function.Consumer<List<Configuration>> configure)
+      throws IOException {
     NetworkFactory nf = new NetworkFactory();
     List<Configuration> nodes = new ArrayList<>();
     for (int i = 0; i < 3; i++) {
@@ -172,6 +181,7 @@ public final class FullEncodingTest {
               Ipv4UnicastAddressFamily.builder().setExportPolicy("FAULTY_EXPORT").build())
           .build();
     }
+    configure.accept(nodes);
     Batfish batfish =
         BatfishTestUtils.getBatfish(
             ImmutableSortedMap.of("r0", nodes.get(0), "r1", nodes.get(1), "r2", nodes.get(2)),

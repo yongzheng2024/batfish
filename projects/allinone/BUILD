@@ -237,6 +237,8 @@ junit_tests(
             "src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java",
             "src/test/java/org/batfish/minesweeper/smt/ProgrammableTransferTest.java",
             "src/test/java/org/batfish/minesweeper/smt/ProgrammableExportTest.java",
+            "src/test/java/org/batfish/minesweeper/smt/ProgrammablePrefixSetTest.java",
+            "src/test/java/org/batfish/minesweeper/smt/ProgrammableCommunitySetTest.java",
         ],
     ),
     tags = ["z3"],
@@ -265,6 +267,8 @@ junit_tests(
         "src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java",
         "src/test/java/org/batfish/minesweeper/smt/ProgrammableTransferTest.java",
         "src/test/java/org/batfish/minesweeper/smt/ProgrammableExportTest.java",
+        "src/test/java/org/batfish/minesweeper/smt/ProgrammablePrefixSetTest.java",
+        "src/test/java/org/batfish/minesweeper/smt/ProgrammableCommunitySetTest.java",
     ],
     tags = ["z3"],
     deps = [

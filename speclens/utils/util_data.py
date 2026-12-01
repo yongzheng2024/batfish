@@ -260,6 +260,9 @@ class RouterLocalEncodingState:
     config_dependencies: Dict[str, Set[str]] = field(
         default_factory=lambda: defaultdict(set)
     )
+    programmable_dependencies: Dict[str, Set[str]] = field(
+        default_factory=lambda: defaultdict(set)
+    )
     failure_dependencies: Dict[str, Set[str]] = field(
         default_factory=lambda: defaultdict(set)
     )

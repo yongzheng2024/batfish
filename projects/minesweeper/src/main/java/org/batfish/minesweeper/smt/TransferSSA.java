@@ -158,6 +158,9 @@ class TransferSSA {
 
   private final List<TransferEncoding.Definition> _definitions = new ArrayList<>();
   private TransferEncoding.Phase _definitionPhase;
+  // Naming metadata only: the path of recursive policy evaluation within this transfer.
+  private String _predicatePath = "";
+  private int _predicateChild;
   private RouteInterface _policyResult;
   private Map<TransferEncoding.OutputField, BoolExpr> _outputBindings;
   private BoolExpr _outputValidity;
@@ -264,8 +267,9 @@ class TransferSSA {
    * Converts a prefix set to a boolean expression.
    */
   private TransferResult<BoolExpr, BoolExpr> matchPrefixSet(
-      Configuration conf, MatchPrefixSet mps, SymbolicRouteBV other) {
+      Configuration conf, MatchPrefixSet mps, TransferParam<SymbolicRouteBV> p) {
 
+    SymbolicRouteBV other = p.getData();
     PrefixSetExpr e = mps.getPrefixSet();
     ArithExpr otherLen = other.getPrefixLength();
 
@@ -372,15 +376,16 @@ class TransferSSA {
       NamedPrefixSet x = (NamedPrefixSet) e;
       String name = x.getName();
       RouteFilterList fl = conf.getRouteFilterLists().get(name);
-      if (!mps.getEnableSmtVariable()) {
-        return result.setReturnValue(matchFilterList(fl, other));
-      } else {
-        BoolExpr bgpRelevant = matchFilterList(fl, other);
-        return result.setReturnValue(bgpRelevant);
-        // NOTE: symbolic encoding for the line enable
-        // bgpRelevant = _enc.mkIf(lineEnable, bgpRelevant, _enc.mkTrue());
-        // return result.setReturnValue(bgpRelevant);
+      BoolExpr nativeMatch = matchFilterList(fl, other);
+      if (_proto.isBgp() && _enc.includesProgrammablePolicy(_graphEdge)) {
+        ProgrammablePrefixSet object = _enc.getProgrammablePrefixSet(conf.getHostname(), name);
+        ProgrammablePrefixSet.Evaluation evaluation =
+            object.evaluate(
+                _enc.getEncoder(), predicateCallSite("PrefixList", name), otherLen, nativeMatch);
+        recordDefinition(p, object.nativeBinding(_enc.getCtx(), evaluation));
+        return result.setReturnValue(evaluation.getMatches());
       }
+      return result.setReturnValue(nativeMatch);
 
     } else {
       throw new BatfishException("TODO: match prefix set: " + e);
@@ -568,10 +573,10 @@ class TransferSSA {
     return acc;
   }
 
-  /**
-   * Converts a community set to a boolean expression
-   */
-  private BoolExpr matchCommunitySet(Configuration conf, CommunitySetExpr e, SymbolicRouteBV other) {
+  /** Converts a community set to a boolean expression */
+  private BoolExpr matchCommunitySet(
+      Configuration conf, CommunitySetExpr e, TransferParam<SymbolicRouteBV> p) {
+    SymbolicRouteBV other = p.getData();
     // if (e instanceof CommunityList) {
     //   Set<CommunityVar> comms = collectCommunityVars(conf, e);
     //   BoolExpr acc = _enc.mkTrue();
@@ -602,7 +607,23 @@ class TransferSSA {
     if (e instanceof NamedCommunitySet) {
       NamedCommunitySet x = (NamedCommunitySet) e;
       CommunityList cl = conf.getCommunityLists().get(x.getName());
-      return matchCommunityList(cl, other);
+      BoolExpr nativeMatch = matchCommunityList(cl, other);
+      // Do not invent an empty input or expand the universe when the native model has no BitVec.
+      if (_proto.isBgp()
+          && _enc.includesProgrammablePolicy(_graphEdge)
+          && other.getCommunitiesBitVec() != null) {
+        ProgrammableCommunitySet object =
+            _enc.getProgrammableCommunitySet(conf.getHostname(), x.getName());
+        ProgrammablePredicate.Evaluation evaluation =
+            object.evaluate(
+                _enc.getEncoder(),
+                predicateCallSite("CommunityList", x.getName()),
+                other.getCommunitiesBitVec(),
+                nativeMatch);
+        recordDefinition(p, object.nativeBinding(_enc.getCtx(), evaluation));
+        return evaluation.getMatches();
+      }
+      return nativeMatch;
     }
 
     if (e instanceof LiteralCommunity) {
@@ -768,6 +789,11 @@ class TransferSSA {
    */
   private TransferResult<BoolExpr, BoolExpr> compute(
       BooleanExpr expr, TransferParam<SymbolicRouteBV> p) {
+    return atPolicyCall("expr", () -> computeExpression(expr, p));
+  }
+
+  private TransferResult<BoolExpr, BoolExpr> computeExpression(
+      BooleanExpr expr, TransferParam<SymbolicRouteBV> p) {
     TransferParam<SymbolicRouteBV> pCur = p;
     // TODO: right now everything is IPV4
     if (expr instanceof MatchIpv4) {
@@ -909,11 +935,11 @@ class TransferSSA {
       MatchPrefixSet mps = (MatchPrefixSet) expr;
       // For BGP, may change prefix length
       if (!mps.getEnableSmtVariable()) {
-        TransferResult<BoolExpr, BoolExpr> result = matchPrefixSet(_conf, mps, pCur.getData());
+        TransferResult<BoolExpr, BoolExpr> result = matchPrefixSet(_conf, mps, pCur);
         return result.setReturnAssignedValue(_enc.mkTrue());
       } else {
         // callee matchPrefixSet handle the line enable flag
-        TransferResult<BoolExpr, BoolExpr> result = matchPrefixSet(_conf, mps, pCur.getData());
+        TransferResult<BoolExpr, BoolExpr> result = matchPrefixSet(_conf, mps, pCur);
         return result.setReturnAssignedValue(_enc.mkTrue());
       }
 
@@ -945,9 +971,9 @@ class TransferSSA {
       pCur.debug("MatchCommunitySet");
       MatchCommunitySet mcs = (MatchCommunitySet) expr;
       if (!mcs.getEnableSmtVariable()) {
-        return fromExpr(matchCommunitySet(_conf, mcs.getExpr(), pCur.getData()));
+        return fromExpr(matchCommunitySet(_conf, mcs.getExpr(), pCur));
       } else {
-        BoolExpr x = matchCommunitySet(_conf, mcs.getExpr(), pCur.getData());
+        BoolExpr x = matchCommunitySet(_conf, mcs.getExpr(), pCur);
         return fromExpr(x);
         // NOTE: symbolic encoding for the line enable
         // BoolExpr lineEnable = mcs.getConfigLineEnable();
@@ -1514,6 +1540,13 @@ class TransferSSA {
    * Convert a list of statements into a Z3 boolean expression for the transfer function.
    */
   private TransferResult<BoolExpr, BoolExpr> compute(
+      List<Statement> statements,
+      TransferParam<SymbolicRouteBV> p,
+      TransferResult<BoolExpr, BoolExpr> result) {
+    return atPolicyCall("block", () -> computeStatements(statements, p, result));
+  }
+
+  private TransferResult<BoolExpr, BoolExpr> computeStatements(
       List<Statement> statements,
       TransferParam<SymbolicRouteBV> p,
       TransferResult<BoolExpr, BoolExpr> result) {
@@ -2197,6 +2230,8 @@ class TransferSSA {
   /** Computes the complete result without writing SSA definitions into the solver. */
   TransferEncoding computeEncoding(boolean isEbgp) {
     _definitions.clear();
+    _predicatePath = "";
+    _predicateChild = 0;
     _definitionPhase = TransferEncoding.Phase.PROTOCOL_INPUT;
     _policyResult = null;
     _outputBindings = null;
@@ -2214,6 +2249,34 @@ class TransferSSA {
 
   private void recordDefinition(TransferParam<SymbolicRouteBV> p, BoolExpr constraint) {
     _definitions.add(new TransferEncoding.Definition(_definitionPhase, p.getScope(), constraint));
+  }
+
+  private String predicateCallSite(String kind, String objectName) {
+    // Keep predicate outputs distinct from route-record tokens used by the local slicer.
+    String transfer =
+        _current
+            .getName()
+            .replace("_BGP_IMPORT_", "_POLICY_IMPORT_")
+            .replace("_BGP_EXPORT_", "_POLICY_EXPORT_");
+    return transfer + "_" + kind + "_" + objectName + "_" + _predicatePath;
+  }
+
+  /** Distinguish nested/repeated policy calls without numbering the predicate's output field. */
+  private TransferResult<BoolExpr, BoolExpr> atPolicyCall(
+      String kind, java.util.function.Supplier<TransferResult<BoolExpr, BoolExpr>> action) {
+    if (!_enc.getFullRepair()) {
+      return action.get();
+    }
+    String parent = _predicatePath;
+    int child = ++_predicateChild;
+    _predicatePath = (parent.isEmpty() ? "" : parent + "_") + kind + child;
+    _predicateChild = 0;
+    try {
+      return action.get();
+    } finally {
+      _predicatePath = parent;
+      _predicateChild = child;
+    }
   }
 
   /** Opens an import call while retaining protocol preprocessing and output handling. */
