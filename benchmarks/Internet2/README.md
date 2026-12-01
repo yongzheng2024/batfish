@@ -2,7 +2,33 @@
 
 Production-scale Internet2 core configs adapted for Batfish and Minesweeper.
 Ten Juniper core routers peer with concrete external Cisco CONNECTOR peers; iBGP
-between cores remains disabled.
+between cores remains disabled. The previously commented IS-IS blocks and their
+export-policy, prefix-list, and RIB-group definitions are now restored.
+
+## IS-IS validation status
+
+The current snapshot successfully parses and runs Batfish simulation with IS-IS enabled;
+iBGP remains disabled. This is the existing adapted dataset, not an unmodified production dump.
+The retained `interface all` comments and inactive configuration statements are unchanged.
+
+The initial audit found 124 directed default-VRF L2 adjacencies, 721 `isisL2` main-RIB rows,
+and 9 `isisEL2` rows. Four cross-core address probes changed from unreachable to reachable.
+An independent SPF calculation matched native L2 metrics and ECMP next hops, including local
+L1 origins on the two dual-level routers. These counts and the reference SPF check remain unchanged after the MAIN-dependent upward
+advertisement fix. This is a concrete simulation check, not a symbolic proof.
+
+**Symbolic validation is currently blocked:** the general encoder explicitly rejects the
+narrow/mixed metrics on `newy-re1`. The coarse mixed-protocol node guard has been replaced by
+per-prefix selection with explicit guards for competitive dynamic routes. Connected/static export,
+supported mixed boundaries, broadcast adjacencies and parallel circuits have minimal-fixture tests.
+The snapshot still requires narrow L1 settings on LOSA/NEWY, secondary addresses and an unnumbered interface.
+The benchmark must not bypass these checks or rewrite simulation expectations to obtain a pass.
+No Internet2 consistency or subspec result is claimed yet.
+
+See [the IS-IS audit queries and reproduction instructions](../../tests/speclens/fixtures/internet2-isis/README.md).
+The existing ten chic-to-wiscr properties are retained as diagnostic inputs; all thirty sampled
+addresses were null-routed at chic both before and after IS-IS restoration. They are not asserted
+as successful traceroutes by this audit.
 
 ## Layout
 

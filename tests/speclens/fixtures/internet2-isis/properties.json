@@ -1,0 +1,130 @@
+{
+  "properties": [
+    {
+      "description": "Native IS-IS core address: atla-re1 to seat-re1",
+      "type": "reachability",
+      "ingressNodeRegex": "atla-re1",
+      "finalNodeRegex": "seat-re1",
+      "dstIps": [
+        "198.71.45.27/32"
+      ]
+    },
+    {
+      "description": "Native IS-IS core address: seat-re1 to atla-re1",
+      "type": "reachability",
+      "ingressNodeRegex": "seat-re1",
+      "finalNodeRegex": "atla-re1",
+      "dstIps": [
+        "198.71.45.12/32"
+      ]
+    },
+    {
+      "description": "Native IS-IS core address: chic-re1 to newy-re1",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "newy-re1",
+      "dstIps": [
+        "198.71.45.3/32"
+      ]
+    },
+    {
+      "description": "Native IS-IS core address: newy-re1 to chic-re1",
+      "type": "reachability",
+      "ingressNodeRegex": "newy-re1",
+      "finalNodeRegex": "chic-re1",
+      "dstIps": [
+        "198.71.45.8/32"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 100.64.10.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "100.64.10.0/24"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 205.213.200.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "205.213.200.0/24"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 128.10.50.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "128.10.50.0/24"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 128.2.100.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "128.2.100.0/24"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 128.206.50.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "128.206.50.0/24"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 128.101.10.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "128.101.10.0/24"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 63.193.200.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "63.193.200.0/24"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 198.48.92.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "198.48.92.0/24"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 74.115.8.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "74.115.8.0/24"
+      ]
+    },
+    {
+      "description": "Internet2 reachability to wiscr for 63.164.11.0/24",
+      "type": "reachability",
+      "ingressNodeRegex": "chic-re1",
+      "finalNodeRegex": "wiscr",
+      "dstIps": [
+        "63.164.11.0/24"
+      ]
+    }
+  ]
+}
