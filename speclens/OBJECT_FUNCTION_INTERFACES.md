@@ -179,8 +179,8 @@ Additional checks cover prepend-only bounds, attribute/community changes, reject
 and unavailable routes, both parent/child flags, three-peer conflict, device
 isolation, and a single export increment. Artifacts are local under
 `smts/object_function_route_maps_0001`; they are not source fixtures or committed
-outputs. Functional subspec extraction and concrete candidate realization are the
-next separate gates.
+outputs. At this milestone, functional subspec extraction and concrete candidate realization
+were the next separate gates; both are covered in the completion sections below.
 
 ## Public export and semantic metadata
 
@@ -190,6 +190,9 @@ device, object kind (`prefix_list`, `community_list`, `route_map`), and source
 configuration name. It writes `network.smt2` and schema-versioned `interface.json`
 to a new output directory; it refuses to replace an existing artifact. The native
 encoder still requires its normal writable `SMT_DIRECTORY_PREFIX` environment.
+Each export needs freshly parsed configuration ASTs: native initialization stores
+context-owned SMT expressions in them. A new Graph wrapping previously encoded
+ASTs is insufficient.
 
 The manifest contains function schemas, object modes, the exact graph community
 dictionary, and each connection's device/interface/direction, converted entry
@@ -256,3 +259,80 @@ proves that the predicate function observes the updated SSA value. That test doe
 not claim vendor `continue` support. Empty community dictionaries, non-eBGP calls,
 unsupported native statements and arbitrary vendor synthesis remain outside the
 initial supported boundary.
+
+
+## Concrete configuration verification and reproduction
+
+`RepairCaseEncoder` is a small maintained parser/export driver. Its JSON request
+contains explicit `prefixes` and `targets` (device, kind, name); an empty target
+list produces the ordinary native encoding. It records configuration, request
+and SMT hashes. `realize_repair_examples.py` supports three checked templates:
+permit-all prefix-list, one exact standard community, and a permit route-map that
+sets local preference to 100 while preserving the other supported attributes.
+Native re-verification is mandatory after realization.
+
+`recheck_preserved_cases.py` adapts the preserved 01–09 case data without editing
+it or using the obsolete pre-restart harness. It compiles native and programmable
+versions, checks closed-mode equivalence, extracts contracts, validates candidates,
+and diagnoses each prefix/connection. For the six feasible cases it emits a concrete
+configuration, reparses it with no repair objects, and checks the native best route
+and forwarding over the supplied domain. Case 09's realization preserves all three
+supplied community values (100, 200 and 300). Cases 04–06 correctly stop at the
+shared-content conflict; reference replacement is not part of this implementation.
+
+Run from the repository root with Bazel 7.2.1 and Python `z3-solver` 4.15.3 available.
+Choose a new output directory on each run. These commands leave original cases
+unchanged and keep outputs outside tracked source:
+
+```bash
+bazel --batch test --enable_bzlmod=false --jobs=4 \
+  --test_env=SMT_DIRECTORY_PREFIX=/tmp/repair-java-verification \
+  --test_output=errors \
+  '--test_filter=org.batfish.minesweeper.smt.ConfigurationObjectFunctionsTest|org.batfish.minesweeper.smt.ModuleInvocationTest|org.batfish.minesweeper.smt.FullEncodingTest|org.batfish.minesweeper.smt.ConfigurationObjectEncodingTest|org.batfish.minesweeper.smt.ProgrammableObjectSharingTest' \
+  //projects/minesweeper:minesweeper_tests \
+  //projects/allinone:full_encoding_tests \
+  //projects/allinone:repair_case_encoder
+python3 -B -m unittest discover -s speclens/tests -p test_functional_subspec.py -v
+python3 -B speclens/tools/recheck_preserved_cases.py \
+  speclens/cases /tmp/repair-preserved-verification
+```
+
+The last command is the complete original-case reproduction, including fresh Java
+compilation of each network and native checks of all six realized repairs. Its
+`checks.json` is the aggregate report. Each case has `native`, `programmable`,
+`subspec`, and, where realizable, `repaired_configs` and `repaired_native` outputs.
+
+The Java test's undeclared-output archive contains `object_interfaces/`. After
+extracting it to a fresh directory, run the independent compiler and contract checks:
+
+```bash
+python3 -B speclens/tools/check_object_function_encoding.py \
+  /tmp/repair-fixtures/object_interfaces --report /tmp/repair-encoding-checks.json
+python3 -B speclens/tools/check_functional_subspec_encoding.py \
+  /tmp/repair-fixtures/object_interfaces /tmp/repair-fixture-contracts
+python3 -B speclens/tools/realize_repair_examples.py \
+  --artifacts /tmp/repair-fixtures/object_interfaces \
+  --contracts /tmp/repair-fixture-contracts --output /tmp/repair-realizations
+for repair_kind in prefix_list community_list route_map; do
+  SMT_DIRECTORY_PREFIX="/tmp/repair-realizations/$repair_kind/scratch" \
+    bazel-bin/projects/allinone/repair_case_encoder \
+    "/tmp/repair-realizations/$repair_kind/configs" \
+    "/tmp/repair-realizations/$repair_kind/request.json" \
+    "/tmp/repair-realizations/$repair_kind/native"
+done
+python3 -B speclens/tools/realize_repair_examples.py \
+  --verify-native /tmp/repair-realizations
+```
+
+For a custom query use `extract_functional_subspec.py --help`; it requires explicit
+modes, external assumptions, guaranteed behavior and retained environment coordinates.
+`measure_object_encoding.py NATIVE_DIRECTORY PROGRAMMABLE_DIRECTORY REPORT.json`
+checks same-configuration provenance and closed-mode equivalence before measuring.
+Its one-shot timings cannot establish a performance improvement.
+
+Final evidence is local under `smts/programmable_repair_verified_0002`. The full
+bounded acceptance record is in `PROGRAMMABLE_REPAIR_RESTART_PLAN.md`. The focused
+checks passed 41 Java tests, 16 Python tests, 12 generated-network scenarios, all
+nine original cases, and native re-verification of six original-case repairs plus
+three additional fixture repairs. These results apply to the explicit supplied
+domains; they do not infer a RIB or prove unrestricted vendor-policy synthesis.

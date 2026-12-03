@@ -1,6 +1,6 @@
 # Minesweeper programmable repair restart plan
 
-Date: 2026-12-04. Status: native baseline restored; first function-interface increment implemented and verified.
+Date: 2026-12-04. Status: all seven acceptance gates completed for the bounded eBGP repair scope described below. Historical progress notes follow the completion record.
 
 ## Objective
 
@@ -281,7 +281,7 @@ for each prefix. Finite-call congruence within one context does not by itself pr
 one implementation works across every context.
 
 The pre-restart `util_symbolic_contract.py` (preserved in the backup) rejected
-nonzero-arity UFs and non-scalar sorts. It also rejects call observations/activation depending on repair outputs.
+nonzero-arity UFs and non-scalar sorts. It also rejected call observations/activation depending on repair outputs.
 Consequently, UF support is an explicit adapter milestone, not just removal of the
 validation error. Nested function applications and sequential policy updates need
 a dependency-aware treatment or an explicit initial support restriction.
@@ -316,8 +316,9 @@ prefix object; independent results for distinct prefix inputs; independence of
 same-named prefix objects on two devices; equal-set community consistency;
 contradictory accept/reject results for one route object at equal inputs; and
 independence of same-named route objects on two devices. These check the proposed
-SMT representation only. Native-binding equivalence, the complete route-map
-signature, datatype lowering, and Java integration remain acceptance gates.
+SMT representation only. At this early sketch stage, native-binding equivalence, the bounded route-map
+signature, datatype lowering, and Java integration were still acceptance gates;
+the completion record below gives their final validation status.
 
 ## Implementation sequence and acceptance gates
 
@@ -376,14 +377,69 @@ assumptions. It does not infer the correct RIB, extend AS-path length into compl
 AS-path semantics, expand the community universe, or synthesize arbitrary vendor
 configuration syntax. These are separately scoped extensions.
 
-This plan preserves useful prior evidence while restarting the repair implementation.
-The tracked code restarts from the native baseline. The next implementation
-milestone is the three-object interface prototype grounded in that encoding.
-For every validated milestone, explicitly stage maintained source/tests/docs,
-commit, and push to `origin/specloom`; do not stage generated SMT, reports, caches,
-or intermediate outputs. Functional repair implementation has not started yet.
+The tracked code was restarted from the native baseline. Validated milestones
+are committed and pushed to `origin/specloom`, with explicit staging of maintained
+source, tests and documentation. Generated SMT, reports, caches and intermediate
+outputs remain local. The bounded implementation is now complete; broader policy
+semantics and reference repair remain separately scoped work.
 
-## Progress 2026-12-04
+## Completion record 2026-12-04
+
+All seven implementation gates passed for the supported interfaces. The device-local
+registry, direct expression connections, native/open modes, semantic export,
+function-aware projection, shared candidate validation and native configuration
+re-verification are implemented. No duplicate repair input/output/call/invoked
+variables were added. An object contributes its function and one enabled flag.
+
+Evidence:
+
+- 41 focused Java tests and 16 Python semantic tests passed. Java-generated SMT
+  checks cover native equivalence, guards, parent/child modes, current SSA values,
+  import/export preprocessing, determinism and cross-device independence.
+- 12 generated-network scenarios passed, covering each of the three object kinds
+  under single-use, shared-peer, multi-device and multi-prefix requirements.
+- All nine preserved cases were recompiled from their actual configurations,
+  `spec.json` and `route_attributes.json`. Every closed-mode/native XOR was UNSAT.
+  Cases 01–03 and 07–09 have SAT contracts and valid shared candidates. Concrete
+  configurations for these six cases were reparsed and verified with zero repair
+  objects, including native best-route attributes and control/data forwarding.
+- Cases 04–06 have UNSAT shared contracts: identical legitimate object inputs
+  require conflicting results. Their individual requirements are feasible, and
+  native diagnostics identify one broken and two protected uses. No peer identity
+  was added to make this conflict disappear.
+- Three additional multi-prefix fixture candidates were realized and independently
+  checked through fresh native compilation. Candidate checks require feasibility
+  and no bad completion over every supplied external context, not one SAT model.
+- All 165 preserved case files still match the second pre-restart backup byte for
+  byte. Neither the case directory nor generated output files were committed.
+
+The reproducible verification tools and commands are documented in
+[OBJECT_FUNCTION_INTERFACES.md](OBJECT_FUNCTION_INTERFACES.md). Final local artifacts
+are under `smts/programmable_repair_verified_0002`: `object_interfaces`,
+`contracts_final`, `realizations_final`, `preserved_cases`, and `measurements`.
+Each extracted case includes `subspec/functional_subspec.smt2`, its explicit query,
+source hashes, and a validation report. Generated artifacts are intentionally not
+part of source control.
+
+A representative equivalent native/closed comparison measured 18,652 versus
+23,130 exported bytes, 42 versus 43 scalar variables, zero versus one function,
+and 106 top-level conjuncts in each. Construction took approximately 0.0496 versus
+0.0510 seconds; solver checks took 0.00197 versus 0.00161 seconds. These are single
+samples, not evidence of a speedup. Extraction timings are recorded per contract.
+The functional boundary and determinism are the result, not a performance claim.
+
+Support remains bounded: full standalone eBGP encoding, explicit modes and supplied
+RIB/environment assumptions, a fixed community dictionary, and the documented
+route-map observation/result family. Empty community dictionaries for community
+objects and unsupported native statements are rejected. Cisco `continue` lowers
+to a native-unsupported CallStatement; the current-community update check uses a
+supported policy-IR mutation and is labeled accordingly. Configuration realization
+uses checked example templates, not arbitrary vendor policy synthesis. Every
+export requires freshly parsed configuration ASTs because native initialization
+stores context-owned SMT terms in them. Source locations unavailable in the converted
+Graph are null metadata, not guessed names or line numbers.
+
+## Historical progress 2026-12-04
 
 The baseline restart is committed as `86fb72ec81`. The first interface increment
 adds device-local function declarations and a native policy-result binding, with

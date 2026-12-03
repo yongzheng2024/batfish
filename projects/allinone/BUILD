@@ -237,6 +237,7 @@ junit_tests(
             "src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java",
             "src/test/java/org/batfish/minesweeper/smt/ConfigurationObjectEncodingTest.java",
             "src/test/java/org/batfish/minesweeper/smt/ProgrammableObjectSharingTest.java",
+            "src/test/java/org/batfish/minesweeper/smt/RepairCaseEncoder.java",
         ],
     ),
     tags = ["z3"],
@@ -306,4 +307,21 @@ junit_tests(
 pmd_test(
     name = "pmd",
     lib = ":allinone",
+)
+
+# Reproducible small-case driver; uses the same parser setup as encoding tests.
+java_binary(
+    name = "repair_case_encoder",
+    testonly = True,
+    srcs = ["src/test/java/org/batfish/minesweeper/smt/RepairCaseEncoder.java"],
+    main_class = "org.batfish.minesweeper.smt.RepairCaseEncoder",
+    deps = [
+        "//projects/batfish",
+        "//projects/batfish:batfish_testlib",
+        "//projects/batfish-common-protocol:common",
+        "//projects/minesweeper",
+        "@maven//:com_fasterxml_jackson_core_jackson_databind",
+        "@maven//:com_google_guava_guava",
+        "@maven//:junit_junit",
+    ],
 )
