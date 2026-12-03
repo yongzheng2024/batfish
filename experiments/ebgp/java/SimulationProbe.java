@@ -15,6 +15,7 @@ import org.batfish.common.util.BatfishObjectMapper;
 import org.batfish.datamodel.AbstractRoute;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.DataPlane;
+import org.batfish.dataplane.ibdp.RouteMessageObserver;
 import org.batfish.main.Batfish;
 import org.batfish.main.BatfishTestUtils;
 import org.batfish.main.TestrigText;
@@ -66,6 +67,8 @@ public final class SimulationProbe {
         throw new IllegalStateException("Configuration parsing/conversion failed");
       }
       long parsed = System.nanoTime();
+      RouteMessageObserver.start(Integer.getInteger("starloom.trace.limit", 512),
+          System.getProperty("starloom.trace.prefix"));
       var answer = bf.computeDataPlane(bf.getSnapshot());
       DataPlane dp = bf.loadDataPlane(bf.getSnapshot());
       long simulated = System.nanoTime();
@@ -110,11 +113,13 @@ public final class SimulationProbe {
       result.put("prefix_trace_summary", dp.getPrefixTracingInfoSummary());
       result.put("trace_scope", "Native aggregate prefix tracing; not a chronological message trace or a causal proof");
       result.put("iterations", answer);
+      result.put("route_message_observation", RouteMessageObserver.snapshot());
       result.put("parse_seconds", (parsed - started) / 1e9);
       result.put("simulation_seconds", (simulated - parsed) / 1e9);
       Files.writeString(output, BatfishObjectMapper.writePrettyStringRuntimeError(result) + "\n",
           StandardOpenOption.CREATE_NEW);
     } finally {
+      RouteMessageObserver.stop();
       temporary.delete();
     }
   }

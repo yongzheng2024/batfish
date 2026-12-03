@@ -780,6 +780,10 @@ final class BgpRoutingProcess implements RoutingProcess<BgpTopology, BgpRoute<?,
       // consume exported routes
       RouteAdvertisement<Bgpv4Route> remoteRouteAdvert = exportedRoutes.next();
       Bgpv4Route remoteRoute = remoteRouteAdvert.getRoute();
+      String observedAction = remoteRouteAdvert.getReason().name();
+      RouteMessageObserver.record(
+          RouteMessageObserver.Stage.RECEIVE, remoteConfigId.getHostname(), _hostname,
+          _vrfName, null, observedAction, remoteRoute, null);
 
       Bgpv4Route.Builder transformedIncomingRouteBuilder =
           transformBgpRouteOnImport(
@@ -795,6 +799,9 @@ final class BgpRoutingProcess implements RoutingProcess<BgpTopology, BgpRoute<?,
               ourConfigId.getPeerInterface());
       if (transformedIncomingRouteBuilder == null) {
         // Route could not be imported for core protocol reasons
+        RouteMessageObserver.record(
+            RouteMessageObserver.Stage.IMPORT_PROTOCOL_REJECT, remoteConfigId.getHostname(),
+            _hostname, _vrfName, null, observedAction, remoteRoute, null);
         _prefixTracer.filtered(
             remoteRoute.getNetwork(),
             remoteConfigId.getHostname(),
@@ -819,6 +826,9 @@ final class BgpRoutingProcess implements RoutingProcess<BgpTopology, BgpRoute<?,
       }
       if (!acceptIncoming) {
         // Route could not be imported due to routing policy
+        RouteMessageObserver.record(
+            RouteMessageObserver.Stage.IMPORT_POLICY_REJECT, remoteConfigId.getHostname(),
+            _hostname, _vrfName, importPolicyName, observedAction, remoteRoute, null);
         _prefixTracer.filtered(
             remoteRoute.getNetwork(),
             remoteConfigId.getHostname(),
@@ -829,6 +839,10 @@ final class BgpRoutingProcess implements RoutingProcess<BgpTopology, BgpRoute<?,
         continue;
       }
       Bgpv4Route transformedIncomingRoute = transformedIncomingRouteBuilder.build();
+      RouteMessageObserver.record(
+          RouteMessageObserver.Stage.IMPORT_ACCEPT, remoteConfigId.getHostname(),
+          _hostname, _vrfName, importPolicyName, observedAction, remoteRoute,
+          transformedIncomingRoute);
 
       // If new route gets leaked to other VRFs via RibGroup, this VRF should be its
       AnnotatedRoute<AbstractRoute> annotatedTransformedRoute =
@@ -1331,6 +1345,12 @@ final class BgpRoutingProcess implements RoutingProcess<BgpTopology, BgpRoute<?,
 
     if (transformedOutgoingRouteBuilder == null) {
       // This route could not be exported for core bgp protocol reasons
+      if (exportCandidate instanceof Bgpv4Route) {
+        RouteMessageObserver.record(
+            RouteMessageObserver.Stage.EXPORT_PROTOCOL_REJECT, _hostname,
+            remoteConfigId.getHostname(), _vrfName, exportPolicyName, "UNKNOWN",
+            exportCandidate, null);
+      }
       return Optional.empty();
     }
 
@@ -1344,6 +1364,12 @@ final class BgpRoutingProcess implements RoutingProcess<BgpTopology, BgpRoute<?,
 
     if (!shouldExport) {
       // This route could not be exported due to export policy
+      if (exportCandidate instanceof Bgpv4Route) {
+        RouteMessageObserver.record(
+            RouteMessageObserver.Stage.EXPORT_POLICY_REJECT, _hostname,
+            remoteConfigId.getHostname(), _vrfName, exportPolicyName, "UNKNOWN",
+            exportCandidate, null);
+      }
       _prefixTracer.filtered(
           exportCandidate.getNetwork(),
           remoteConfigId.getHostname(),
@@ -1431,6 +1457,10 @@ final class BgpRoutingProcess implements RoutingProcess<BgpTopology, BgpRoute<?,
 
     if (!shouldExport) {
       // This route could not be exported due to export policy
+      RouteMessageObserver.record(
+          RouteMessageObserver.Stage.EXPORT_POLICY_REJECT, _hostname,
+          remoteConfigId.getHostname(), _vrfName, exportPolicyName, "UNKNOWN",
+          exportCandidate.getRoute(), null);
       _prefixTracer.filtered(
           exportCandidate.getNetwork(),
           remoteConfigId.getHostname(),

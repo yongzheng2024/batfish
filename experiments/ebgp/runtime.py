@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pin existing compiled Batfish jars locally; compile only the new observation harness.
+"""Pin existing compiled Batfish jars locally; compile a small engine/probe overlay.
 
 This bootstrap is explicit, independent of the source workspace after copying, and
 does not assert that an arbitrary jar manifest matches a source commit. For fresh
@@ -14,6 +14,8 @@ import shutil
 import subprocess
 
 LAB = Path(__file__).resolve().parent
+ENGINE_SOURCES = [LAB.parents[1] / 'projects/batfish/src/main/java/org/batfish/dataplane/ibdp' / name
+                  for name in ['RouteMessageObserver.java', 'BgpRoutingProcess.java']]
 
 
 def digest(path):
@@ -29,6 +31,9 @@ def classpath(runtime):
     source = LAB / 'java/SimulationProbe.java'
     if digest(source) != record['probe_source_sha256']:
         raise ValueError('Probe source changed; recompile using runtime.py --compile')
+    for path in ENGINE_SOURCES:
+        if digest(path) != record.get('engine_overlay_sources', {}).get(str(path.relative_to(LAB.parents[1]))):
+            raise ValueError('Engine overlay changed; recompile using runtime.py --compile')
     for name, sha in record['classes'].items():
         if digest(runtime / name) != sha:
             raise ValueError(f'Probe class changed: {name}')
@@ -41,10 +46,17 @@ def compile_probe(runtime, record):
     classes.mkdir(exist_ok=True)
     source = LAB / 'java/SimulationProbe.java'
     cp = os.pathsep.join(str(runtime / i['file']) for i in record['jars'])
-    subprocess.run(['javac', '--release', '11', '-cp', cp, '-d', str(classes), str(source)], check=True)
+    subprocess.run(['javac', '--release', '11', '-cp', cp, '-d', str(classes),
+                    *map(str, ENGINE_SOURCES), str(source)], check=True)
     record['probe_source_sha256'] = digest(source)
+    record['engine_overlay_sources'] = {str(p.relative_to(LAB.parents[1])): digest(p) for p in ENGINE_SOURCES}
+    record['engine_overlay_scope'] = 'Two source classes compiled ahead of pinned jars, not a full source rebuild'
     record['classes'] = {str(p.relative_to(runtime)): digest(p) for p in classes.rglob('*.class')}
-    (runtime / 'runtime.json').write_text(json.dumps(record, indent=2) + '\n')
+    encoded = json.dumps(record, indent=2) + '\n'
+    (runtime / 'runtime.json').write_text(encoded)
+    archive = runtime / 'manifests'
+    archive.mkdir(exist_ok=True)
+    (archive / (hashlib.sha256(encoded.encode()).hexdigest()+'.json')).write_text(encoded)
 
 
 def main():

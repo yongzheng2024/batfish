@@ -7,6 +7,7 @@ a candidate configuration directory and intents and does not read those oracles.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -43,7 +44,10 @@ def evaluate(snapshot, spec):
 
 def simulate(configs, output, runtime, cp, timeout):
     output.mkdir(parents=True,exist_ok=False)
-    command=['java','-Xmx2g','-cp',cp,'org.batfish.starloom.SimulationProbe',
+    options=['-Dstarloom.trace.limit='+os.environ.get('STARLOOM_TRACE_LIMIT','512')]
+    if os.environ.get('STARLOOM_TRACE_PREFIX'):
+        options.append('-Dstarloom.trace.prefix='+os.environ['STARLOOM_TRACE_PREFIX'])
+    command=['java','-Xmx2g',*options,'-cp',cp,'org.batfish.starloom.SimulationProbe',
              str(configs.resolve()),str((output/'snapshot.json').resolve())]
     started=time.monotonic()
     with (output/'engine.log').open('w') as log:
@@ -69,6 +73,7 @@ def simulate(configs, output, runtime, cp, timeout):
         'runtime_sha256':hashlib.sha256((runtime/'runtime.json').read_bytes()).hexdigest(),
         'probe_sha256':hashlib.sha256((LAB/'java/SimulationProbe.java').read_bytes()).hexdigest(),
         'process_wall_seconds':elapsed,'timeout_seconds':timeout,
+        'observer_options':options,
         'phase':'fresh full-snapshot native concrete simulation, not incremental configuration repair'})
     return snapshot
 

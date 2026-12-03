@@ -76,7 +76,7 @@ def main():
         configs['n000']=configs['n000'].replace(' network 198.18.0.0 mask 255.255.255.0\n','')
         write_configs(root/'faulty/configs',configs)
         row={'shape':args.shape,'devices':size,'physical_links':len(edges),'prefixes':args.prefixes,
-             'message_count':None,'repair_candidates':None,
+             'message_count_scope':'See per-state message_observation counters','repair_candidates':None,
              'scope':'Fresh full-snapshot simulation baseline; no repair search and no incremental config update'}
         for state in ['reference','faulty']:
             snapshot=simulate(root/state/'configs',root/(state+'-simulation'),args.runtime,cp,args.timeout)
@@ -87,6 +87,8 @@ def main():
                         'dependent_iterations':snapshot['iterations']['dependentRoutesIterations'],
                         'main_rib_route_count':sum(len(x) for x in snapshot['main_ribs'].values()),
                         'sessions':len(snapshot['sessions']),
+                        'message_observation':{k:v for k,v in snapshot.get('route_message_observation',{}).items()
+                                               if k!='samples'},
                         'target_failures':sum(not x['passed'] for x in verdict['intents'] if x['role']=='targets'),
                         'protected_pass':all(x['passed'] for x in verdict['intents'] if x['role']=='protect')}
             write_json(root/(state+'-simulation')/'evaluation.json',verdict)
