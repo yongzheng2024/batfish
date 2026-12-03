@@ -19,22 +19,27 @@ import time
 
 from generate import write_configs, write_json
 from message_guards import Guards, WorkLimit
+from message_paths import Paths, PathMessage
 from message_repair import negotiate
 from predicate_flow import Flow, OutsideModel, parse, require, realize
 from run import simulate, evaluate
 from runtime import LAB, classpath
 
 SOURCE_HASHES = {name: hashlib.sha256((Path(__file__).parent/name).read_bytes()).hexdigest()
-                 for name in ['message_flow.py', 'message_guards.py', 'message_repair.py', 'predicate_flow.py']}
+                 for name in ['message_flow.py', 'message_guards.py', 'message_paths.py', 'message_repair.py', 'predicate_flow.py']}
 
 
 def parse_extended(text):
     """Extend the old fail-closed parser with fixed branch LP/MED actions."""
-    stripped, actions, policy = [], {}, None
+    stripped, actions, policy, relax = [], {}, None, False
     for raw in text.splitlines():
         if raw and not raw.startswith(' ') and not raw.startswith('!'):
             match = re.fullmatch(r'route-map (\S+) (permit|deny) (\d+)', raw)
             policy = (match[1], int(match[3])) if match else None
+        if raw == ' bgp bestpath as-path multipath-relax':
+            require(policy is None and not relax, 'Duplicate or misplaced AS-path comparison setting')
+            relax = True
+            continue
         match = re.fullmatch(r'\s+set (local-preference|metric) (\d+)', raw)
         if match:
             require(policy is not None, 'Unscoped numeric action')
@@ -48,6 +53,7 @@ def parse_extended(text):
     ids = re.findall(r'^ bgp router-id (\S+)$', text, re.M)
     require(len(ids) == 1, 'Require explicit router ID for deterministic tie-breaks')
     router.router_id = int(ipaddress.IPv4Address(ids[0]))
+    router.as_path_relax = relax
     for (name, sequence), values in actions.items():
         router.policies[name][sequence].update(values)
     return router
@@ -67,10 +73,18 @@ class Route:
     via: str = ''
     originator: int = 0
 
+
+@dataclass(frozen=True)
+class RouteShape:
+    attributes: Attributes = Attributes()
+    length: int = 0
+    via: str = ''
+    originator: int = 0
+
     def rank(self):
         # Fixed native engine: weight=0, origin IGP, direct eBGP, no ECMP.
         # BgpRib.comparePreference compares MED across peers in this revision.
-        return (-self.attributes.local_preference, len(self.as_path), self.attributes.metric,
+        return (-self.attributes.local_preference, self.length, self.attributes.metric,
                 self.originator, int(ipaddress.IPv4Address(self.via)) if self.via else 0)
 
 
@@ -78,6 +92,7 @@ class MessageFlow(Flow):
     def __init__(self, configs, *, guard_limit=200000, variant_limit=2048, message_limit=1000000):
         super().__init__(configs, require_tree=False, parser=parse_extended)
         self.terms = Guards(guard_limit)
+        self.paths = Paths(self.terms)
         self.variant_limit, self.message_limit = variant_limit, message_limit
         self.selected, self.received = {}, {}
         self.updates = self.withdrawals = self.max_variants = self.message_changes = 0
@@ -125,33 +140,49 @@ class MessageFlow(Flow):
         self.policy_cache[key] = outcomes
         return outcomes
 
-    def select(self, candidates):
+    def select(self, candidates, node):
         guards, selected, available = self.terms, {}, 1
         self.max_variants = max(self.max_variants, len(candidates))
         if len(candidates) > self.variant_limit:
             raise WorkLimit('candidate route variant budget exhausted')
         previous_rank, tied = None, 0
-        for route, condition in sorted(candidates.items(), key=lambda item: (item[0].rank(), repr(item[0]))):
+        previous_primary, primary_guard, primary_available = None, 0, 1
+        for route, message in sorted(candidates.items(), key=lambda item: (item[0].rank(), repr(item[0]))):
+            condition = message.guard
             rank = route.rank()
+            primary = rank[:3]
+            if primary != previous_primary:
+                previous_primary, primary_guard, primary_available = primary, 0, available
+            elif not self.routers[node].as_path_relax:
+                # This native revision compares distinct exact AS paths as worse
+                # in both directions, retaining an incumbent before router-ID ties.
+                # With unique ASNs, different peers necessarily have different paths.
+                require(guards.combine('and', primary_available, primary_guard, condition) == 0,
+                        'Native EXACT_PATH equal-preference choice depends on incumbent/arrival order; '
+                        'outside current scheduler-independent boundary')
+            primary_guard = guards.combine('or', primary_guard, condition)
             if rank == previous_rank:
                 require(guards.combine('and', tied, condition) == 0, 'Overlapping equal-ranked variants require extra native tie semantics')
                 tied = guards.combine('or', tied, condition)
             else:
                 previous_rank, tied = rank, condition
             winner = guards.combine('and', condition, available)
-            if winner: selected[route] = winner
+            if winner: selected[route] = self.paths.mask(message, winner)
             available = guards.combine('and', available, guards.negate(condition))
         return selected
 
     def send(self, node, other, prefix, selected):
         result, guards = {}, self.terms
         peer = self.graph[node][other]
-        for route, condition in selected.items():
+        for route, received in selected.items():
             self.messages += 1
             if self.messages > self.message_limit:
                 raise WorkLimit('message transfer budget exhausted; convergence not established')
             # Receiver AS-path loop rejection; suppressing that delivery has the same accepted RIB effect.
-            if self.routers[other].asn in route.as_path or other == self.origins[prefix]: continue
+            if other == self.origins[prefix]: continue
+            condition = guards.combine('and', received.guard,
+                                       guards.negate(self.paths.contains(received, self.routers[other].asn)))
+            if not condition: continue
             # Native pre-export resets non-transitive fields and handles send-community BEFORE policy.
             output = Attributes(route.attributes.communities if peer['send'] else frozenset())
             exported = self.policy_variants(node, peer.get('out'), prefix, route.attributes, output)
@@ -160,16 +191,16 @@ class MessageFlow(Flow):
                 for accepted, import_guard in imported.items():
                     guard = guards.combine('and', condition, export_guard, import_guard)
                     if not guard: continue
-                    message = Route(accepted, (self.routers[node].asn,)+route.as_path,
-                                    self.links[other, node], self.routers[node].router_id)
-                    result[message] = guards.combine('or', result.get(message, 0), guard)
+                    shape = RouteShape(accepted, route.length+1, self.links[other, node], self.routers[node].router_id)
+                    message = self.paths.prepend(received, self.routers[node].asn, guard)
+                    result[shape] = self.paths.merge(result.get(shape), message)
         if len(result) > self.variant_limit: raise WorkLimit('outgoing route variant budget exhausted')
         return result
 
     def propagate(self):
         for prefix, origin in sorted(self.origins.items()):
             ribs = {node: {} for node in self.routers}
-            ribs[origin] = {Route(originator=self.routers[origin].router_id): 1}
+            ribs[origin] = {RouteShape(originator=self.routers[origin].router_id): PathMessage(1)}
             adj = {node: {} for node in self.routers}
             queue, queued = deque([origin]), {origin}
             while queue:
@@ -180,21 +211,20 @@ class MessageFlow(Flow):
                     old = adj[other].get(node, {})
                     if message == old: continue
                     self.message_changes += 1
-                    self.withdrawals += sum(self.terms.combine('and', guard, self.terms.negate(message.get(route, 0))) != 0
-                                            for route, guard in old.items())
+                    self.withdrawals += sum(self.paths.withdrawn(previous, message.get(route)) for route, previous in old.items())
                     adj[other][node] = message  # Replace, including withdrawals; never append stale announcements.
                     candidates = {}
                     for incoming in adj[other].values():
-                        for route, guard in incoming.items():
-                            candidates[route] = self.terms.combine('or', candidates.get(route, 0), guard)
-                    selected = self.select(candidates)
+                        for route, received in incoming.items():
+                            candidates[route] = self.paths.merge(candidates.get(route), received)
+                    selected = self.select(candidates, other)
                     if ribs[other] != selected:
                         ribs[other] = selected
                         if other not in queued: queue.append(other); queued.add(other)
             for node in self.routers:
                 self.selected[node, prefix] = ribs[node]
                 self.received[node, prefix] = adj[node]
-                self.routes[node, prefix] = self.terms.combine('or', *ribs[node].values())
+                self.routes[node, prefix] = self.terms.combine('or', *(message.guard for message in ribs[node].values()))
         return self
 
     def obligations(self, spec):
@@ -209,7 +239,7 @@ class MessageFlow(Flow):
                 require('next_hop' not in intent or intent['present'], 'Absent route cannot have a next-hop requirement')
                 term = self.routes[key]
                 if 'next_hop' in intent:
-                    term = self.terms.combine('or', *(guard for route, guard in self.selected[key].items()
+                    term = self.terms.combine('or', *(message.guard for route, message in self.selected[key].items()
                                                     if route.via == intent['next_hop']))
                 rows.append(dict(id=intent['id'], role=role, term=term, desired=intent['present']))
         require(bool(rows), 'No intents')
@@ -217,7 +247,8 @@ class MessageFlow(Flow):
 
     def concrete(self, assignment=None):
         values = self.baseline() if assignment is None else assignment
-        return {key: [route for route, guard in variants.items() if self.terms.value(guard, values)]
+        return {key: [Route(shape.attributes, path, shape.via, shape.originator) for shape, message in variants.items()
+                      if (path := self.paths.concrete(message, values)) is not None]
                 for key, variants in self.selected.items()}
 
 
@@ -260,13 +291,15 @@ def run(args):
                   message_changes=flow.message_changes, conditional_withdrawals=flow.withdrawals,
                   router_updates=flow.updates, max_candidate_variants=flow.max_variants,
                   function_cells=len(flow.cells), guard_nodes=len(flow.terms.nodes),
+                  path_slot_terms=sum(len(slot) for variants in flow.selected.values() for message in variants.values() for slot in message.slots),
                   policy_evaluations=flow.policy_evaluations, source_hashes=SOURCE_HASHES,
                   input_sha256={n: hashlib.sha256(t.encode()).hexdigest() for n, t in configs.items()},
                   intents_sha256=hashlib.sha256(args.intents.read_bytes()).hexdigest(), limits=options,
+                  search_budget=getattr(args, 'search_budget', 20000),
                   model_check_node_prefix_pairs=len(flow.routes))
     write_json(args.output/'model.json', dict(cells=flow.cells, guard_keys=flow.terms.keys,
                guards=flow.terms.nodes, obligations=rows,
-               selected=[dict(node=n, prefix=p, variants=[dict(route=route_record(route), guard=g) for route, g in variants.items()])
+               selected=[dict(node=n, prefix=p, variants=[dict(route=route_record(route), message=asdict(message)) for route, message in variants.items()])
                          for (n, p), variants in flow.selected.items()]))
     cp = classpath(args.runtime.resolve())
     before = simulate(args.configs, args.output/'baseline', args.runtime, cp, args.timeout)

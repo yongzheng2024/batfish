@@ -6,4 +6,6 @@
 
 最新实验：[共享谓词行为与实现反馈](experiments/ebgp/PREDICATE_FLOW.md)。暂时固定 peer、origination 和单一路径，联合成功与失败 intents，探索从共享对象的输入推导部分行为要求。这是受限的 symbolic message 实验，尚非一般的模块化修复方法。
 
+随后扩展：[对象重选与多路径消息](experiments/ebgp/MESSAGE_FLOW.md)。已有回退、局部冲突记忆、相关属性分支、条件 best-path 与 AS-path 投影，继续保留明确的协议与搜索边界。
+
 原有 object module / programmable repair 保留在历史与代码中，作为模块语义和配置实现的参考。它们不自动成为本实验的求解后端。

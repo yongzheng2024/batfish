@@ -1,0 +1,51 @@
+{
+  "scope": "Fixed eBGP structure/origins; correlated community, LP, MED branches; single selected best path",
+  "devices": 3,
+  "prefixes": 3,
+  "intents": 3,
+  "symbolic_seconds": 0.0012484650069382042,
+  "message_transfers": 12,
+  "message_changes": 6,
+  "conditional_withdrawals": 0,
+  "router_updates": 9,
+  "max_candidate_variants": 1,
+  "function_cells": 3,
+  "guard_nodes": 8,
+  "path_slot_terms": 9,
+  "policy_evaluations": 6,
+  "source_hashes": {
+    "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+    "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+    "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+    "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+    "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+  },
+  "input_sha256": {
+    "n000": "b9fa626b57aec890459f3f46895e168483293e2bcdfad481720ae75f42f0b174",
+    "n001": "805ec27bcb46df147af0231a046d8693fcec840900a5853290ca3171ea684513",
+    "n002": "20ddd4cb98f3c9ad3b0303b44e04822ab5ec31f0530e6304d3b9b9c77ac608f3"
+  },
+  "intents_sha256": "8b3a956eecb86c8931c71883ba61168113dc9c31cfcde70c5bebe4e69cac3421",
+  "limits": {
+    "guard_limit": 200000,
+    "variant_limit": 2048,
+    "message_limit": 1000000
+  },
+  "search_budget": 20000,
+  "model_check_node_prefix_pairs": 9,
+  "native_simulations": 1,
+  "initial_failures": 1,
+  "status": "EXHAUSTED_FINITE_CHOICES",
+  "negotiation_seconds": 6.903200119268149e-05,
+  "search": {
+    "work": 11,
+    "components": 1,
+    "decisions_tried": 3,
+    "backtracks": 2,
+    "local_checks": 3,
+    "learned_conflicts": 1,
+    "nogood_hits": 0
+  },
+  "case": "literal-gap",
+  "expected": "EXHAUSTED_FINITE_CHOICES"
+}

@@ -1,0 +1,45 @@
+{
+  "all_passed": false,
+  "intents": [
+    {
+      "id": "path_0",
+      "role": "targets",
+      "passed": false,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.9"
+        ]
+      }
+    },
+    {
+      "id": "delivered_0",
+      "role": "protect",
+      "passed": false,
+      "observed": {
+        "present": false,
+        "next_hops": []
+      }
+    },
+    {
+      "id": "path_1",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.13"
+        ]
+      }
+    },
+    {
+      "id": "delivered_1",
+      "role": "protect",
+      "passed": false,
+      "observed": {
+        "present": false,
+        "next_hops": []
+      }
+    }
+  ]
+}

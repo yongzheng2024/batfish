@@ -1,5 +1,7 @@
 # 共享对象行为：一个可反驳的起点
 
+后续已增加对象重选和多路径/属性分支，见 [MESSAGE_FLOW.md](MESSAGE_FLOW.md)。本文保留第一阶段的实现、反例和限制。
+
 本实验探索：大量失败与成功 intents，能否约束少量共享对象的行为，并让局部配置的表达能力参与跨设备边界选择？暂时固定已有 peer、origination、backing 和路由路径。假设用于缩小问题，不根据注入的故障类型编写修复分支。
 
 `predicate_flow.py` 只读取当前 configs 与 intents。它不读 reference、注入位置、正确 RIB、用户给出的中间合同，也不调用 SMT/CHC/SAT 库。`predicate_experiments.py` 与 `benchmark_predicate_flow.py` 是外部评测生成器，修复程序不导入它们。

@@ -1,0 +1,51 @@
+test_extra_selected_path_is_rejected (test_evaluate.IntentEvaluationTest) ... ok
+test_missing_router_is_error_not_absence (test_evaluate.IntentEvaluationTest) ... ok
+test_negative_intent_checks_exact_prefix (test_evaluate.IntentEvaluationTest) ... ok
+test_protection_failure_rejects_candidate (test_evaluate.IntentEvaluationTest) ... ok
+test_session_requires_both_ebgp_directions (test_evaluate.IntentEvaluationTest) ... ok
+test_wrong_next_hop_is_not_reachability_success (test_evaluate.IntentEvaluationTest) ... ok
+test_candidate_uses_actual_message_value (test_frontier.WitnessCandidateTest) ... ok
+test_missing_community_does_not_invent_value (test_frontier.WitnessCandidateTest) ... ok
+test_multi_entry_object_is_outside_supported_semantics (test_frontier.WitnessCandidateTest) ... ok
+test_unknown_extra_guard_is_not_ignored (test_frontier.WitnessCandidateTest) ... ok
+test_withdrawal_is_not_an_available_route_witness (test_frontier.WitnessCandidateTest) ... ok
+test_boolean_operations_and_restriction_against_truth_table (test_message_flow.GuardTest) ... ok
+test_competing_paths_switch_on_local_preference (test_message_flow.MessageTest) ... ok
+test_default_exact_path_ties_are_not_silently_router_id_ties (test_message_flow.MessageTest) ... ok
+test_export_rejection_does_not_export_the_runner_up (test_message_flow.MessageTest) ... ok
+test_guard_and_message_budgets_fail_closed (test_message_flow.MessageTest) ... ok
+test_independent_objects_are_separate_repair_components (test_message_flow.MessageTest) ... ok
+test_independent_traps_backtrack_without_global_cartesian_search (test_message_flow.MessageTest) ... ok
+test_joint_path_choice_and_downstream_filter (test_message_flow.MessageTest) ... ok
+test_many_diamonds_do_not_enumerate_complete_paths (test_message_flow.MessageTest) ... ok
+test_med_competition_is_modeled (test_message_flow.MessageTest) ... ok
+test_nonmergeable_attributes_exhaust_budget_explicitly (test_message_flow.MessageTest) ... ok
+test_one_selected_route_per_assignment (test_message_flow.MessageTest) ... ok
+test_overwriting_branches_merge_whole_attribute_tuples (test_message_flow.MessageTest) ... ok
+test_path_projection_preserves_conditional_loop_membership (test_message_flow.MessageTest) ... ok
+test_replaced_announcements_withdraw_the_old_selected_route (test_message_flow.MessageTest) ... ok
+test_reselection_repairs_the_old_greedy_trap (test_message_flow.MessageTest) ... ok
+test_search_budget_is_unknown_not_no_solution (test_message_flow.MessageTest) ... ok
+test_separate_inputs_of_one_object_are_one_component (test_message_flow.MessageTest) ... ok
+test_absent_both_peer_objects_still_have_inventory_candidate (test_missing.MissingEvidenceTest) ... ok
+test_configured_but_inactive_backing_is_not_treated_as_active (test_missing.MissingEvidenceTest) ... ok
+test_missing_network_remains_hypothesis_not_creation_instruction (test_missing.MissingEvidenceTest) ... ok
+test_alternative_attribute_outputs_are_not_cartesianized (test_predicate_flow.PredicateFlowTest) ... ok
+test_default_permit_after_deny_means_negative_function_literal (test_predicate_flow.PredicateFlowTest) ... ok
+test_fail_closed_for_semantics_we_do_not_model (test_predicate_flow.PredicateFlowTest) ... ok
+test_fixed_send_community_loss_is_language_failure (test_predicate_flow.PredicateFlowTest) ... ok
+test_greedy_stall_is_not_reported_as_global_impossibility (test_predicate_flow.PredicateFlowTest) ... ok
+test_literal_language_cannot_match_pair_but_reject_either_member (test_predicate_flow.PredicateFlowTest) ... ok
+test_local_implementation_feedback_moves_a_negative_witness (test_predicate_flow.PredicateFlowTest) ... ok
+test_long_chain_keeps_shared_predecessors (test_predicate_flow.PredicateFlowTest) ... ok
+test_negative_already_implied_by_positive_requirements_needs_no_new_choice (test_predicate_flow.PredicateFlowTest) ... ok
+test_prefix_replication_shares_behavior_inputs (test_predicate_flow.PredicateFlowTest) ... ok
+test_protected_negative_has_witness_even_when_already_satisfied (test_predicate_flow.PredicateFlowTest) ... ok
+test_same_input_cannot_mean_two_things (test_predicate_flow.PredicateFlowTest) ... ok
+test_shared_objects_and_hidden_serial_dependencies (test_predicate_flow.PredicateFlowTest) ... ok
+test_uniform_negative_selection_against_exhaustive_small_oracle (test_predicate_flow.PredicateFlowTest) ... ok
+
+----------------------------------------------------------------------
+Ran 46 tests in 0.257s
+
+OK

@@ -1,0 +1,28 @@
+{
+  "status": "IMPLEMENTED",
+  "objects": [
+    {
+      "device": "n001",
+      "kind": "community-list",
+      "name": "CHOOSE",
+      "before": [
+        "ip community-list standard CHOOSE permit 65000:7"
+      ],
+      "after": [
+        "ip community-list standard CHOOSE deny 65000:7"
+      ]
+    },
+    {
+      "device": "n003",
+      "kind": "community-list",
+      "name": "EXIT",
+      "before": [
+        "ip community-list standard EXIT permit 65000:99"
+      ],
+      "after": [
+        "ip community-list standard EXIT permit 65000:30",
+        "ip community-list standard EXIT permit 65000:99"
+      ]
+    }
+  ]
+}

@@ -1,11 +1,12 @@
 import itertools
 import unittest
 
-from message_experiments import diamond, greedy_trap, branches
+from message_experiments import diamond, diamonds, greedy_trap, branches, parallel_traps, suppressed_backup
 from message_flow import MessageFlow
 from message_guards import Guards, WorkLimit
 from message_repair import negotiate
 from predicate_flow import Flow, coordinate, realize
+from predicate_flow import OutsideModel
 
 
 class GuardTest(unittest.TestCase):
@@ -88,6 +89,77 @@ class MessageTest(unittest.TestCase):
         for bits in itertools.product([False, True], repeat=len(keys)):
             selected = flow.concrete(dict(zip(keys, bits)))
             self.assertTrue(all(len(routes) == 1 for routes in selected.values()))
+
+    def test_path_projection_preserves_conditional_loop_membership(self):
+        flow = MessageFlow(diamonds(stages=3, prefixes=1)[0]).propagate()
+        keys = list(flow.cells)
+        self.assertEqual(len(keys), 3)
+        for bits in itertools.product([False, True], repeat=3):
+            assignment = dict(zip(keys, bits))
+            concrete = flow.concrete(assignment)
+            path = concrete['n009', '172.20.0.0/24'][0].as_path
+            expected = []
+            for stage in reversed(range(3)):
+                expected += [64512+3*stage+(1 if bits[stage] else 2), 64512+3*stage]
+            self.assertEqual(path, tuple(expected))
+            for (node, _), variants in flow.selected.items():
+                for shape, message in variants.items():
+                    active = flow.paths.concrete(message, assignment)
+                    if active is None: continue
+                    self.assertEqual(len(active), shape.length)
+                    self.assertNotIn(flow.routers[node].asn, active)
+                    for asn in range(64512, 64522):
+                        self.assertEqual(flow.terms.value(flow.paths.contains(message, asn), assignment), asn in active)
+
+    def test_many_diamonds_do_not_enumerate_complete_paths(self):
+        configs, spec = diamonds(stages=24, prefixes=2)
+        flow, result, _ = self.repair(configs, spec)
+        self.assertLessEqual(flow.max_variants, 3)
+        self.assertLess(flow.messages, 1000)
+        self.assertEqual(result['stats']['components'], 24)
+
+    def test_separate_inputs_of_one_object_are_one_component(self):
+        from types import SimpleNamespace
+        g = Guards()
+        cells = {k: dict(device='n', name='C', input=[tag], native=False)
+                 for k, tag in [('x', '1:1'), ('y', '1:2')]}
+        flow = SimpleNamespace(terms=g, cells=cells)
+        rows = [dict(id=k, term=g.var(k), desired=True) for k in cells]
+        self.assertEqual(negotiate(flow, rows)['stats']['components'], 1)
+
+    def test_guard_and_message_budgets_fail_closed(self):
+        configs, _ = diamond()
+        with self.assertRaises(WorkLimit): MessageFlow(configs, guard_limit=3).propagate()
+        with self.assertRaises(WorkLimit): MessageFlow(configs, message_limit=2).propagate()
+
+    def test_independent_traps_backtrack_without_global_cartesian_search(self):
+        _, result, _ = self.repair(*parallel_traps(16))
+        self.assertEqual(result['stats']['components'], 16)
+        self.assertEqual(result['stats']['backtracks'], 16)
+        self.assertLess(result['stats']['decisions_tried'], 16*10)
+
+    def test_export_rejection_does_not_export_the_runner_up(self):
+        configs, spec = suppressed_backup()
+        # The backup is permitted, but unavailable to export until best-path changes.
+        configs['n003'] = configs['n003'].replace('EXIT permit 65000:99', 'EXIT permit 65000:30')
+        flow = MessageFlow(configs).propagate()
+        self.assertFalse(flow.concrete()['n004', '172.20.0.0/24'])
+        self.assertTrue(flow.concrete()['n004', '172.20.1.0/24'])
+        self.repair(configs, spec)
+
+    def test_joint_path_choice_and_downstream_filter(self):
+        flow, result, _ = self.repair(*suppressed_backup())
+        objects = {flow.cells[key]['device'] for key in result['decisions']}
+        self.assertEqual(objects, {'n001', 'n003'})
+
+    def test_default_exact_path_ties_are_not_silently_router_id_ties(self):
+        configs, _ = diamond()
+        configs['n001'] = (configs['n001'].replace('set local-preference 250', 'set local-preference 150')
+                           .replace('set local-preference 50', 'set local-preference 150')
+                           .replace('set metric 5\n', 'set metric 20\n').replace('set metric 50\n', 'set metric 20\n'))
+        with self.assertRaisesRegex(OutsideModel, 'EXACT_PATH'): MessageFlow(configs).propagate()
+        configs['n003'] = configs['n003'].replace('router bgp 64515\n', 'router bgp 64515\n bgp bestpath as-path multipath-relax\n')
+        self.assertTrue(MessageFlow(configs).propagate().concrete()['n003', '172.20.0.0/24'])
 
     def test_independent_objects_are_separate_repair_components(self):
         # Create independently named filters in one small symbolic input; same object,

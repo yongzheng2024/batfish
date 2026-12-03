@@ -1,0 +1,10 @@
+--- before/n005.cfg
++++ after/n005.cfg
+@@ -17,6 +17,7 @@
+  neighbor 10.80.0.18 remote-as 64515
+  neighbor 10.80.0.18 send-community both
+  neighbor 10.80.0.18 route-map BRANCH out
++ip community-list standard CHOOSE permit 65000:7
+ ip community-list standard CHOOSE permit 65000:99
+ route-map BRANCH permit 10
+  match community CHOOSE

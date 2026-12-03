@@ -1,0 +1,59 @@
+{
+  "scope": "Fixed eBGP structure/origins; correlated community, LP, MED branches; single selected best path",
+  "devices": 6,
+  "prefixes": 16,
+  "intents": 32,
+  "symbolic_seconds": 0.01793933700537309,
+  "message_transfers": 320,
+  "message_changes": 160,
+  "conditional_withdrawals": 32,
+  "router_updates": 128,
+  "max_candidate_variants": 3,
+  "function_cells": 2,
+  "guard_nodes": 6,
+  "path_slot_terms": 256,
+  "policy_evaluations": 20,
+  "source_hashes": {
+    "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+    "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+    "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+    "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+    "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+  },
+  "input_sha256": {
+    "n000": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+    "n001": "5bcdd85d72a570002c48b669cca816fb384ea011f648cc6a1f2e7843e8dd139d",
+    "n002": "5e1828e92ad4802870807bd11a6270de16faf0e288508a13234134b90cc093fd",
+    "n003": "0dc92cf2928990f5acec9424e5a6a283a1dd1e7f0bb609fd02b152b1b2719360",
+    "n004": "5fa2af6ea61a73ac53dd4ac46d9f5307d287730014093a2d3185d73aa4f8b9ed",
+    "n005": "7d07a454ffba55d8321b2a847e2dc2ba2acffe6a7774cfffb788ae8af5454adc"
+  },
+  "intents_sha256": "46b8bbd27a112973ed66c4df95c16b681c1f34c4222803589e81cc858e6aae91",
+  "limits": {
+    "guard_limit": 200000,
+    "variant_limit": 2048,
+    "message_limit": 1000000
+  },
+  "search_budget": 20000,
+  "model_check_node_prefix_pairs": 96,
+  "native_simulations": 2,
+  "initial_failures": 8,
+  "status": "SATISFIED_IN_SNAPSHOT",
+  "negotiation_seconds": 0.00017101599951274693,
+  "search": {
+    "work": 9,
+    "components": 1,
+    "decisions_tried": 2,
+    "backtracks": 0,
+    "local_checks": 2,
+    "learned_conflicts": 0,
+    "nogood_hits": 0
+  },
+  "changed_objects": 1,
+  "baseline_simulation_seconds": 0.397007007,
+  "validation_simulation_seconds": 0.356217802,
+  "baseline_process_wall_seconds": 3.3761275989963906,
+  "validation_process_wall_seconds": 3.5231449479906587,
+  "case": "late-better-path",
+  "expected": "SATISFIED_IN_SNAPSHOT"
+}

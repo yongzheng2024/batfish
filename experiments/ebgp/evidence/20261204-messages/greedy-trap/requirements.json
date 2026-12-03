@@ -1,0 +1,49 @@
+{
+  "status": "FUNCTIONAL_REQUIREMENTS_DERIVED",
+  "decisions": {
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]": true,
+    "[\"n002\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]": true,
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]": true,
+    "[\"n002\",\"community-list\",\"SHARED\",[\"65000:10\"]]": false,
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]": false
+  },
+  "stats": {
+    "work": 22,
+    "components": 1,
+    "decisions_tried": 7,
+    "backtracks": 1,
+    "local_checks": 7,
+    "learned_conflicts": 1,
+    "nogood_hits": 0
+  },
+  "events": [
+    {
+      "kind": "local_implementation_conflict",
+      "object": [
+        "n001",
+        "SHARED"
+      ],
+      "requirements": [
+        [
+          "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]",
+          true
+        ],
+        [
+          "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]",
+          false
+        ],
+        [
+          "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]",
+          false
+        ]
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "p1_at_3"
+      ]
+    }
+  ],
+  "distinct_obligations": 3
+}

@@ -111,3 +111,45 @@ def diamonds(stages=4, prefixes=2):
             spec[role].append(intent(f's{stage}_p{i}', f'n{end:03d}', prefix,
                                      next_hop=addresses[end, left if i%2 == 0 else right]))
     return configs, spec
+
+
+def parallel_traps(count=16):
+    edges, policies, attachments = [], {}, {}
+    for group in range(count):
+        a, b, sink = 3*group+1, 3*group+2, 3*group+3
+        edges += [(0, a), (a, b), (b, sink)]
+        for node, other in [(a, b), (b, sink)]:
+            policies[node] = ['ip community-list standard SHARED permit 65000:30',
+                              'route-map FILTER permit 10', ' match community SHARED']
+            attachments[node, other] = {'out': 'FILTER'}
+        policies[b] += ['ip prefix-list BYPASS seq 10 permit 172.20.2.0/24',
+                        'route-map FILTER permit 5', ' match ip address prefix-list BYPASS']
+    configs, nets, _ = network(edges, 3, policies, attachments)
+    # Replace the fixed source classifier with pair / first / second inputs.
+    text = configs['n000']
+    text = text.replace('route-map TAG permit 10\n match ip address prefix-list G0\n set community 65000:7',
+                        'route-map TAG permit 10\n match ip address prefix-list G0\n set community 65000:20')
+    text = text.replace('set community 65000:8', 'set community 65000:10')
+    text = text.replace('end\n', 'ip prefix-list PAIR seq 10 permit 172.20.0.0/24\nroute-map TAG permit 5\n match ip address prefix-list PAIR\n set community 65000:10 65000:20\nend\n')
+    configs['n000'] = text
+    spec = dict(targets=[], protect=[])
+    for group in range(count):
+        node = f'n{3*group+3:03d}'
+        for p, prefix in enumerate(nets):
+            spec['targets' if p == 0 else 'protect'].append(intent(f'g{group}_p{p}', node, prefix, present=p == 0))
+    return configs, spec
+
+
+def suppressed_backup():
+    configs, spec = diamond(prefixes=2)
+    # Preferred route exists but cannot be exported. Export filtering must NOT
+    # automatically substitute the lower-ranked route from another peer.
+    configs['n001'] = configs['n001'].replace('CHOOSE permit 65000:99', 'CHOOSE permit 65000:7')
+    configs['n003'] = configs['n003'].replace('end\n',
+        'ip community-list standard EXIT permit 65000:99\nroute-map EXIT permit 10\n match community EXIT\nend\n')
+    # Existing n3 -> n4 address from the diamond generator's fifth edge.
+    configs['n003'] = configs['n003'].replace(' neighbor 10.80.0.18 send-community both',
+        ' neighbor 10.80.0.18 send-community both\n neighbor 10.80.0.18 route-map EXIT out')
+    stable = next(i['next_hop'] for i in spec['protect'] if i['id'] == 'path_1')
+    spec['targets'][0]['next_hop'] = stable
+    return configs, spec

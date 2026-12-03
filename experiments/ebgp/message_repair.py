@@ -15,7 +15,7 @@ def negotiate(flow, rows, budget=20000):
     guards = flow.terms
     stats = dict(work=0, components=0, decisions_tried=0, backtracks=0,
                  local_checks=0, learned_conflicts=0, nogood_hits=0)
-    events, nogoods = [], []
+    events, nogoods = [], defaultdict(list)
 
     def tick():
         stats['work'] += 1
@@ -56,17 +56,18 @@ def negotiate(flow, rows, budget=20000):
 
     def allowed(decisions, key):
         tick()
-        for conflict in nogoods:
+        cell = flow.cells[key]
+        obj = cell['device'], cell['name']
+        for conflict in nogoods[obj]:
             if all(decisions.get(k) == v for k, v in conflict):
                 stats['nogood_hits'] += 1
                 return False
-        cell = flow.cells[key]
         stats['local_checks'] += 1
-        conflict = local_literal_conflict(flow, decisions, (cell['device'], cell['name']))
+        conflict = local_literal_conflict(flow, decisions, obj)
         if conflict is None: return True
         core = frozenset([(conflict['positive_cell'], True)] + [(k, False) for k in conflict['negative_cells']])
-        if core not in nogoods:
-            nogoods.append(core); stats['learned_conflicts'] += 1
+        if core not in nogoods[obj]:
+            nogoods[obj].append(core); stats['learned_conflicts'] += 1
             event('local_implementation_conflict', object=[cell['device'], cell['name']],
                   requirements=sorted(core))
         return False

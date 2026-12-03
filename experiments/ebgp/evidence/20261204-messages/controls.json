@@ -1,0 +1,95 @@
+[
+  {
+    "mask": 0,
+    "checked_node_prefix_pairs": 7,
+    "status": "MATCHED_NATIVE",
+    "source_hashes": {
+      "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+      "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+      "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+      "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+      "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+    }
+  },
+  {
+    "mask": 1,
+    "checked_node_prefix_pairs": 7,
+    "status": "MATCHED_NATIVE",
+    "source_hashes": {
+      "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+      "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+      "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+      "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+      "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+    }
+  },
+  {
+    "mask": 2,
+    "checked_node_prefix_pairs": 7,
+    "status": "MATCHED_NATIVE",
+    "source_hashes": {
+      "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+      "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+      "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+      "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+      "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+    }
+  },
+  {
+    "mask": 3,
+    "checked_node_prefix_pairs": 7,
+    "status": "MATCHED_NATIVE",
+    "source_hashes": {
+      "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+      "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+      "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+      "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+      "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+    }
+  },
+  {
+    "case": "nonmergeable-attribute-budget",
+    "status": "UNKNOWN_SIMULATION_BUDGET",
+    "reason": "outgoing route variant budget exhausted",
+    "messages": 63,
+    "guard_nodes": 398,
+    "source_hashes": {
+      "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+      "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+      "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+      "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+      "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+    }
+  },
+  {
+    "case": "default-exact-path-tie",
+    "status": "OUTSIDE_MODEL",
+    "reason": "Native EXACT_PATH equal-preference choice depends on incumbent/arrival order; outside current scheduler-independent boundary"
+  },
+  {
+    "case": "router-id-tie",
+    "status": "MATCHED_NATIVE",
+    "expected_peer": "n002",
+    "checked_node_prefix_pairs": 10,
+    "source_hashes": {
+      "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+      "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+      "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+      "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+      "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+    }
+  },
+  {
+    "case": "length-before-router-id",
+    "status": "MATCHED_NATIVE",
+    "expected_peer": "n001",
+    "checked_node_prefix_pairs": 12,
+    "source_hashes": {
+      "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+      "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+      "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+      "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+      "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+    }
+  }
+]

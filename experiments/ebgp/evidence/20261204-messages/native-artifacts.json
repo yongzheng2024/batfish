@@ -1,0 +1,146 @@
+[
+  {
+    "case": "greedy-trap",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/greedy-trap/result/baseline/snapshot.json",
+    "sha256": "575e1826c566701c74e4a5d9d3a83bbc321dd20ccdb4140268c1f413455e4776"
+  },
+  {
+    "case": "greedy-trap",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/greedy-trap/result/validation/snapshot.json",
+    "sha256": "b119a77d8909677e340adccdab808f7044c0e26d699fde8363fc07ed0100b1de"
+  },
+  {
+    "case": "shared-trap-p96",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/shared-trap-p96/result/baseline/snapshot.json",
+    "sha256": "b97193881f99154b5556fad69ad91df8f629befcf61f572e9c938dc0e6c9afd1"
+  },
+  {
+    "case": "shared-trap-p96",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/shared-trap-p96/result/validation/snapshot.json",
+    "sha256": "a3913bfa3dc0af710847bfa70c4f66ab8e3b6318c73075a8d77beea13e684a4d"
+  },
+  {
+    "case": "parallel-traps-16",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/parallel-traps-16/result/baseline/snapshot.json",
+    "sha256": "c45a9ea2bb14e1b7fe6a095ed162ffbe0d9eff31b8b3b829716504ae2603d7af"
+  },
+  {
+    "case": "parallel-traps-16",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/parallel-traps-16/result/validation/snapshot.json",
+    "sha256": "b20c2cfc73941cb01e2a23fcdb89d3028caa94d6658f4db08d696a50267fe4e3"
+  },
+  {
+    "case": "diamond-lp-p512",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/diamond-lp-p512/result/baseline/snapshot.json",
+    "sha256": "f59a2855e1da18524b5bc4b0eedad8d1b2f7ca6c26e0e99ee51517099c46182e"
+  },
+  {
+    "case": "diamond-lp-p512",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/diamond-lp-p512/result/validation/snapshot.json",
+    "sha256": "2b5f84ad5b3d1f3cf7129737b31cd4524eca8e99fb9515d6812600d92d6f94c2"
+  },
+  {
+    "case": "diamond-med",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/diamond-med/result/baseline/snapshot.json",
+    "sha256": "a510ddbf2af3de86611a0fbb23dbfd1e621bc5e3795a17d59f20eaad4ece87d2"
+  },
+  {
+    "case": "diamond-med",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/diamond-med/result/validation/snapshot.json",
+    "sha256": "3f40dcecb1803b70668358f8de2df754cbf085d596c8334934368fa3bbf9a35a"
+  },
+  {
+    "case": "late-better-path",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/late-better-path/result/baseline/snapshot.json",
+    "sha256": "832aa0e8dc59617dde7b707f5e3cc7da5ad68567f5f8043b60672d44c27379b4"
+  },
+  {
+    "case": "late-better-path",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/late-better-path/result/validation/snapshot.json",
+    "sha256": "048aa0cbd18e8a3756bae4724c61e8801f9342ed202e101ac43c8c96eed740f4"
+  },
+  {
+    "case": "suppressed-backup",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/suppressed-backup/result/baseline/snapshot.json",
+    "sha256": "7cc70ea012241cc63e30882bd935892661678b1282d50b18f296cf801d695e08"
+  },
+  {
+    "case": "suppressed-backup",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/suppressed-backup/result/validation/snapshot.json",
+    "sha256": "d11b5c381de34fc58a054f2d14a4b630a97e8c1bda966bdb1e4899bbd54bd7f8"
+  },
+  {
+    "case": "overwrite-branches-d32",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/overwrite-branches-d32/result/baseline/snapshot.json",
+    "sha256": "cc8649c444508f3abf85c92bcf4d1cf7726fb5e6bf127a05b1dc592cf94dc40f"
+  },
+  {
+    "case": "overwrite-branches-d32",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/overwrite-branches-d32/result/validation/snapshot.json",
+    "sha256": "3e966455c9ecde0eb824b2668864c1784d6aa7993bec2c758484ec05d4889964"
+  },
+  {
+    "case": "serial-diamonds-d24",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/serial-diamonds-d24/result/baseline/snapshot.json",
+    "sha256": "d013589f9e06290233fabc45dad2ce89db9fdbae6c0dd2a4a8ecf8a0f5809506"
+  },
+  {
+    "case": "serial-diamonds-d24",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/serial-diamonds-d24/result/validation/snapshot.json",
+    "sha256": "b2ae00b1c09c8ba581b149f7a0c4cf1e83881c558ec686afd59000bb38b06899"
+  },
+  {
+    "case": "old-tree-p128",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/old-tree-p128/result/baseline/snapshot.json",
+    "sha256": "d86b1760291c4b7e70d044eb1089cbee3a99a9a6097b4ca1e0e43e9e8c0ea356"
+  },
+  {
+    "case": "old-tree-p128",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/old-tree-p128/result/validation/snapshot.json",
+    "sha256": "3cb64619cb0768e155adf96bbe6022d4121fdb557f9a2e9786ba8a1e4018576d"
+  },
+  {
+    "case": "same-input-conflict",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/same-input-conflict/result/baseline/snapshot.json",
+    "sha256": "a5ddc6aec146e91b30b6b217fb6958279e40ca638e7710a8c9c670099643eef2"
+  },
+  {
+    "case": "literal-gap",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/literal-gap/result/baseline/snapshot.json",
+    "sha256": "50dce0e6dfb8e3ee4a74d626cc3c38595247eb61cb53e26fde16a116997a729f"
+  },
+  {
+    "case": "export-generated-community-without-send",
+    "state": "baseline",
+    "path": "experiments/ebgp/runs/messages-strict-suite/export-generated-community-without-send/result/baseline/snapshot.json",
+    "sha256": "e0f7616beac125aa78dcbd24aabda20180903b828099012799162f4ebb7c889a"
+  },
+  {
+    "case": "export-generated-community-without-send",
+    "state": "validation",
+    "path": "experiments/ebgp/runs/messages-strict-suite/export-generated-community-without-send/result/validation/snapshot.json",
+    "sha256": "caebb68d683726df09ae9c952936413b74069f52836144122ec3e513edad3b69"
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "status": "FUNCTIONAL_REQUIREMENTS_DERIVED",
+  "decisions": {
+    "[\"n005\",\"community-list\",\"CHOOSE\",[\"65000:7\"]]": true,
+    "[\"n005\",\"community-list\",\"CHOOSE\",[\"65000:8\"]]": false
+  },
+  "stats": {
+    "work": 9,
+    "components": 1,
+    "decisions_tried": 2,
+    "backtracks": 0,
+    "local_checks": 2,
+    "learned_conflicts": 0,
+    "nogood_hits": 0
+  },
+  "events": [],
+  "distinct_obligations": 3
+}

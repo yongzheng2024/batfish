@@ -1,0 +1,57 @@
+{
+  "scope": "Fixed eBGP structure/origins; correlated community, LP, MED branches; single selected best path",
+  "devices": 4,
+  "prefixes": 3,
+  "intents": 3,
+  "symbolic_seconds": 0.0030615229916293174,
+  "message_transfers": 18,
+  "message_changes": 9,
+  "conditional_withdrawals": 0,
+  "router_updates": 12,
+  "max_candidate_variants": 1,
+  "function_cells": 5,
+  "guard_nodes": 16,
+  "path_slot_terms": 18,
+  "policy_evaluations": 9,
+  "source_hashes": {
+    "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+    "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+    "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+    "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+    "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+  },
+  "input_sha256": {
+    "n000": "b9fa626b57aec890459f3f46895e168483293e2bcdfad481720ae75f42f0b174",
+    "n001": "805ec27bcb46df147af0231a046d8693fcec840900a5853290ca3171ea684513",
+    "n002": "0fe025b6aa84eaef9f6ba827e4f8a85782aa721de0841fed6485f8e25bff1581",
+    "n003": "b3de54a8e86bfc69b67316db266a89b0104c2d8694e0e8e14aa9a60010c0412c"
+  },
+  "intents_sha256": "a31e919ed6dbb667df2e11fcde547d45eeaa45345b06df470b830a7bb415db24",
+  "limits": {
+    "guard_limit": 200000,
+    "variant_limit": 2048,
+    "message_limit": 1000000
+  },
+  "search_budget": 20000,
+  "model_check_node_prefix_pairs": 12,
+  "native_simulations": 2,
+  "initial_failures": 1,
+  "status": "SATISFIED_IN_SNAPSHOT",
+  "negotiation_seconds": 9.044999023899436e-05,
+  "search": {
+    "work": 22,
+    "components": 1,
+    "decisions_tried": 7,
+    "backtracks": 1,
+    "local_checks": 7,
+    "learned_conflicts": 1,
+    "nogood_hits": 0
+  },
+  "changed_objects": 2,
+  "baseline_simulation_seconds": 0.229054597,
+  "validation_simulation_seconds": 0.257741674,
+  "baseline_process_wall_seconds": 2.319017620990053,
+  "validation_process_wall_seconds": 2.369813614990562,
+  "case": "greedy-trap",
+  "expected": "SATISFIED_IN_SNAPSHOT"
+}

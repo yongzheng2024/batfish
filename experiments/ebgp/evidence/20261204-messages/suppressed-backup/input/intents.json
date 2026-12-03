@@ -1,0 +1,36 @@
+{
+  "targets": [
+    {
+      "id": "path_0",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.13"
+    }
+  ],
+  "protect": [
+    {
+      "id": "delivered_0",
+      "node": "n004",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24"
+    },
+    {
+      "id": "path_1",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.13"
+    },
+    {
+      "id": "delivered_1",
+      "node": "n004",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24"
+    }
+  ]
+}

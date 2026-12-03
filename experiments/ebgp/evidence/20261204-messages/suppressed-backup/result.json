@@ -1,0 +1,58 @@
+{
+  "scope": "Fixed eBGP structure/origins; correlated community, LP, MED branches; single selected best path",
+  "devices": 5,
+  "prefixes": 2,
+  "intents": 4,
+  "symbolic_seconds": 0.004434233997017145,
+  "message_transfers": 28,
+  "message_changes": 14,
+  "conditional_withdrawals": 0,
+  "router_updates": 10,
+  "max_candidate_variants": 3,
+  "function_cells": 4,
+  "guard_nodes": 24,
+  "path_slot_terms": 24,
+  "policy_evaluations": 8,
+  "source_hashes": {
+    "message_flow.py": "507372d5a9d51837f5cd85be7ad72eb2412b03943a78d2a8ec50d3c9212d17a2",
+    "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+    "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+    "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+    "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+  },
+  "input_sha256": {
+    "n000": "bf8940435977ccbab2873696a65eecfa18a0e8d9a15d71478174fcc66f6d2039",
+    "n001": "30a9761919b3b2c4c47583ff9405f9fba3a0bc418dbc863fa24564a65259c9b3",
+    "n002": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+    "n003": "e0b04bb00f51b2f17c7156889213bd3963201894510c13826e801f39d36e64dd",
+    "n004": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+  },
+  "intents_sha256": "c7111701552c1c44064f7a2237d930be4ee73595080758c770e6136c86c11fdf",
+  "limits": {
+    "guard_limit": 200000,
+    "variant_limit": 2048,
+    "message_limit": 1000000
+  },
+  "search_budget": 20000,
+  "model_check_node_prefix_pairs": 10,
+  "native_simulations": 2,
+  "initial_failures": 3,
+  "status": "SATISFIED_IN_SNAPSHOT",
+  "negotiation_seconds": 0.00023605499882251024,
+  "search": {
+    "work": 14,
+    "components": 1,
+    "decisions_tried": 3,
+    "backtracks": 0,
+    "local_checks": 3,
+    "learned_conflicts": 0,
+    "nogood_hits": 0
+  },
+  "changed_objects": 2,
+  "baseline_simulation_seconds": 0.292281958,
+  "validation_simulation_seconds": 0.31560674,
+  "baseline_process_wall_seconds": 3.121902371000033,
+  "validation_process_wall_seconds": 3.172468092001509,
+  "case": "suppressed-backup",
+  "expected": "SATISFIED_IN_SNAPSHOT"
+}

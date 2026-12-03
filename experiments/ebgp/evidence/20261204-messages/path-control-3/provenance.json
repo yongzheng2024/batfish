@@ -1,0 +1,19 @@
+{
+  "configs_sha256": {
+    "n000.cfg": "5caa1befcfc9c1e16d6539849b4b436b14b537d9bca499ed8342ab732935f509",
+    "n001.cfg": "1f16d171d8e72001c70c9547bdd89938e03365e9b26c08539a012a97361f7b80",
+    "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+    "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+    "n004.cfg": "e41276766be27e169cd97eade5688f1db7c1519bfeaa0001ce03657d96f795e7",
+    "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+    "n006.cfg": "c1322fc2fa48a036aba988b13a0569447fab17608ae4fd785ddcfd0fca7634d6"
+  },
+  "runtime_sha256": "0854f010c49b950e2e1f7bd516e14f261c4c35e0b243e69ae7174ae626847509",
+  "probe_sha256": "5626dd3be6459f178741c5cfb514d5cc0afde5307944afb1875ad7061ee67293",
+  "process_wall_seconds": 3.328546794000431,
+  "timeout_seconds": 180,
+  "observer_options": [
+    "-Dstarloom.trace.limit=512"
+  ],
+  "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+}

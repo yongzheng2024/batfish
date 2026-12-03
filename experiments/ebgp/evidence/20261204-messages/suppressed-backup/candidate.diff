@@ -1,0 +1,21 @@
+--- before/n001.cfg
++++ after/n001.cfg
+@@ -17,7 +17,7 @@
+  neighbor 10.80.0.10 remote-as 64515
+  neighbor 10.80.0.10 send-community both
+  neighbor 10.80.0.10 route-map BRANCH out
+-ip community-list standard CHOOSE permit 65000:7
++ip community-list standard CHOOSE deny 65000:7
+ route-map BRANCH permit 10
+  match community CHOOSE
+  set community 65000:10
+--- before/n003.cfg
++++ after/n003.cfg
+@@ -23,6 +23,7 @@
+  neighbor 10.80.0.18 remote-as 64516
+  neighbor 10.80.0.18 send-community both
+  neighbor 10.80.0.18 route-map EXIT out
++ip community-list standard EXIT permit 65000:30
+ ip community-list standard EXIT permit 65000:99
+ route-map EXIT permit 10
+  match community EXIT

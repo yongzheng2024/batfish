@@ -1,0 +1,20 @@
+--- before/n001.cfg
++++ after/n001.cfg
+@@ -19,6 +19,7 @@
+  neighbor 10.64.0.6 send-community both
+  neighbor 10.64.0.6 route-map FILTER out
+ !
++ip community-list standard SHARED permit 65000:10
+ ip community-list standard SHARED permit 65000:30
+ route-map FILTER permit 10
+  match community SHARED
+--- before/n002.cfg
++++ after/n002.cfg
+@@ -19,6 +19,7 @@
+  neighbor 10.64.0.10 send-community both
+  neighbor 10.64.0.10 route-map FILTER out
+ !
++ip community-list standard SHARED permit 65000:20
+ ip community-list standard SHARED permit 65000:30
+ route-map FILTER permit 10
+  match community SHARED

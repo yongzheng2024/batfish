@@ -1,0 +1,357 @@
+{
+  "all_passed": true,
+  "intents": [
+    {
+      "id": "path_0",
+      "role": "targets",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.17"
+        ]
+      }
+    },
+    {
+      "id": "path_2",
+      "role": "targets",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.17"
+        ]
+      }
+    },
+    {
+      "id": "path_4",
+      "role": "targets",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.17"
+        ]
+      }
+    },
+    {
+      "id": "path_6",
+      "role": "targets",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.17"
+        ]
+      }
+    },
+    {
+      "id": "path_8",
+      "role": "targets",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.17"
+        ]
+      }
+    },
+    {
+      "id": "path_10",
+      "role": "targets",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.17"
+        ]
+      }
+    },
+    {
+      "id": "path_12",
+      "role": "targets",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.17"
+        ]
+      }
+    },
+    {
+      "id": "path_14",
+      "role": "targets",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.17"
+        ]
+      }
+    },
+    {
+      "id": "delivered_0",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "path_1",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.9"
+        ]
+      }
+    },
+    {
+      "id": "delivered_1",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "delivered_2",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "path_3",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.9"
+        ]
+      }
+    },
+    {
+      "id": "delivered_3",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "delivered_4",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "path_5",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.9"
+        ]
+      }
+    },
+    {
+      "id": "delivered_5",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "delivered_6",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "path_7",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.9"
+        ]
+      }
+    },
+    {
+      "id": "delivered_7",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "delivered_8",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "path_9",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.9"
+        ]
+      }
+    },
+    {
+      "id": "delivered_9",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "delivered_10",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "path_11",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.9"
+        ]
+      }
+    },
+    {
+      "id": "delivered_11",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "delivered_12",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "path_13",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.9"
+        ]
+      }
+    },
+    {
+      "id": "delivered_13",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "delivered_14",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    },
+    {
+      "id": "path_15",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.9"
+        ]
+      }
+    },
+    {
+      "id": "delivered_15",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.80.0.21"
+        ]
+      }
+    }
+  ]
+}

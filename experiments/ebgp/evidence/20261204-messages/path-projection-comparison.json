@@ -1,0 +1,98 @@
+{
+  "baseline_commit": "51ed09e555",
+  "baseline": [
+    {
+      "stages": 2,
+      "devices": 7,
+      "possible_forward_paths": 4,
+      "function_cells": 2,
+      "guard_nodes": 14,
+      "max_candidate_variants": 6,
+      "message_transfers": 30,
+      "seconds": 0.002615413992316462
+    },
+    {
+      "stages": 4,
+      "devices": 13,
+      "possible_forward_paths": 16,
+      "function_cells": 4,
+      "guard_nodes": 123,
+      "max_candidate_variants": 24,
+      "message_transfers": 150,
+      "seconds": 0.004115941992495209
+    },
+    {
+      "stages": 6,
+      "devices": 19,
+      "possible_forward_paths": 64,
+      "function_cells": 6,
+      "guard_nodes": 680,
+      "max_candidate_variants": 96,
+      "message_transfers": 630,
+      "seconds": 0.014440030005061999
+    },
+    {
+      "stages": 8,
+      "devices": 25,
+      "possible_forward_paths": 256,
+      "function_cells": 8,
+      "guard_nodes": 3089,
+      "max_candidate_variants": 384,
+      "message_transfers": 2550,
+      "seconds": 0.04726334399310872
+    }
+  ],
+  "projected": [
+    {
+      "stages": 2,
+      "devices": 7,
+      "possible_forward_paths": 4,
+      "function_cells": 2,
+      "guard_nodes": 10,
+      "max_candidate_variants": 3,
+      "message_transfers": 22,
+      "seconds": 0.002473093001754023
+    },
+    {
+      "stages": 4,
+      "devices": 13,
+      "possible_forward_paths": 16,
+      "function_cells": 4,
+      "guard_nodes": 34,
+      "max_candidate_variants": 3,
+      "message_transfers": 46,
+      "seconds": 0.002936093005700968
+    },
+    {
+      "stages": 6,
+      "devices": 19,
+      "possible_forward_paths": 64,
+      "function_cells": 6,
+      "guard_nodes": 74,
+      "max_candidate_variants": 3,
+      "message_transfers": 70,
+      "seconds": 0.004714700990007259
+    },
+    {
+      "stages": 8,
+      "devices": 25,
+      "possible_forward_paths": 256,
+      "function_cells": 8,
+      "guard_nodes": 130,
+      "max_candidate_variants": 3,
+      "message_transfers": 94,
+      "seconds": 0.0062768070056336
+    },
+    {
+      "stages": 24,
+      "devices": 73,
+      "possible_forward_paths": 16777216,
+      "function_cells": 24,
+      "guard_nodes": 1154,
+      "max_candidate_variants": 3,
+      "message_transfers": 286,
+      "seconds": 0.029952401004265994
+    }
+  ],
+  "scope": "Pure symbolic message simulation; one prefix, controlled serial diamonds; elapsed samples are not a performance claim"
+}

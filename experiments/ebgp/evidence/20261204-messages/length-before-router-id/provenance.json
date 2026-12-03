@@ -1,0 +1,18 @@
+{
+  "configs_sha256": {
+    "n000.cfg": "bf8940435977ccbab2873696a65eecfa18a0e8d9a15d71478174fcc66f6d2039",
+    "n001.cfg": "5bcdd85d72a570002c48b669cca816fb384ea011f648cc6a1f2e7843e8dd139d",
+    "n002.cfg": "5e1828e92ad4802870807bd11a6270de16faf0e288508a13234134b90cc093fd",
+    "n003.cfg": "0dc92cf2928990f5acec9424e5a6a283a1dd1e7f0bb609fd02b152b1b2719360",
+    "n004.cfg": "5fa2af6ea61a73ac53dd4ac46d9f5307d287730014093a2d3185d73aa4f8b9ed",
+    "n005.cfg": "9383db83800af1911a4440dfdab1bcd3e44905ba5bce6bea9e3100b186a5dbab"
+  },
+  "runtime_sha256": "0854f010c49b950e2e1f7bd516e14f261c4c35e0b243e69ae7174ae626847509",
+  "probe_sha256": "5626dd3be6459f178741c5cfb514d5cc0afde5307944afb1875ad7061ee67293",
+  "process_wall_seconds": 3.2722816840105224,
+  "timeout_seconds": 180,
+  "observer_options": [
+    "-Dstarloom.trace.limit=512"
+  ],
+  "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+}

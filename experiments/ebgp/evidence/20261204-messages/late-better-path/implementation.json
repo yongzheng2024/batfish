@@ -1,0 +1,17 @@
+{
+  "status": "IMPLEMENTED",
+  "objects": [
+    {
+      "device": "n005",
+      "kind": "community-list",
+      "name": "CHOOSE",
+      "before": [
+        "ip community-list standard CHOOSE permit 65000:99"
+      ],
+      "after": [
+        "ip community-list standard CHOOSE permit 65000:7",
+        "ip community-list standard CHOOSE permit 65000:99"
+      ]
+    }
+  ]
+}
