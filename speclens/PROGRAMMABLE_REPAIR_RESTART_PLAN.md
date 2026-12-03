@@ -238,8 +238,9 @@ policy behavior. Use the same object declaration across its supported calls and
 symbolic slices within one solver context. Device identity scopes the declaration;
 it is not an extra argument through which one network-wide function dispatches.
 
-Closed mode constrains the object's relevant applications to native behavior.
-Open mode removes the selected implementation constraints while retaining the
+Closed mode evaluates the native implementation at the call; the unused replacement
+function is not constrained to reproduce the native body. Closing modes restores
+native network behavior without extra function-binding equations. Open mode removes the selected implementation constraints while retaining the
 allowed behavior domain. For route-maps, retain prepend-only metric bounds as an
 explicit repair capability, not a general BGP law. For community predicates,
 retain the current empty-set restriction. Bounds apply at valid, relevant uses;
@@ -279,8 +280,8 @@ Do not eliminate F as private state, or independently choose a different functio
 for each prefix. Finite-call congruence within one context does not by itself prove
 one implementation works across every context.
 
-The current `util_symbolic_contract.py` rejects nonzero-arity UFs and non-scalar
-sorts. It also rejects call observations/activation depending on repair outputs.
+The pre-restart `util_symbolic_contract.py` (preserved in the backup) rejected
+nonzero-arity UFs and non-scalar sorts. It also rejects call observations/activation depending on repair outputs.
 Consequently, UF support is an explicit adapter milestone, not just removal of the
 validation error. Nested function applications and sequential policy updates need
 a dependency-aware treatment or an explicit initial support restriction.
@@ -423,3 +424,19 @@ now writes the network formula and structured object/connection metadata, withou
 changing ordinary verification defaults. Its parsed-configuration test passes,
 bringing focused Java coverage to 35 tests. The Graph's missing vendor source-line
 information is represented explicitly, rather than guessed from generated names.
+
+### Function-aware extraction milestone
+
+The export boundary is committed as `8b439817bf`. The new adapter supports Boolean
+predicates, scalar results and the route-map datatype, with same-object congruence,
+dependency-aware finite lowering, exact projection and no-bad-completion checks.
+External context coordinates and network best-route/forwarding views are now
+explicit metadata. Source objects are distinguished from generated protocol
+wrappers, which cannot be opened as repair targets.
+
+Validation passes 41 focused Java tests, 16 Python semantic tests and 12 generated
+network contract scenarios. Shared conflicts remain UNSAT and are diagnosed per
+connection; different devices remain independent. Multi-prefix candidate checks
+use one implementation for the complete supplied domain. A separate native
+configuration realization gate follows; arbitrary vendor policy synthesis is not
+claimed. See OBJECT_FUNCTION_INTERFACES.md for the support boundary and evidence.

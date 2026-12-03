@@ -212,13 +212,51 @@ public final class ConfigurationObjectEncodingTest {
   }
 
   private void verifyProgrammablePredicate(String kind) throws Exception {
+    verifyProgrammablePredicate(kind, false);
+  }
+
+  private void verifyProgrammablePredicate(String kind, boolean multiplePrefixes) throws Exception {
     boolean routeMap = kind.startsWith("route_map");
     String source =
         routeMap
             ? config(kind).replace("route-map IMPORT permit", "route-map IMPORT deny")
             : config(kind).replace("MATCH permit", "MATCH deny");
+    if (multiplePrefixes) {
+      if (kind.equals("prefix_list")) {
+        source =
+            source.replace(
+                "ip prefix-list MATCH deny 203.0.113.0/24",
+                "ip prefix-list MATCH deny 203.0.113.0/24\n"
+                    + "ip prefix-list MATCH permit 198.51.100.0/24\n"
+                    + "ip prefix-list MATCH permit 192.0.2.0/24");
+      } else if (kind.equals("route_map")) {
+        source =
+            source.replace(
+                "route-map IMPORT deny 10\n set local-preference 150",
+                "ip prefix-list BLOCK permit 203.0.113.0/24\n"
+                    + "route-map IMPORT deny 10\n"
+                    + " match ip address prefix-list BLOCK\n"
+                    + "route-map IMPORT permit 20\n"
+                    + " set local-preference 100");
+      } else {
+        source =
+            source
+                .replace(
+                    "route-map IMPORT permit 10",
+                    "ip prefix-list REPAIR permit 203.0.113.0/24\n"
+                        + "ip prefix-list PROTECTED permit 198.51.100.0/24\n"
+                        + "ip prefix-list PROTECTED permit 192.0.2.0/24\n"
+                        + "route-map IMPORT permit 10\n"
+                        + " match ip address prefix-list REPAIR")
+                .replace(
+                    " match community MATCH\n",
+                    " match community MATCH\n"
+                        + "route-map IMPORT permit 20\n"
+                        + " match ip address prefix-list PROTECTED\n");
+      }
+    }
     String objectName = routeMap ? "IMPORT" : "MATCH";
-    String fixture = kind + "_programmable";
+    String fixture = kind + (multiplePrefixes ? "_multi" : "_programmable");
     ConfigurationObjectFunctions.Kind objectKind =
         routeMap
             ? ConfigurationObjectFunctions.Kind.ROUTE_MAP
@@ -236,7 +274,13 @@ public final class ConfigurationObjectEncodingTest {
       Graph graph = new Graph(batfish, batfish.getSnapshot());
       HeaderQuestion question = new HeaderQuestion();
       question.setFullEncoding(true);
-      question.setDstIps(ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
+      question.setDstIps(
+          multiplePrefixes
+              ? ImmutableSet.of(
+                  IpWildcard.parse("203.0.113.0/24"),
+                  IpWildcard.parse("198.51.100.0/24"),
+                  IpWildcard.parse("192.0.2.0/24"))
+              : ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
       Files.createDirectories(Paths.get(System.getenv("SMT_DIRECTORY_PREFIX")));
       Encoder.createOutputDirectory();
       Encoder encoder = new Encoder(graph, question, ImmutableSet.of());
@@ -266,7 +310,10 @@ public final class ConfigurationObjectEncodingTest {
                 call.getInvoked(),
                 ctx.mkEq(input.getPrefixLength(), ctx.mkInt(24)),
                 ctx.mkEq(input.getMetric(), ctx.mkInt(1)),
-                ctx.mkEq(input.getMed(), ctx.mkInt(0)));
+                ctx.mkEq(input.getMed(), ctx.mkInt(0)),
+                ctx.mkEq(
+                    ctx.mkBVAND(input.getDestinationIp(), ctx.mkBV(0xffffff00L, 32)),
+                    ctx.mkBV(0xcb007100L, 32)));
         BoolExpr communities = ctx.mkTrue();
         if (kind.equals("community_list")) {
           int bit =
@@ -647,6 +694,23 @@ public final class ConfigurationObjectEncodingTest {
         java.util.Collections.singletonList(
             new ProgrammableRepair.Target("r0", "route_map", "IMPORT"));
     ProgrammableRepair.export(graph, question, ImmutableSet.of(), targets, output);
+    String wrapper =
+        graph.getConfigurations().get("r0").getRoutingPolicies().keySet().stream()
+            .filter(org.batfish.datamodel.routing_policy.RoutingPolicy::isGenerated)
+            .findFirst()
+            .get();
+    try {
+      ProgrammableRepair.export(
+          graph,
+          question,
+          ImmutableSet.of(),
+          java.util.Collections.singletonList(
+              new ProgrammableRepair.Target("r0", "route_map", wrapper)),
+          _temp.newFolder("generated-wrapper").toPath());
+      org.junit.Assert.fail("Generated protocol wrappers are not source repair objects");
+    } catch (IllegalArgumentException expected) {
+      org.junit.Assert.assertTrue(expected.getMessage().contains("Generated routing wrappers"));
+    }
     String encoding =
         new String(Files.readAllBytes(output.resolve("network.smt2")), StandardCharsets.UTF_8);
     String metadata =
@@ -664,6 +728,232 @@ public final class ConfigurationObjectEncodingTest {
       org.junit.Assert.fail("Export must preserve an existing artifact");
     } catch (IllegalArgumentException expected) {
       org.junit.Assert.assertTrue(expected.getMessage().contains("new repair output"));
+    }
+  }
+
+  @Test
+  public void testMultiPrefixRouteMap() throws Exception {
+    verifyProgrammablePredicate("route_map", true);
+  }
+
+  @Test
+  public void testMultiPrefixPrefixList() throws Exception {
+    verifyProgrammablePredicate("prefix_list", true);
+  }
+
+  @Test
+  public void testMultiPrefixCommunityList() throws Exception {
+    verifyProgrammablePredicate("community_list", true);
+  }
+
+  @Test
+  public void testOpenedRouteMapCannotBypassFailures() throws Exception {
+    Batfish batfish =
+        BatfishTestUtils.getBatfishFromTestrigText(
+            TestrigText.builder()
+                .setConfigurationBytes(
+                    ImmutableMap.of("r0.cfg", config("route_map").getBytes(StandardCharsets.UTF_8)))
+                .build(),
+            _temp);
+    Graph graph = new Graph(batfish, batfish.getSnapshot());
+    HeaderQuestion question = new HeaderQuestion();
+    question.setFullEncoding(true);
+    question.setFailures(1);
+    question.setNodeFailures(1);
+    question.setDstIps(ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
+    Encoder.createOutputDirectory();
+    Encoder encoder = new Encoder(graph, question, ImmutableSet.of());
+    try {
+      BoolExpr enabled =
+          encoder.registerProgrammableObject(
+              new ConfigurationObjectFunctions.ObjectId(
+                  "r0", ConfigurationObjectFunctions.Kind.ROUTE_MAP, "IMPORT"));
+      encoder.computeEncoding();
+      Context ctx = encoder.getCtx();
+      ModuleInvocation call =
+          encoder.getMainSlice().getModuleInvocations().stream()
+              .filter(c -> c.getDirection() == ModuleInvocation.Direction.IMPORT)
+              .findFirst()
+              .get();
+      RouteInterface input = call.getEncoding().getPolicyInput();
+      BoolExpr policyAccepts =
+          encoder.getObjectFunctions().routeMap("r0", "IMPORT", input).getAccepted();
+      for (boolean nodeFailure : new boolean[] {false, true}) {
+        Solver solver = ctx.mkSolver();
+        solver.add(encoder.getSolver().getAssertions());
+        solver.add(
+            enabled,
+            call.getInput().getPermitted(),
+            policyAccepts,
+            ctx.mkEq(input.getPrefixLength(), ctx.mkInt(24)),
+            ctx.mkEq(input.getMetric(), ctx.mkInt(1)),
+            ctx.mkEq(
+                encoder.getSymbolicFailures().getFailedVariable(call.getEdge()),
+                ctx.mkInt(nodeFailure ? 0 : 1)),
+            ctx.mkEq(
+                encoder.getSymbolicFailures().getFailedStartVariable(call.getEdge()),
+                ctx.mkInt(nodeFailure ? 1 : 0)));
+        assertEquals(Status.SATISFIABLE, solver.check());
+        save(
+            "route_map_failures",
+            (nodeFailure ? "node" : "link") + "_feasible.smt2",
+            smt(ctx, ctx.mkAnd(solver.getAssertions())));
+        solver.add(call.getOutput().getPermitted());
+        assertEquals(Status.UNSATISFIABLE, solver.check());
+        save(
+            "route_map_failures",
+            (nodeFailure ? "node" : "link") + "_accepted.smt2",
+            smt(ctx, ctx.mkAnd(solver.getAssertions())));
+      }
+    } finally {
+      encoder._smtWriter.close();
+      encoder.getCtx().close();
+    }
+  }
+
+  private static void findApplications(
+      com.microsoft.z3.Expr expression,
+      com.microsoft.z3.FuncDecl function,
+      java.util.Set<com.microsoft.z3.Expr> seen,
+      java.util.Set<com.microsoft.z3.Expr> result) {
+    if (!seen.add(expression)) {
+      return;
+    }
+    if (expression.getFuncDecl().equals(function)) {
+      result.add(expression);
+    }
+    for (com.microsoft.z3.Expr child : expression.getArgs()) {
+      findApplications(child, function, seen, result);
+    }
+  }
+
+  @Test
+  public void testCommunityFunctionObservesPrecedingSetInPolicyIr() throws Exception {
+    String source = config("community_list");
+    Batfish batfish =
+        BatfishTestUtils.getBatfishFromTestrigText(
+            TestrigText.builder()
+                .setConfigurationBytes(
+                    ImmutableMap.of("r0.cfg", source.getBytes(StandardCharsets.UTF_8)))
+                .build(),
+            _temp);
+    Graph graph = new Graph(batfish, batfish.getSnapshot());
+    // Test the supported VI compiler boundary explicitly. Cisco continue lowers to an
+    // unsupported CallStatement in this native baseline and is tested separately below.
+    org.batfish.datamodel.routing_policy.RoutingPolicy policy =
+        graph.getConfigurations().get("r0").getRoutingPolicies().get("IMPORT");
+    java.util.List<org.batfish.datamodel.routing_policy.statement.Statement> statements =
+        new java.util.ArrayList<>(policy.getStatements());
+    statements.add(
+        0,
+        new org.batfish.datamodel.routing_policy.statement.SetCommunity(
+            new org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet(
+                ImmutableSet.of(
+                    org.batfish.datamodel.bgp.community.StandardCommunity.of(65000, 100)))));
+    policy.setStatements(statements);
+    HeaderQuestion question = new HeaderQuestion();
+    question.setFullEncoding(true);
+    question.setDstIps(ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
+    Encoder.createOutputDirectory();
+    Encoder encoder = new Encoder(graph, question, ImmutableSet.of());
+    try {
+      BoolExpr enabled =
+          encoder.registerProgrammableObject(
+              new ConfigurationObjectFunctions.ObjectId(
+                  "r0", ConfigurationObjectFunctions.Kind.COMMUNITY_LIST, "MATCH"));
+      encoder.computeEncoding();
+      Context ctx = encoder.getCtx();
+      ModuleInvocation call =
+          encoder.getMainSlice().getModuleInvocations().stream()
+              .filter(c -> c.getDirection() == ModuleInvocation.Direction.IMPORT)
+              .findFirst()
+              .get();
+      RouteInterface input = call.getInput();
+      Solver solver = ctx.mkSolver();
+      solver.add(encoder.getSolver().getAssertions());
+      solver.add(
+          enabled,
+          call.getInvoked(),
+          ctx.mkEq(input.getPrefixLength(), ctx.mkInt(24)),
+          ctx.mkEq(input.getCommunities(), ctx.mkBV(0, input.getCommunities().getSortSize())));
+      assertEquals(Status.SATISFIABLE, solver.check());
+      java.util.Set<com.microsoft.z3.Expr> applications = new java.util.LinkedHashSet<>();
+      com.microsoft.z3.FuncDecl function =
+          encoder.getObjectFunctions().getDeclarations().values().iterator().next();
+      for (BoolExpr assertion : encoder.getSolver().getAssertions()) {
+        findApplications(assertion, function, new java.util.HashSet<>(), applications);
+      }
+      org.junit.Assert.assertFalse(applications.isEmpty());
+      int bit =
+          graph.getAllCommunitiesIndex().entrySet().stream()
+              .filter(
+                  e ->
+                      e.getKey().getType() == CommunityVar.Type.EXACT
+                          && e.getKey().getLiteralValue().toString().equals("65000:100"))
+              .findFirst()
+              .get()
+              .getValue();
+      for (com.microsoft.z3.Expr application : applications) {
+        solver.push();
+        solver.add(
+            ctx.mkNot(
+                ctx.mkEq(
+                    application.getArgs()[0],
+                    ctx.mkBV(1L << bit, input.getCommunities().getSortSize()))));
+        assertEquals(Status.UNSATISFIABLE, solver.check());
+        save(
+            "community_list_current_state",
+            "wrong_argument.smt2",
+            smt(ctx, ctx.mkAnd(solver.getAssertions())));
+        solver.pop();
+      }
+      save(
+          "community_list_current_state",
+          "feasible.smt2",
+          smt(ctx, ctx.mkAnd(solver.getAssertions())));
+      save("community_list_current_state", "r0.cfg", source);
+      save(
+          "community_list_current_state",
+          "scope.txt",
+          "Parsed r0.cfg, then prepended SetCommunity(65000:100) to IMPORT's VI statements. This"
+              + " tests the supported compiler IR, not Cisco continue syntax.\n");
+    } finally {
+      encoder._smtWriter.close();
+      encoder.getCtx().close();
+    }
+  }
+
+  @Test
+  public void testCiscoContinueIsExplicitlyUnsupported() throws Exception {
+    String source =
+        config("community_list")
+            .replace(
+                "route-map IMPORT permit 10\n match community MATCH",
+                "route-map IMPORT permit 10\n"
+                    + " set community 65000:100\n"
+                    + " continue 20\n"
+                    + "route-map IMPORT permit 20\n"
+                    + " match community MATCH");
+    Batfish batfish =
+        BatfishTestUtils.getBatfishFromTestrigText(
+            TestrigText.builder()
+                .setConfigurationBytes(
+                    ImmutableMap.of("r0.cfg", source.getBytes(StandardCharsets.UTF_8)))
+                .build(),
+            _temp);
+    HeaderQuestion question = new HeaderQuestion();
+    question.setFullEncoding(true);
+    question.setDstIps(ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
+    Encoder.createOutputDirectory();
+    try {
+      Encoder encoder =
+          new Encoder(new Graph(batfish, batfish.getSnapshot()), question, ImmutableSet.of());
+      encoder._smtWriter.close();
+      encoder.getCtx().close();
+      org.junit.Assert.fail(
+          "Native CallStatement support must be audited before enabling Cisco continue");
+    } catch (org.batfish.common.BatfishException expected) {
+      org.junit.Assert.assertTrue(expected.getMessage().contains("CallStatement"));
     }
   }
 }

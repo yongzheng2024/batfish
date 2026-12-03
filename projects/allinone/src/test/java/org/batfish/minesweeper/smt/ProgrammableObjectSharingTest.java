@@ -165,6 +165,16 @@ public final class ProgrammableObjectSharingTest {
         for (Map.Entry<String, byte[]> entry : configurations.entrySet()) {
           Files.write(output.resolve(entry.getKey()), entry.getValue());
         }
+        Solver network = ctx.mkSolver();
+        network.add(encoder.getSolver().getAssertions());
+        Files.write(
+            output.resolve("network.smt2"),
+            (network + "\n(check-sat)\n").getBytes(StandardCharsets.UTF_8));
+        Files.write(
+            output.resolve("interface.json"),
+            org.batfish.common.util.BatfishObjectMapper.writePrettyStringRuntimeError(
+                    ProgrammableRepair.manifest(encoder, graph))
+                .getBytes(StandardCharsets.UTF_8));
         Solver exporter = ctx.mkSolver();
         exporter.add(solver.getAssertions());
         Files.write(

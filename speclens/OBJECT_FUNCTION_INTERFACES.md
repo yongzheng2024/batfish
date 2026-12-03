@@ -202,3 +202,57 @@ must not infer a source line or object identity from SMT variable suffixes.
 The public API and re-parsed closed export pass a real-configuration Java test;
 there are now 35 focused tests. Modes and requirements remain explicit query
 inputs: exporting an open object is not itself a verified repair.
+
+## Functional subspecifications and candidate checks
+
+The function-aware path is `speclens/utils/functional_subspec.py`, exposed by
+`speclens/tools/extract_functional_subspec.py`. Legacy scalar-only analysis scripts
+are unchanged; function exports must use this adapter.
+
+The adapter lowers finite applications to temporary scalar projection coordinates
+and same-object congruence. Nested applications are processed in dependency order.
+Route results use an acceptance tag and accepted payload; selectors on Reject have
+one shared value per datatype/accessor, not an independent value per call. Forward
+substitution and a constructed finite-table interpretation check both directions
+of the lowering. These temporary coordinates are not added to the network export.
+
+Projection keeps `exists H.B AND NOT exists H.(B AND NOT G)`. Explicit hidden
+SSA definitions are eliminated first, while retained coordinates remain free.
+Positive projection is used only after the quantifier-free certificate
+`positive_projection AND B AND NOT G` is UNSAT. Otherwise both projections are
+computed and their raw/compact XOR checked. SMT round-trips verify binder
+alpha-equivalence or semantic equivalence. Unknown, timeout and incomplete QE are
+errors, never passing results.
+
+A query explicitly selects every mode, its environment domain, retained external
+context variables, and its guarantee. The manifest's `externalContext` identifies
+actual environment records, packet coordinates and failures; output/repair state
+cannot be used to restrict the covered environment. `routing` and `forwarding`
+expose native best routes and control/data forwarding, so guarantees need not be
+limited to individual policy outputs. Generated routing wrappers cannot be selected
+as repair objects; select the source routing policy instead.
+
+Candidate bodies use lexically bound `argument0`, `argument1`, ... and cannot
+capture network state, other unknown functions, quantifiers, unresolved datatype
+selectors or integer division/remainder/modulo operations. One body replaces every
+application of its function. Validation checks a nonempty E, no bad completion,
+and no covered E lacking a feasible native completion. A safety counterexample
+rejects the candidate immediately. This is separate from pointwise contract SAT.
+
+The compiler fixtures now pass 41 focused Java tests. Sixteen Python tests cover
+lowering, projection, nondeterministic hidden state, datatype payloads, name
+collisions, serialization and candidate feasibility. Twelve generated-network
+contract checks cover all three kinds under single-call, shared-peer, different-
+device and multi-prefix scenarios. Their guarantees include native best-route
+attributes and control/data forwarding. The shared-peer contracts are UNSAT;
+separate connection views identify one broken use and two already-correct uses.
+Multi-prefix candidates preserve the two initially correct prefixes while fixing
+the third. These checks use the supplied external route assumptions, not inferred
+RIB contents or an unlimited environment domain.
+
+Cisco `continue` is explicitly unsupported by the native baseline's CallStatement
+handling. A separate policy-IR test prepends SetCommunity to a parsed policy and
+proves that the predicate function observes the updated SSA value. That test does
+not claim vendor `continue` support. Empty community dictionaries, non-eBGP calls,
+unsupported native statements and arbitrary vendor synthesis remain outside the
+initial supported boundary.

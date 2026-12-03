@@ -123,6 +123,15 @@ def check_artifacts(directory, timeout_ms=30000):
         path = directory / "route_map_import_export" / (name + ".smt2")
         if path.exists():
             check(str(path.relative_to(directory)), z3.And(*z3.parse_smt2_file(str(path))), expected)
+    for scenario in ("link", "node"):
+        for suffix, expected in (("feasible", z3.sat), ("accepted", z3.unsat)):
+            path = directory / "route_map_failures" / f"{scenario}_{suffix}.smt2"
+            if path.exists():
+                check(str(path.relative_to(directory)), z3.And(*z3.parse_smt2_file(str(path))), expected)
+    for suffix, expected in (("feasible", z3.sat), ("wrong_argument", z3.unsat)):
+        path = directory / "community_list_current_state" / (suffix + ".smt2")
+        if path.exists():
+            check(str(path.relative_to(directory)), z3.And(*z3.parse_smt2_file(str(path))), expected)
     return {
         "scope": "Native interfaces and available object compiler fixtures; contract extraction is not checked here",
         "z3_version": z3.get_version_string(),

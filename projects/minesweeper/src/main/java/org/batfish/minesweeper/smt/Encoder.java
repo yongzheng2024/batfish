@@ -325,7 +325,15 @@ public class Encoder {
       throw new IllegalStateException(
           "Register objects before encoding a standalone full-encoding problem");
     }
-    Configuration configuration = _graph.getConfigurations().get(id.getDevice());
+    validateProgrammableObject(_graph, id);
+    BoolExpr enabled = getObjectFunctions().request(id);
+    _allVariables.put(enabled.toString(), enabled);
+    return enabled;
+  }
+
+  /** Validate source identity before native ASTs are initialized with context-owned SMT state. */
+  static void validateProgrammableObject(Graph graph, ConfigurationObjectFunctions.ObjectId id) {
+    Configuration configuration = graph.getConfigurations().get(id.getDevice());
     if (configuration == null) {
       throw new IllegalArgumentException("Unknown device: " + id.getDevice());
     }
@@ -338,6 +346,10 @@ public class Encoder {
         exists = configuration.getCommunityLists().containsKey(id.getName());
         break;
       case ROUTE_MAP:
+        if (RoutingPolicy.isGenerated(id.getName())) {
+          throw new IllegalArgumentException(
+              "Generated routing wrappers belong to connections; select a source routing policy");
+        }
         exists = configuration.getRoutingPolicies().containsKey(id.getName());
         break;
       default:
@@ -346,9 +358,6 @@ public class Encoder {
     if (!exists) {
       throw new IllegalArgumentException("Unknown configuration object: " + id.getFunctionName());
     }
-    BoolExpr enabled = getObjectFunctions().request(id);
-    _allVariables.put(enabled.toString(), enabled);
-    return enabled;
   }
 
   private Solver _solver;

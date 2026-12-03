@@ -43,6 +43,9 @@ public final class ProgrammableRepair {
    * Export B and semantic metadata. Modes are deliberately not fixed: the consumer must choose
    * every mode, supply environment assumptions, and state its requirement separately. Uses a fresh
    * context. The question must request full encoding. Existing output files are not overwritten.
+   * Supply freshly parsed configuration ASTs for each export: native initialization stores
+   * context-owned SMT expressions in them. Wrapping previously encoded ASTs in a new Graph is not
+   * sufficient.
    */
   public static void export(
       Graph graph,
@@ -58,14 +61,21 @@ public final class ProgrammableRepair {
         || Files.exists(directory.resolve("interface.json"))) {
       throw new IllegalArgumentException("Choose a new repair output directory");
     }
+    for (Target target : targets) {
+      Encoder.validateProgrammableObject(graph, target._id);
+    }
     Files.createDirectories(directory);
     Encoder.createOutputDirectory();
+    long constructionStarted = System.nanoTime();
     Encoder encoder = new Encoder(graph, question, destinations);
     try {
       for (Target target : targets) {
         encoder.registerProgrammableObject(target._id);
       }
       encoder.computeEncoding();
+      double constructionSeconds = (System.nanoTime() - constructionStarted) / 1e9;
+      Map<String, Object> metadata = manifest(encoder, graph);
+      metadata.put("encodingConstructionSeconds", constructionSeconds);
       Solver exporter = encoder.getCtx().mkSolver();
       exporter.add(encoder.getSolver().getAssertions());
       Files.write(
@@ -73,7 +83,7 @@ public final class ProgrammableRepair {
           (exporter + "\n(check-sat)\n").getBytes(StandardCharsets.UTF_8));
       Files.write(
           directory.resolve("interface.json"),
-          BatfishObjectMapper.writePrettyStringRuntimeError(manifest(encoder, graph))
+          BatfishObjectMapper.writePrettyStringRuntimeError(metadata)
               .getBytes(StandardCharsets.UTF_8));
     } finally {
       encoder._smtWriter.close();
@@ -207,6 +217,91 @@ public final class ProgrammableRepair {
       }
     }
     result.put("connections", connections);
+    // Independent external coordinates are a semantic boundary, not a naming convention.
+    Set<String> external = new LinkedHashSet<>();
+    for (EncoderSlice slice : encoder.getSlices().values()) {
+      SymbolicPacket packet = slice.getSymbolicPacket();
+      for (Expr value :
+          new Expr[] {
+            packet.getDstIp(),
+            packet.getSrcIp(),
+            packet.getDstPort(),
+            packet.getSrcPort(),
+            packet.getIcmpCode(),
+            packet.getIcmpType(),
+            packet.getIpProtocol(),
+            packet.getTcpAck(),
+            packet.getTcpCwr(),
+            packet.getTcpEce(),
+            packet.getTcpFin(),
+            packet.getTcpPsh(),
+            packet.getTcpRst(),
+            packet.getTcpSyn(),
+            packet.getTcpUrg()
+          }) {
+        external.add(value.toString());
+      }
+      for (SymbolicRouteBV route : slice.getLogicalGraph().getEnvironmentVars().values()) {
+        for (Expr value :
+            new Expr[] {
+              route.getPermitted(),
+              route.getPrefixLength(),
+              route.getMetric(),
+              route.getMed(),
+              route.getLocalPref(),
+              route.getAdminDist(),
+              route.getRouterId(),
+              route.getCommunitiesBitVec()
+            }) {
+          if (value != null
+              && !value.isNumeral()
+              && !value.toString().equals("true")
+              && !value.toString().equals("false")) {
+            external.add(value.toString());
+          }
+        }
+      }
+    }
+    SymbolicFailures failures = encoder.getSymbolicFailures();
+    failures.getFailedEdgeLinks().values().forEach(v -> external.add(v.toString()));
+    failures.getFailedNodes().values().forEach(v -> external.add(v.toString()));
+    failures
+        .getFailedInternalLinks()
+        .forEach((router, peer, value) -> external.add(value.toString()));
+    result.put("externalContext", new ArrayList<>(external));
+    List<Object> routing = new ArrayList<>();
+    List<Object> forwarding = new ArrayList<>();
+    for (Map.Entry<String, EncoderSlice> entry : encoder.getSlices().entrySet()) {
+      EncoderSlice slice = entry.getValue();
+      for (Map.Entry<String, SymbolicRouteBV> best :
+          slice.getSymbolicDecisions().getBestNeighbor().entrySet()) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("slice", entry.getKey());
+        row.put("device", best.getKey());
+        row.put(
+            "best",
+            route(new RouteInterface(best.getValue(), slice.getSymbolicPacket().getDstIp())));
+        routing.add(row);
+      }
+      slice
+          .getSymbolicDecisions()
+          .getControlForwarding()
+          .forEach(
+              (device, edge, control) -> {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("slice", entry.getKey());
+                row.put("device", device);
+                row.put("interface", edge.getStart().getName());
+                row.put("control", control.toString());
+                Expr data = slice.getSymbolicDecisions().getDataForwarding().get(device, edge);
+                if (data != null) {
+                  row.put("data", data.toString());
+                }
+                forwarding.add(row);
+              });
+    }
+    result.put("routing", routing);
+    result.put("forwarding", forwarding);
     return result;
   }
 }
