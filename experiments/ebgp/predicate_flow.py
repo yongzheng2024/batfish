@@ -253,8 +253,8 @@ def native_list(lines, communities):
 
 
 class Flow:
-    def __init__(self, configs):
-        self.routers = {name: parse(text) for name, text in configs.items()}
+    def __init__(self, configs, *, require_tree=True, parser=parse):
+        self.routers = {name: parser(text) for name, text in configs.items()}
         require(bool(self.routers), 'No routers')
         require(all(name == router.name for name, router in self.routers.items()), 'Config stem must equal hostname')
         require(len({r.asn for r in self.routers.values()}) == len(self.routers),
@@ -280,7 +280,8 @@ class Flow:
                         and reverse.get('active') and peer['asn'] != router.asn, 'Require established eBGP pairs')
                 require(other not in self.graph[name], 'Parallel sessions unsupported')
                 self.graph[name][other] = peer
-        require(sum(map(len, self.graph.values())) == 2*(len(self.routers)-1), 'Initial model requires a session tree')
+        if require_tree:
+            require(sum(map(len, self.graph.values())) == 2*(len(self.routers)-1), 'Initial model requires a session tree')
         visited, work = set(), [next(iter(self.routers))]
         while work:
             node = work.pop()
