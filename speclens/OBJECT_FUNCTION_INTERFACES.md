@@ -521,3 +521,33 @@ are UNSAT for every case. See `smts/symbolic_connection_review_0002/comparisons`
 raw old/new/native files, diffs, isolated object/connection fragments, and checks;
 `preserved_cases` contains regenerated functional subspecifications. The source
 encoding and the extraction preprocessing are separate artifacts.
+
+### Independent artifact review: configuration bindings in excerpts
+
+Review found a defect in the manually extracted review fragments, not the Java
+network: the old `comparisons/<case>/objects_and_connections.smt2` files omitted
+separate assertions binding `Config_*` symbols. In 02/03 this allowed a closed
+predicate to change the source configuration's deny decision. The complete
+`network.smt2` files include these assertions, so full-network equivalence,
+subspecification, and native-repair checks remain valid.
+
+Use `tools/export_object_review.py` to include object definitions, capabilities,
+connections, and native configuration bindings without simplifying their ASTs:
+
+```sh
+python3 -B speclens/tools/export_object_review.py \
+  path/to/network.smt2 path/to/interface.json path/to/review_fragment.smt2
+```
+
+Corrected excerpts for all nine cases are under
+`smts/symbolic_connection_review_0002/independent_review/<case>/objects_and_connections_with_configuration.smt2`.
+The old excerpts are retained as the reproducer; do not use them to evaluate closed
+configuration behavior. Even corrected excerpts omit other network constraints;
+verification/extraction must still use the complete network.
+
+An explicit 02/03 deny counterexample changes from SAT with the old excerpt to
+UNSAT with the corrected excerpt. The new regression brings Python tests to 25.
+An independent contract check builds expected object outcomes from supplied route
+rows and requirements, rather than projecting the network again. Its XOR with the
+generated functional subspecification is UNSAT for all nine cases. These reference
+contracts and the checks are saved in the same `independent_review` directory.

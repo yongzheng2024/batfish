@@ -5,6 +5,23 @@ from speclens.utils.functional_subspec import extract
 
 
 class NativeObjectsTest(unittest.TestCase):
+    def test_review_fragment_preserves_configuration_bindings(self):
+        from speclens.tools.export_object_review import select_assertions
+        x = z3.Int('input')
+        permit, unrelated = z3.Bools('Config_permit unrelated_network_state')
+        f = z3.Function('ReviewPredicate', z3.IntSort(), z3.BoolSort())
+        body = z3.If(z3.BoolVal(True), permit, z3.BoolVal(False))
+        definition = z3.ForAll([x], f(x) == body)
+        binding = z3.Not(permit)
+        selected = select_assertions([definition, binding, unrelated], [f], [permit])
+        self.assertEqual(len(selected), 2)
+        self.assertTrue(z3.eq(selected[0], definition))
+        self.assertTrue(z3.eq(selected[1], binding))
+        solver = z3.Solver(); solver.add(definition, f(17))
+        self.assertEqual(solver.check(), z3.sat)  # Incomplete excerpt can change configuration.
+        solver.add(*selected)
+        self.assertEqual(solver.check(), z3.unsat)
+
     def problem(self, declarations, constraints, configuration=()):
         # Exercise asserted definitions, including rejection of metadata-only axioms.
         base = z3.And(*constraints)

@@ -661,3 +661,24 @@ and 46 unique AST nodes (previously 50); scalar count remains 45. The complete
 first-encoding file is slightly larger because the native object body is no longer
 simplified. This is intentional evidence of the requested generation boundary,
 not a regression/speedup conclusion from text size.
+
+### Independent review follow-up
+
+Read the generated definitions/connections and independently reconstructed object
+requirements from the supplied input rows. All nine expected contracts match the
+generated functional subspecifications (XOR UNSAT); 04–06 correctly expose equal-input
+conflicting requirements, rather than a per-session repair opportunity.
+
+Found and corrected a review-artifact defect: the manually isolated object excerpts
+omitted separate configuration-constant bindings. Full Java networks include them
+and were unaffected. In 02/03 the old excerpt admits a closed native-deny violation;
+the corrected excerpt makes that query UNSAT. Added `export_object_review.py` and a
+regression test (25 Python tests pass) to preserve configuration bindings and first
+encoding ASTs. No Java semantic changes were needed for this correction.
+
+Corrected excerpts, independent reference contracts, and checks are under
+`smts/symbolic_connection_review_0002/independent_review/<case>`. Retain the previous
+fragments as reproductions, but use the corrected excerpts for module review and
+the full `network.smt2` for verification. Keep this distinction explicit: a module's
+configuration parameters are not free repair choices merely because their bindings
+live outside its function-definition assertion.
