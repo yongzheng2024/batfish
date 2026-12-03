@@ -1,0 +1,22 @@
+[
+  {
+    "name": "shared-object",
+    "status": "STALLED",
+    "validated": true
+  },
+  {
+    "name": "silent-origin",
+    "status": "STALLED",
+    "validated": true
+  },
+  {
+    "name": "missing-peer",
+    "status": "UNSUPPORTED",
+    "validated": true
+  },
+  {
+    "name": "wrong-next-hop",
+    "status": "UNSUPPORTED",
+    "validated": true
+  }
+]

@@ -1,6 +1,6 @@
 # eBGP simulation laboratory
 
-运行真实 Batfish IBDP 的 concrete route-message simulation。当前提供实验基础设施，还没有自动修复算法。
+运行真实 Batfish IBDP 的 concrete route-message simulation。当前有实验基础设施、消息观察、一个受限的自动 community 修复原型和结构缺失检查；一般的模块化修复尚未解决。参见 [探索计划](PLAN.md)、[执行边界](ENGINE_MAP.md) 和 [实验记录](RESULTS.md)。
 
 ## 范围和输入
 
@@ -22,7 +22,7 @@ python3 experiments/ebgp/scale.py --shape chain --sizes 8 16 32 --output experim
 python3 -m unittest discover -s experiments/ebgp -p 'test_*.py'
 ```
 
-也提供 `//experiments/ebgp:simulation_probe` Bazel target。Bootstrap 对 jar 和新 probe 做 SHA256 固定，并不声称旧 jar 与某 source commit 一一对应；只编译 probe 不能替代整个引擎的 source build。`.runtime` 和完整 `runs` 不进入 Git。
+也提供 `//experiments/ebgp:simulation_probe` Bazel target。Bootstrap 对 jar、引擎 overlay 和新 probe 做 SHA256 固定，并不声称旧 jar 与某 source commit 一一对应；编译少量类不能替代整个引擎的 source build。`.runtime` 和完整 `runs` 不进入 Git。
 
 单独验证候选，不读取参考配置：
 
@@ -39,3 +39,33 @@ python3 experiments/ebgp/run.py simulate --configs /path/to/candidate/configs --
 `scale.py` 有 chain、ring、diamonds、mesh，分别拉长依赖、制造环、累积备选路径和增大邻居扇出。每个样本运行 reference 与 missing-origination 两份全新快照，保护其他 prefix。测量 parse、simulation、进程时间和迭代数；这不是增量撤回，也不是修复速度。尚未测量的量必须为 null，不能用迭代数冒充 message count。
 
 Native prefix trace 是聚合摘要，不是按时间排序的消息因果图。当前所有保证仅适用于执行过的具体场景。
+
+## 消息观察和探索原型
+
+Observer 默认最多保留 512 条事件，另外精确计数已插桩的 IPv4 delivery/import outcome。`STARLOOM_TRACE_LIMIT=0` 只计数，`-1` 完全关闭；`STARLOOM_TRACE_PREFIX=192.0.2.0/24` 只限制样本，计数仍覆盖全部 prefix。事件顺序不是分布式因果证明，ACCEPT 也不等于路由被选中。
+
+```sh
+python3 experiments/ebgp/check_observer.py --baseline experiments/ebgp/runs/bootstrap-002 --observed experiments/ebgp/runs/observed-suite-001
+env STARLOOM_TRACE_PREFIX=198.18.0.0/24 STARLOOM_TRACE_LIMIT=4096 python3 experiments/ebgp/barriers.py --devices 64 --barriers 8 --output experiments/ebgp/runs/barriers-new
+python3 experiments/ebgp/frontier.py --configs experiments/ebgp/runs/barriers-new/restored-000/configs --intents experiments/ebgp/runs/barriers-new/intents.json --allow-community-edits --output experiments/ebgp/runs/frontier-new
+python3 experiments/ebgp/frontier_controls.py --output experiments/ebgp/runs/controls-new
+```
+
+`barriers.py` 是知道注入位置的评测；`frontier.py` 只读输入 configs/intents 和其仿真结果。后者用明确的 `--allow-community-edits` 指定可编辑对象类别，最多尝试 `--budget` 个候选。未处理的语法、结构或意图报告 UNSUPPORTED/STALLED；不能解释为无解。它只支持同名文件 stem 与 hostname 一致的本实验配置。
+
+```sh
+python3 experiments/ebgp/inspect_missing.py --configs experiments/ebgp/cases/04_missing_peer/faulty/configs --snapshot experiments/ebgp/runs/observed-suite-001/04_missing_peer/snapshot.json --intents experiments/ebgp/cases/04_missing_peer/intents.json --output /tmp/missing-peer-evidence.json
+```
+
+结构检查仅支持此 lab 的 IOS/default-VRF 子集；它输出对象缺失证据，不会猜测发布权限、Null0 backing 或 policy attachment。
+
+## 从当前源码构建
+
+```sh
+bazelisk build //experiments/ebgp:simulation_probe
+bazelisk test //experiments/ebgp:observer_test
+python3 experiments/ebgp/runtime.py --manifest bazel-bin/experiments/ebgp/simulation_probe.runfiles_manifest --runtime experiments/ebgp/.runtime/fresh-new
+python3 experiments/ebgp/run.py suite --runtime experiments/ebgp/.runtime/fresh-new --output experiments/ebgp/runs/fresh-suite-new
+```
+
+本地已保存一个通过全部案例回归的 `.runtime/fresh`，可显式用 `--runtime experiments/ebgp/.runtime/fresh` 选择。旧 bootstrap runtime 和测量记录保留，各自的 manifest 都记录了使用的产物哈希。

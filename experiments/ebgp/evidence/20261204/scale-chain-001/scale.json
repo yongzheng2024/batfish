@@ -1,0 +1,92 @@
+[
+  {
+    "shape": "chain",
+    "devices": 8,
+    "physical_links": 7,
+    "prefixes": 2,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 0.452884216,
+      "parse_seconds": 3.784683805,
+      "process_wall_seconds": 4.446774419004214,
+      "dependent_iterations": 8,
+      "main_rib_route_count": 44,
+      "sessions": 14,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 0.759245347,
+      "parse_seconds": 3.766539996,
+      "process_wall_seconds": 4.750133570996695,
+      "dependent_iterations": 8,
+      "main_rib_route_count": 37,
+      "sessions": 14,
+      "target_failures": 7,
+      "protected_pass": true
+    },
+    "validated": true
+  },
+  {
+    "shape": "chain",
+    "devices": 16,
+    "physical_links": 15,
+    "prefixes": 2,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 0.842457971,
+      "parse_seconds": 6.565690561,
+      "process_wall_seconds": 7.783962417001021,
+      "dependent_iterations": 16,
+      "main_rib_route_count": 92,
+      "sessions": 30,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 0.88382269,
+      "parse_seconds": 6.771351774,
+      "process_wall_seconds": 8.046532202002709,
+      "dependent_iterations": 16,
+      "main_rib_route_count": 77,
+      "sessions": 30,
+      "target_failures": 15,
+      "protected_pass": true
+    },
+    "validated": true
+  },
+  {
+    "shape": "chain",
+    "devices": 32,
+    "physical_links": 31,
+    "prefixes": 2,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 0.967419774,
+      "parse_seconds": 7.125664593,
+      "process_wall_seconds": 8.494595803000266,
+      "dependent_iterations": 32,
+      "main_rib_route_count": 188,
+      "sessions": 62,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 1.025240274,
+      "parse_seconds": 5.644195446,
+      "process_wall_seconds": 7.0083582420047605,
+      "dependent_iterations": 32,
+      "main_rib_route_count": 157,
+      "sessions": 62,
+      "target_failures": 31,
+      "protected_pass": true
+    },
+    "validated": true
+  }
+]

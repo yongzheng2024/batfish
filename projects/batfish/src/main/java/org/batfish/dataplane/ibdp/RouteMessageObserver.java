@@ -53,8 +53,14 @@ public final class RouteMessageObserver {
   }
 
   public static void record(
-      Stage stage, String source, String target, String vrf, String policy,
-      String action, AbstractRoute input, AbstractRoute output) {
+      Stage stage,
+      String source,
+      String target,
+      String vrf,
+      String policy,
+      String action,
+      AbstractRoute input,
+      AbstractRoute output) {
     RouteMessageObserver observer = _active;
     if (observer != null) {
       observer.observe(stage, source, target, vrf, policy, action, input, output);
@@ -62,8 +68,14 @@ public final class RouteMessageObserver {
   }
 
   private void observe(
-      Stage stage, String source, String target, String vrf, String policy,
-      String action, AbstractRoute input, AbstractRoute output) {
+      Stage stage,
+      String source,
+      String target,
+      String vrf,
+      String policy,
+      String action,
+      AbstractRoute input,
+      AbstractRoute output) {
     _counts.get(stage).increment();
     if (stage == Stage.RECEIVE && !"ADD".equals(action)) {
       _withdrawals.increment();
@@ -100,8 +112,12 @@ public final class RouteMessageObserver {
       Bgpv4Route bgp = (Bgpv4Route) route;
       row.put("as_path", bgp.getAsPath().toString());
       row.put("local_preference", bgp.getLocalPreference());
-      row.put("communities", bgp.getCommunitiesAsSet().stream()
-          .map(Object::toString).sorted().collect(Collectors.toList()));
+      row.put(
+          "communities",
+          bgp.getCommunitiesAsSet().stream()
+              .map(Object::toString)
+              .sorted()
+              .collect(Collectors.toList()));
     }
     return row;
   }
@@ -127,9 +143,12 @@ public final class RouteMessageObserver {
       copy.sort(Comparator.comparingLong(row -> (Long) row.get("sequence")));
       result.put("samples", copy);
     }
-    result.put("scope", "IPv4 delta deliveries and selected import/export outcomes across the whole computeDataPlane call;"
-        + " repeated deliveries count separately; sample sequence is observer order, not distributed causality;"
-        + " export events have action UNKNOWN because transformation has no advertisement reason");
+    result.put(
+        "scope",
+        "IPv4 delta deliveries and selected import/export outcomes across the whole"
+            + " computeDataPlane call; repeated deliveries count separately; sample sequence is"
+            + " observer order, not distributed causality; export events have action UNKNOWN"
+            + " because transformation has no advertisement reason");
     return result;
   }
 }

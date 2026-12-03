@@ -1,0 +1,13 @@
+{
+  "scope": "Router-local structural evidence joined to supplied intents; not complete root-cause analysis",
+  "gaps": [
+    {
+      "kind": "origination_without_active_backing",
+      "device": "isp1",
+      "prefix": "192.0.2.0/24",
+      "configured_static_routes": [],
+      "status": "EVIDENCE_ONLY",
+      "unresolved": "No exact-prefix active main-RIB route. Required forwarding action/ownership is not inferred; do not invent a Null0 route."
+    }
+  ]
+}

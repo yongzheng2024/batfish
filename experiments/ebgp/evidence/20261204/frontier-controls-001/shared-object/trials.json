@@ -1,0 +1,38 @@
+[
+  {
+    "edit": {
+      "node": "n001",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:42",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:42",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n000",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.1",
+        "metric": 0,
+        "as_path": "[64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:42"
+        ]
+      }
+    },
+    "score_before": [
+      0,
+      1
+    ],
+    "score_after": [
+      1,
+      8
+    ],
+    "protected": false,
+    "accepted": false,
+    "simulation_seconds": 0.294371299,
+    "process_wall_seconds": 2.7729212179983733,
+    "messages_received": 15
+  }
+]

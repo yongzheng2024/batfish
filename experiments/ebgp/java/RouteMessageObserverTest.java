@@ -15,13 +15,16 @@ import org.junit.After;
 import org.junit.Test;
 
 public class RouteMessageObserverTest {
-  private static final StaticRoute ROUTE = StaticRoute.builder()
-      .setNetwork(Prefix.parse("192.0.2.0/24")).setAdministrativeCost(1)
-      .setNextHopInterface("Null0").build();
+  private static final StaticRoute ROUTE =
+      StaticRoute.builder()
+          .setNetwork(Prefix.parse("192.0.2.0/24"))
+          .setAdministrativeCost(1)
+          .setNextHopInterface("Null0")
+          .build();
 
   private static void receive(String action) {
-    RouteMessageObserver.record(RouteMessageObserver.Stage.RECEIVE,
-        "a", "b", "default", null, action, ROUTE, null);
+    RouteMessageObserver.record(
+        RouteMessageObserver.Stage.RECEIVE, "a", "b", "default", null, action, ROUTE, null);
   }
 
   @After
@@ -56,11 +59,12 @@ public class RouteMessageObserverTest {
     RouteMessageObserver.start(7, null);
     ExecutorService executor = Executors.newFixedThreadPool(4);
     for (int worker = 0; worker < 4; worker++) {
-      executor.submit(() -> {
-        for (int i = 0; i < 1000; i++) {
-          receive("ADD");
-        }
-      });
+      executor.submit(
+          () -> {
+            for (int i = 0; i < 1000; i++) {
+              receive("ADD");
+            }
+          });
     }
     executor.shutdown();
     assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));

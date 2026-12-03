@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name='org.batfish.starloom.RouteMessageObserverTest' timestamp='2026-12-03T19:29:23.596Z' hostname='localhost' tests='3' failures='0' errors='0' time='0.017' package='' id='0'>
+    <properties />
+    <testcase name='testDisabledAndZeroLimit' classname='org.batfish.starloom.RouteMessageObserverTest' time='0.006' />
+    <testcase name='testConcurrentBoundedSamplingAndExactCounting' classname='org.batfish.starloom.RouteMessageObserverTest' time='0.01' />
+    <testcase name='testPrefixFilterDoesNotFilterGlobalCounters' classname='org.batfish.starloom.RouteMessageObserverTest' time='0.0' />
+    <system-out />
+    <system-err /></testsuite></testsuites>

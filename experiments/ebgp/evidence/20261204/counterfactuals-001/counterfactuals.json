@@ -1,0 +1,370 @@
+[
+  {
+    "experiment": "01_two_object_barriers-remaining-0",
+    "kind": "one fault restored, other remains",
+    "expected_targets_still_fail": true,
+    "protected": true,
+    "validated": true,
+    "evaluation": {
+      "all_passed": false,
+      "intents": [
+        {
+          "id": "p_direct",
+          "role": "targets",
+          "passed": false,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        },
+        {
+          "id": "q_via_r2",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.2.1"
+            ]
+          }
+        },
+        {
+          "id": "customer_q",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "customer_s",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "no_transit_p",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        },
+        {
+          "id": "no_private_129",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "experiment": "01_two_object_barriers-remaining-1",
+    "kind": "one fault restored, other remains",
+    "expected_targets_still_fail": true,
+    "protected": true,
+    "validated": true,
+    "evaluation": {
+      "all_passed": false,
+      "intents": [
+        {
+          "id": "p_direct",
+          "role": "targets",
+          "passed": false,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.2.1"
+            ]
+          }
+        },
+        {
+          "id": "q_via_r2",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.2.1"
+            ]
+          }
+        },
+        {
+          "id": "customer_q",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "customer_s",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "no_transit_p",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        },
+        {
+          "id": "no_private_129",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "experiment": "03_wire_and_consumer-remaining-0",
+    "kind": "one fault restored, other remains",
+    "expected_targets_still_fail": true,
+    "protected": true,
+    "validated": true,
+    "evaluation": {
+      "all_passed": false,
+      "intents": [
+        {
+          "id": "q_via_r2",
+          "role": "targets",
+          "passed": false,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.1.5"
+            ]
+          }
+        },
+        {
+          "id": "p_direct",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.1.5"
+            ]
+          }
+        },
+        {
+          "id": "customer_q",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "customer_s",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "no_transit_p",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        },
+        {
+          "id": "no_private_129",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "experiment": "03_wire_and_consumer-remaining-1",
+    "kind": "one fault restored, other remains",
+    "expected_targets_still_fail": true,
+    "protected": true,
+    "validated": true,
+    "evaluation": {
+      "all_passed": false,
+      "intents": [
+        {
+          "id": "q_via_r2",
+          "role": "targets",
+          "passed": false,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.1.5"
+            ]
+          }
+        },
+        {
+          "id": "p_direct",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.1.5"
+            ]
+          }
+        },
+        {
+          "id": "customer_q",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "customer_s",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "no_transit_p",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        },
+        {
+          "id": "no_private_129",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        }
+      ]
+    }
+  },
+  {
+    "experiment": "alternative_tag_repair",
+    "kind": "manually predeclared implementation, not synthesis",
+    "all_intents_pass": true,
+    "different_community_from_reference": true,
+    "validated": true,
+    "evaluation": {
+      "all_passed": true,
+      "intents": [
+        {
+          "id": "p_direct",
+          "role": "targets",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.1.5"
+            ]
+          }
+        },
+        {
+          "id": "q_via_r2",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.2.1"
+            ]
+          }
+        },
+        {
+          "id": "customer_q",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "customer_s",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": true,
+            "next_hops": [
+              "192.18.3.1"
+            ]
+          }
+        },
+        {
+          "id": "no_transit_p",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        },
+        {
+          "id": "no_private_129",
+          "role": "protect",
+          "passed": true,
+          "observed": {
+            "present": false,
+            "next_hops": []
+          }
+        }
+      ]
+    }
+  }
+]

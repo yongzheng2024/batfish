@@ -1,0 +1,19 @@
+{
+  "scope": "Router-local structural evidence joined to supplied intents; not complete root-cause analysis",
+  "gaps": [
+    {
+      "kind": "static_without_network_statement",
+      "device": "isp1",
+      "prefix": "192.0.2.0/24",
+      "static_routes": [
+        {
+          "prefix": "192.0.2.0/24",
+          "next_hop": "Null0"
+        }
+      ],
+      "active_backing": true,
+      "status": "HYPOTHESIS",
+      "unresolved": "This may be intentional; origination authority and redistribution alternatives must be checked before creating a network object."
+    }
+  ]
+}

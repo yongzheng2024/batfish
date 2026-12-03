@@ -1,0 +1,902 @@
+{
+  "status": "SATISFIED_IN_SNAPSHOT",
+  "candidate_trials": 8,
+  "accepted_edits": [
+    {
+      "node": "n001",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:42",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:42",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n000",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.1",
+        "metric": 0,
+        "as_path": "[64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:42"
+        ]
+      }
+    },
+    {
+      "node": "n008",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1001",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1001",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n007",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.29",
+        "metric": 0,
+        "as_path": "[64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1001",
+          "65000:42"
+        ]
+      }
+    },
+    {
+      "node": "n016",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1008",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1008",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n015",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.61",
+        "metric": 0,
+        "as_path": "[64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1008",
+          "65000:42"
+        ]
+      }
+    },
+    {
+      "node": "n024",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1016",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1016",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n023",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.93",
+        "metric": 0,
+        "as_path": "[64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1016",
+          "65000:42"
+        ]
+      }
+    },
+    {
+      "node": "n032",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1024",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1024",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n031",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.125",
+        "metric": 0,
+        "as_path": "[64543, 64542, 64541, 64540, 64539, 64538, 64537, 64536, 64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1024",
+          "65000:42"
+        ]
+      }
+    },
+    {
+      "node": "n039",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1032",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1032",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n038",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.153",
+        "metric": 0,
+        "as_path": "[64550, 64549, 64548, 64547, 64546, 64545, 64544, 64543, 64542, 64541, 64540, 64539, 64538, 64537, 64536, 64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1032",
+          "65000:42"
+        ]
+      }
+    },
+    {
+      "node": "n047",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1039",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1039",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n046",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.185",
+        "metric": 0,
+        "as_path": "[64558, 64557, 64556, 64555, 64554, 64553, 64552, 64551, 64550, 64549, 64548, 64547, 64546, 64545, 64544, 64543, 64542, 64541, 64540, 64539, 64538, 64537, 64536, 64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1039",
+          "65000:42"
+        ]
+      }
+    },
+    {
+      "node": "n055",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1047",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1047",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n054",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.217",
+        "metric": 0,
+        "as_path": "[64566, 64565, 64564, 64563, 64562, 64561, 64560, 64559, 64558, 64557, 64556, 64555, 64554, 64553, 64552, 64551, 64550, 64549, 64548, 64547, 64546, 64545, 64544, 64543, 64542, 64541, 64540, 64539, 64538, 64537, 64536, 64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1047",
+          "65000:42"
+        ]
+      }
+    }
+  ],
+  "final_score": [
+    1,
+    64
+  ],
+  "evaluation": {
+    "all_passed": true,
+    "intents": [
+      {
+        "id": "p_at_destination",
+        "role": "targets",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.249"
+          ]
+        }
+      },
+      {
+        "id": "q_at_1",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.1"
+          ]
+        }
+      },
+      {
+        "id": "q_at_2",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.5"
+          ]
+        }
+      },
+      {
+        "id": "q_at_3",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.9"
+          ]
+        }
+      },
+      {
+        "id": "q_at_4",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.13"
+          ]
+        }
+      },
+      {
+        "id": "q_at_5",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.17"
+          ]
+        }
+      },
+      {
+        "id": "q_at_6",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.21"
+          ]
+        }
+      },
+      {
+        "id": "q_at_7",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.25"
+          ]
+        }
+      },
+      {
+        "id": "q_at_8",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.29"
+          ]
+        }
+      },
+      {
+        "id": "q_at_9",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.33"
+          ]
+        }
+      },
+      {
+        "id": "q_at_10",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.37"
+          ]
+        }
+      },
+      {
+        "id": "q_at_11",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.41"
+          ]
+        }
+      },
+      {
+        "id": "q_at_12",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.45"
+          ]
+        }
+      },
+      {
+        "id": "q_at_13",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.49"
+          ]
+        }
+      },
+      {
+        "id": "q_at_14",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.53"
+          ]
+        }
+      },
+      {
+        "id": "q_at_15",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.57"
+          ]
+        }
+      },
+      {
+        "id": "q_at_16",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.61"
+          ]
+        }
+      },
+      {
+        "id": "q_at_17",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.65"
+          ]
+        }
+      },
+      {
+        "id": "q_at_18",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.69"
+          ]
+        }
+      },
+      {
+        "id": "q_at_19",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.73"
+          ]
+        }
+      },
+      {
+        "id": "q_at_20",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.77"
+          ]
+        }
+      },
+      {
+        "id": "q_at_21",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.81"
+          ]
+        }
+      },
+      {
+        "id": "q_at_22",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.85"
+          ]
+        }
+      },
+      {
+        "id": "q_at_23",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.89"
+          ]
+        }
+      },
+      {
+        "id": "q_at_24",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.93"
+          ]
+        }
+      },
+      {
+        "id": "q_at_25",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.97"
+          ]
+        }
+      },
+      {
+        "id": "q_at_26",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.101"
+          ]
+        }
+      },
+      {
+        "id": "q_at_27",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.105"
+          ]
+        }
+      },
+      {
+        "id": "q_at_28",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.109"
+          ]
+        }
+      },
+      {
+        "id": "q_at_29",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.113"
+          ]
+        }
+      },
+      {
+        "id": "q_at_30",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.117"
+          ]
+        }
+      },
+      {
+        "id": "q_at_31",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.121"
+          ]
+        }
+      },
+      {
+        "id": "q_at_32",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.125"
+          ]
+        }
+      },
+      {
+        "id": "q_at_33",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.129"
+          ]
+        }
+      },
+      {
+        "id": "q_at_34",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.133"
+          ]
+        }
+      },
+      {
+        "id": "q_at_35",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.137"
+          ]
+        }
+      },
+      {
+        "id": "q_at_36",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.141"
+          ]
+        }
+      },
+      {
+        "id": "q_at_37",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.145"
+          ]
+        }
+      },
+      {
+        "id": "q_at_38",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.149"
+          ]
+        }
+      },
+      {
+        "id": "q_at_39",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.153"
+          ]
+        }
+      },
+      {
+        "id": "q_at_40",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.157"
+          ]
+        }
+      },
+      {
+        "id": "q_at_41",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.161"
+          ]
+        }
+      },
+      {
+        "id": "q_at_42",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.165"
+          ]
+        }
+      },
+      {
+        "id": "q_at_43",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.169"
+          ]
+        }
+      },
+      {
+        "id": "q_at_44",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.173"
+          ]
+        }
+      },
+      {
+        "id": "q_at_45",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.177"
+          ]
+        }
+      },
+      {
+        "id": "q_at_46",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.181"
+          ]
+        }
+      },
+      {
+        "id": "q_at_47",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.185"
+          ]
+        }
+      },
+      {
+        "id": "q_at_48",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.189"
+          ]
+        }
+      },
+      {
+        "id": "q_at_49",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.193"
+          ]
+        }
+      },
+      {
+        "id": "q_at_50",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.197"
+          ]
+        }
+      },
+      {
+        "id": "q_at_51",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.201"
+          ]
+        }
+      },
+      {
+        "id": "q_at_52",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.205"
+          ]
+        }
+      },
+      {
+        "id": "q_at_53",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.209"
+          ]
+        }
+      },
+      {
+        "id": "q_at_54",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.213"
+          ]
+        }
+      },
+      {
+        "id": "q_at_55",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.217"
+          ]
+        }
+      },
+      {
+        "id": "q_at_56",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.221"
+          ]
+        }
+      },
+      {
+        "id": "q_at_57",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.225"
+          ]
+        }
+      },
+      {
+        "id": "q_at_58",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.229"
+          ]
+        }
+      },
+      {
+        "id": "q_at_59",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.233"
+          ]
+        }
+      },
+      {
+        "id": "q_at_60",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.237"
+          ]
+        }
+      },
+      {
+        "id": "q_at_61",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.241"
+          ]
+        }
+      },
+      {
+        "id": "q_at_62",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.245"
+          ]
+        }
+      },
+      {
+        "id": "q_at_63",
+        "role": "protect",
+        "passed": true,
+        "observed": {
+          "present": true,
+          "next_hops": [
+            "10.64.0.249"
+          ]
+        }
+      }
+    ]
+  },
+  "scope": "One concrete environment; global orchestration with native distributed route computation; full restart per candidate",
+  "limitations": [
+    "Observed-message and restricted-syntax candidate generator is incomplete",
+    "Monotone reach-count heuristic can reject necessary intermediate regressions",
+    "No backtracking, structural completion, optimality, or universal assume-guarantee proof",
+    "Shared object changes affect every use; only supplied protected intents are checked",
+    "Sample cap can hide candidates; no candidates does not mean no repair"
+  ]
+}

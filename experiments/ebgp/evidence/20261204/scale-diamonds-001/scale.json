@@ -1,0 +1,92 @@
+[
+  {
+    "shape": "diamonds",
+    "devices": 10,
+    "physical_links": 12,
+    "prefixes": 2,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 0.468217442,
+      "parse_seconds": 3.841054722,
+      "process_wall_seconds": 4.465269431006163,
+      "dependent_iterations": 7,
+      "main_rib_route_count": 68,
+      "sessions": 24,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 0.737314387,
+      "parse_seconds": 4.05420287,
+      "process_wall_seconds": 5.011866230997839,
+      "dependent_iterations": 7,
+      "main_rib_route_count": 59,
+      "sessions": 24,
+      "target_failures": 9,
+      "protected_pass": true
+    },
+    "validated": true
+  },
+  {
+    "shape": "diamonds",
+    "devices": 19,
+    "physical_links": 24,
+    "prefixes": 2,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 0.808622344,
+      "parse_seconds": 7.145217792,
+      "process_wall_seconds": 8.296678274011356,
+      "dependent_iterations": 13,
+      "main_rib_route_count": 134,
+      "sessions": 48,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 0.788659502,
+      "parse_seconds": 6.586127226,
+      "process_wall_seconds": 7.636336751995259,
+      "dependent_iterations": 13,
+      "main_rib_route_count": 116,
+      "sessions": 48,
+      "target_failures": 18,
+      "protected_pass": true
+    },
+    "validated": true
+  },
+  {
+    "shape": "diamonds",
+    "devices": 34,
+    "physical_links": 44,
+    "prefixes": 2,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 0.975277424,
+      "parse_seconds": 7.104170045,
+      "process_wall_seconds": 8.35674854699755,
+      "dependent_iterations": 23,
+      "main_rib_route_count": 244,
+      "sessions": 88,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 1.010996184,
+      "parse_seconds": 5.653905549,
+      "process_wall_seconds": 6.919918448998942,
+      "dependent_iterations": 23,
+      "main_rib_route_count": 211,
+      "sessions": 88,
+      "target_failures": 33,
+      "protected_pass": true
+    },
+    "validated": true
+  }
+]

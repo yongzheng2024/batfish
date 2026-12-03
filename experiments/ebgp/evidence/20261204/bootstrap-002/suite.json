@@ -1,0 +1,1224 @@
+{
+  "scope": "Controlled fixtures, one concrete environment; no repair algorithm or scalability claim",
+  "all_fixtures_validated": true,
+  "cases": [
+    {
+      "case": "01_two_object_barriers",
+      "fixture_validated": true,
+      "reference": {
+        "all_passed": true,
+        "intents": [
+          {
+            "id": "p_direct",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.5"
+              ]
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty": {
+        "all_passed": false,
+        "intents": [
+          {
+            "id": "p_direct",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty_target_failures": [
+        "p_direct"
+      ],
+      "protected_intents_preserved": true,
+      "simulation_seconds": 0.273492559,
+      "process_wall_seconds": 2.6195754270011093,
+      "dependent_iterations": 5
+    },
+    {
+      "case": "02_shared_filter_leak",
+      "fixture_validated": true,
+      "reference": {
+        "all_passed": true,
+        "intents": [
+          {
+            "id": "private_filtered_r3",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "private_filtered_r2",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "p_direct",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.5"
+              ]
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty": {
+        "all_passed": false,
+        "intents": [
+          {
+            "id": "private_filtered_r3",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.2"
+              ]
+            }
+          },
+          {
+            "id": "private_filtered_r2",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.2"
+              ]
+            }
+          },
+          {
+            "id": "p_direct",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.5"
+              ]
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty_target_failures": [
+        "private_filtered_r2",
+        "private_filtered_r3"
+      ],
+      "protected_intents_preserved": true,
+      "simulation_seconds": 0.279699352,
+      "process_wall_seconds": 2.619460462999996,
+      "dependent_iterations": 5
+    },
+    {
+      "case": "03_wire_and_consumer",
+      "fixture_validated": true,
+      "reference": {
+        "all_passed": true,
+        "intents": [
+          {
+            "id": "q_via_r2",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "p_direct",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.5"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty": {
+        "all_passed": false,
+        "intents": [
+          {
+            "id": "q_via_r2",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.5"
+              ]
+            }
+          },
+          {
+            "id": "p_direct",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.5"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty_target_failures": [
+        "q_via_r2"
+      ],
+      "protected_intents_preserved": true,
+      "simulation_seconds": 0.256619918,
+      "process_wall_seconds": 2.6697705020051217,
+      "dependent_iterations": 5
+    },
+    {
+      "case": "04_missing_peer",
+      "fixture_validated": true,
+      "reference": {
+        "all_passed": true,
+        "intents": [
+          {
+            "id": "r1_r2_session",
+            "role": "targets",
+            "passed": true,
+            "observed": true
+          },
+          {
+            "id": "r2_p_direct",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.1"
+              ]
+            }
+          },
+          {
+            "id": "p_direct",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.5"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty": {
+        "all_passed": false,
+        "intents": [
+          {
+            "id": "r1_r2_session",
+            "role": "targets",
+            "passed": false,
+            "observed": false
+          },
+          {
+            "id": "r2_p_direct",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.2"
+              ]
+            }
+          },
+          {
+            "id": "p_direct",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.5"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty_target_failures": [
+        "r1_r2_session",
+        "r2_p_direct"
+      ],
+      "protected_intents_preserved": true,
+      "simulation_seconds": 0.354904012,
+      "process_wall_seconds": 3.122925514995586,
+      "dependent_iterations": 4
+    },
+    {
+      "case": "05_missing_origination",
+      "fixture_validated": true,
+      "reference": {
+        "all_passed": true,
+        "intents": [
+          {
+            "id": "customer_p",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty": {
+        "all_passed": false,
+        "intents": [
+          {
+            "id": "customer_p",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty_target_failures": [
+        "customer_p"
+      ],
+      "protected_intents_preserved": true,
+      "simulation_seconds": 0.32472235,
+      "process_wall_seconds": 3.672428606005269,
+      "dependent_iterations": 5
+    },
+    {
+      "case": "06_missing_backing_route",
+      "fixture_validated": true,
+      "reference": {
+        "all_passed": true,
+        "intents": [
+          {
+            "id": "customer_p",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty": {
+        "all_passed": false,
+        "intents": [
+          {
+            "id": "customer_p",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty_target_failures": [
+        "customer_p"
+      ],
+      "protected_intents_preserved": true,
+      "simulation_seconds": 0.384344621,
+      "process_wall_seconds": 3.622291991006932,
+      "dependent_iterations": 5
+    },
+    {
+      "case": "07_wrong_best_path",
+      "fixture_validated": true,
+      "reference": {
+        "all_passed": true,
+        "intents": [
+          {
+            "id": "p_direct",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.1.5"
+              ]
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty": {
+        "all_passed": false,
+        "intents": [
+          {
+            "id": "p_direct",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "q_via_r2",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.2.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty_target_failures": [
+        "p_direct"
+      ],
+      "protected_intents_preserved": true,
+      "simulation_seconds": 0.442957846,
+      "process_wall_seconds": 3.6765595429897076,
+      "dependent_iterations": 5
+    },
+    {
+      "case": "08_combined_structural_policy",
+      "fixture_validated": true,
+      "reference": {
+        "all_passed": true,
+        "intents": [
+          {
+            "id": "r1_r2_session",
+            "role": "targets",
+            "passed": true,
+            "observed": true
+          },
+          {
+            "id": "customer_p",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "private_filtered_r3",
+            "role": "targets",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty": {
+        "all_passed": false,
+        "intents": [
+          {
+            "id": "r1_r2_session",
+            "role": "targets",
+            "passed": false,
+            "observed": false
+          },
+          {
+            "id": "customer_p",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "private_filtered_r3",
+            "role": "targets",
+            "passed": false,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.2"
+              ]
+            }
+          },
+          {
+            "id": "customer_q",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "customer_s",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": true,
+              "next_hops": [
+                "192.18.3.1"
+              ]
+            }
+          },
+          {
+            "id": "no_transit_p",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          },
+          {
+            "id": "no_private_129",
+            "role": "protect",
+            "passed": true,
+            "observed": {
+              "present": false,
+              "next_hops": []
+            }
+          }
+        ]
+      },
+      "faulty_target_failures": [
+        "customer_p",
+        "private_filtered_r3",
+        "r1_r2_session"
+      ],
+      "protected_intents_preserved": true,
+      "simulation_seconds": 0.375361442,
+      "process_wall_seconds": 3.4753423670044867,
+      "dependent_iterations": 4
+    }
+  ]
+}

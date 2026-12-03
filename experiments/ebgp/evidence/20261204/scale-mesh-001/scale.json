@@ -1,0 +1,92 @@
+[
+  {
+    "shape": "mesh",
+    "devices": 8,
+    "physical_links": 28,
+    "prefixes": 16,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 0.549048211,
+      "parse_seconds": 3.525972169,
+      "process_wall_seconds": 4.302151800002321,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 240,
+      "sessions": 56,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 0.7446795,
+      "parse_seconds": 3.303215898,
+      "process_wall_seconds": 4.310576541989576,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 233,
+      "sessions": 56,
+      "target_failures": 7,
+      "protected_pass": true
+    },
+    "validated": true
+  },
+  {
+    "shape": "mesh",
+    "devices": 16,
+    "physical_links": 120,
+    "prefixes": 16,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 2.033834342,
+      "parse_seconds": 5.187682224,
+      "process_wall_seconds": 7.642402030003723,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 736,
+      "sessions": 240,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 0.998769025,
+      "parse_seconds": 5.858780991,
+      "process_wall_seconds": 7.274783158994978,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 721,
+      "sessions": 240,
+      "target_failures": 15,
+      "protected_pass": true
+    },
+    "validated": true
+  },
+  {
+    "shape": "mesh",
+    "devices": 24,
+    "physical_links": 276,
+    "prefixes": 16,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 1.529468106,
+      "parse_seconds": 7.796725443,
+      "process_wall_seconds": 9.599473731999751,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 1488,
+      "sessions": 552,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 1.200039734,
+      "parse_seconds": 4.088220007,
+      "process_wall_seconds": 5.5526829559967155,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 1465,
+      "sessions": 552,
+      "target_failures": 23,
+      "protected_pass": true
+    },
+    "validated": true
+  }
+]

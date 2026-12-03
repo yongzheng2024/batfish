@@ -1,0 +1,62 @@
+[
+  {
+    "shape": "chain",
+    "devices": 64,
+    "physical_links": 63,
+    "prefixes": 16,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 1.010492215,
+      "parse_seconds": 3.892214103,
+      "process_wall_seconds": 5.2004414170078235,
+      "dependent_iterations": 64,
+      "main_rib_route_count": 1276,
+      "sessions": 126,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 0.89169156,
+      "parse_seconds": 3.870890727,
+      "process_wall_seconds": 5.007714627994574,
+      "dependent_iterations": 64,
+      "main_rib_route_count": 1213,
+      "sessions": 126,
+      "target_failures": 63,
+      "protected_pass": true
+    },
+    "validated": true
+  },
+  {
+    "shape": "chain",
+    "devices": 128,
+    "physical_links": 127,
+    "prefixes": 16,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 2.935217579,
+      "parse_seconds": 7.485562043,
+      "process_wall_seconds": 11.033821222998085,
+      "dependent_iterations": 128,
+      "main_rib_route_count": 2556,
+      "sessions": 254,
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 3.337960973,
+      "parse_seconds": 7.177724642,
+      "process_wall_seconds": 11.075588986990624,
+      "dependent_iterations": 128,
+      "main_rib_route_count": 2429,
+      "sessions": 254,
+      "target_failures": 127,
+      "protected_pass": true
+    },
+    "validated": true
+  }
+]

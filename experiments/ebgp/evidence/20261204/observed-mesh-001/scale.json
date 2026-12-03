@@ -1,0 +1,200 @@
+[
+  {
+    "shape": "mesh",
+    "devices": 8,
+    "physical_links": 28,
+    "prefixes": 16,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 1.253157701,
+      "parse_seconds": 7.761027725,
+      "process_wall_seconds": 9.357861562006292,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 240,
+      "sessions": 56,
+      "message_observation": {
+        "enabled": true,
+        "counts": {
+          "RECEIVE": 896,
+          "IMPORT_PROTOCOL_REJECT": 112,
+          "IMPORT_POLICY_REJECT": 0,
+          "IMPORT_ACCEPT": 784,
+          "EXPORT_PROTOCOL_REJECT": 0,
+          "EXPORT_POLICY_REJECT": 784
+        },
+        "received_withdrawals": 0,
+        "sample_limit": 0,
+        "sample_prefix": null,
+        "eligible_events": 2576,
+        "omitted_events": 2576,
+        "samples": [],
+        "scope": "IPv4 delta deliveries and selected import/export outcomes across the whole computeDataPlane call; repeated deliveries count separately; sample sequence is observer order, not distributed causality; export events have action UNKNOWN because transformation has no advertisement reason"
+      },
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 1.216512813,
+      "parse_seconds": 6.222536546,
+      "process_wall_seconds": 8.048274534987286,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 233,
+      "sessions": 56,
+      "message_observation": {
+        "enabled": true,
+        "counts": {
+          "RECEIVE": 840,
+          "IMPORT_PROTOCOL_REJECT": 105,
+          "IMPORT_POLICY_REJECT": 0,
+          "IMPORT_ACCEPT": 735,
+          "EXPORT_PROTOCOL_REJECT": 0,
+          "EXPORT_POLICY_REJECT": 791
+        },
+        "received_withdrawals": 0,
+        "sample_limit": 0,
+        "sample_prefix": null,
+        "eligible_events": 2471,
+        "omitted_events": 2471,
+        "samples": [],
+        "scope": "IPv4 delta deliveries and selected import/export outcomes across the whole computeDataPlane call; repeated deliveries count separately; sample sequence is observer order, not distributed causality; export events have action UNKNOWN because transformation has no advertisement reason"
+      },
+      "target_failures": 7,
+      "protected_pass": true
+    },
+    "validated": true
+  },
+  {
+    "shape": "mesh",
+    "devices": 16,
+    "physical_links": 120,
+    "prefixes": 16,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 1.750257848,
+      "parse_seconds": 8.56069597,
+      "process_wall_seconds": 10.9367793630081,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 736,
+      "sessions": 240,
+      "message_observation": {
+        "enabled": true,
+        "counts": {
+          "RECEIVE": 3840,
+          "IMPORT_PROTOCOL_REJECT": 240,
+          "IMPORT_POLICY_REJECT": 0,
+          "IMPORT_ACCEPT": 3600,
+          "EXPORT_PROTOCOL_REJECT": 0,
+          "EXPORT_POLICY_REJECT": 7200
+        },
+        "received_withdrawals": 0,
+        "sample_limit": 0,
+        "sample_prefix": null,
+        "eligible_events": 14880,
+        "omitted_events": 14880,
+        "samples": [],
+        "scope": "IPv4 delta deliveries and selected import/export outcomes across the whole computeDataPlane call; repeated deliveries count separately; sample sequence is observer order, not distributed causality; export events have action UNKNOWN because transformation has no advertisement reason"
+      },
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 1.626427852,
+      "parse_seconds": 9.793007365,
+      "process_wall_seconds": 11.843838632994448,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 721,
+      "sessions": 240,
+      "message_observation": {
+        "enabled": true,
+        "counts": {
+          "RECEIVE": 3600,
+          "IMPORT_PROTOCOL_REJECT": 225,
+          "IMPORT_POLICY_REJECT": 0,
+          "IMPORT_ACCEPT": 3375,
+          "EXPORT_PROTOCOL_REJECT": 0,
+          "EXPORT_POLICY_REJECT": 7215
+        },
+        "received_withdrawals": 0,
+        "sample_limit": 0,
+        "sample_prefix": null,
+        "eligible_events": 14415,
+        "omitted_events": 14415,
+        "samples": [],
+        "scope": "IPv4 delta deliveries and selected import/export outcomes across the whole computeDataPlane call; repeated deliveries count separately; sample sequence is observer order, not distributed causality; export events have action UNKNOWN because transformation has no advertisement reason"
+      },
+      "target_failures": 15,
+      "protected_pass": true
+    },
+    "validated": true
+  },
+  {
+    "shape": "mesh",
+    "devices": 24,
+    "physical_links": 276,
+    "prefixes": 16,
+    "message_count": null,
+    "repair_candidates": null,
+    "scope": "Fresh full-snapshot simulation baseline; no repair search and no incremental config update",
+    "reference": {
+      "simulation_seconds": 3.029571894,
+      "parse_seconds": 8.42774537,
+      "process_wall_seconds": 12.007922089003841,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 1488,
+      "sessions": 552,
+      "message_observation": {
+        "enabled": true,
+        "counts": {
+          "RECEIVE": 8832,
+          "IMPORT_PROTOCOL_REJECT": 368,
+          "IMPORT_POLICY_REJECT": 0,
+          "IMPORT_ACCEPT": 8464,
+          "EXPORT_PROTOCOL_REJECT": 0,
+          "EXPORT_POLICY_REJECT": 25392
+        },
+        "received_withdrawals": 0,
+        "sample_limit": 0,
+        "sample_prefix": null,
+        "eligible_events": 43056,
+        "omitted_events": 43056,
+        "samples": [],
+        "scope": "IPv4 delta deliveries and selected import/export outcomes across the whole computeDataPlane call; repeated deliveries count separately; sample sequence is observer order, not distributed causality; export events have action UNKNOWN because transformation has no advertisement reason"
+      },
+      "target_failures": 0,
+      "protected_pass": true
+    },
+    "faulty": {
+      "simulation_seconds": 1.57004826,
+      "parse_seconds": 6.576134951,
+      "process_wall_seconds": 8.642986638995353,
+      "dependent_iterations": 2,
+      "main_rib_route_count": 1465,
+      "sessions": 552,
+      "message_observation": {
+        "enabled": true,
+        "counts": {
+          "RECEIVE": 8280,
+          "IMPORT_PROTOCOL_REJECT": 345,
+          "IMPORT_POLICY_REJECT": 0,
+          "IMPORT_ACCEPT": 7935,
+          "EXPORT_PROTOCOL_REJECT": 0,
+          "EXPORT_POLICY_REJECT": 25415
+        },
+        "received_withdrawals": 0,
+        "sample_limit": 0,
+        "sample_prefix": null,
+        "eligible_events": 41975,
+        "omitted_events": 41975,
+        "samples": [],
+        "scope": "IPv4 delta deliveries and selected import/export outcomes across the whole computeDataPlane call; repeated deliveries count separately; sample sequence is observer order, not distributed causality; export events have action UNKNOWN because transformation has no advertisement reason"
+      },
+      "target_failures": 23,
+      "protected_pass": true
+    },
+    "validated": true
+  }
+]

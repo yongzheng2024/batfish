@@ -1,0 +1,297 @@
+[
+  {
+    "edit": {
+      "node": "n001",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:42",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:42",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n000",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.1",
+        "metric": 0,
+        "as_path": "[64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:42"
+        ]
+      }
+    },
+    "score_before": [
+      0,
+      1
+    ],
+    "score_after": [
+      0,
+      8
+    ],
+    "protected": true,
+    "accepted": true,
+    "simulation_seconds": 0.634146661,
+    "process_wall_seconds": 3.7828331259952392,
+    "messages_received": 141
+  },
+  {
+    "edit": {
+      "node": "n008",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1001",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1001",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n007",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.29",
+        "metric": 0,
+        "as_path": "[64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1001",
+          "65000:42"
+        ]
+      }
+    },
+    "score_before": [
+      0,
+      8
+    ],
+    "score_after": [
+      0,
+      16
+    ],
+    "protected": true,
+    "accepted": true,
+    "simulation_seconds": 0.944427813,
+    "process_wall_seconds": 4.2945342540042475,
+    "messages_received": 157
+  },
+  {
+    "edit": {
+      "node": "n016",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1008",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1008",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n015",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.61",
+        "metric": 0,
+        "as_path": "[64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1008",
+          "65000:42"
+        ]
+      }
+    },
+    "score_before": [
+      0,
+      16
+    ],
+    "score_after": [
+      0,
+      24
+    ],
+    "protected": true,
+    "accepted": true,
+    "simulation_seconds": 1.055515879,
+    "process_wall_seconds": 5.454061541997362,
+    "messages_received": 173
+  },
+  {
+    "edit": {
+      "node": "n024",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1016",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1016",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n023",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.93",
+        "metric": 0,
+        "as_path": "[64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1016",
+          "65000:42"
+        ]
+      }
+    },
+    "score_before": [
+      0,
+      24
+    ],
+    "score_after": [
+      0,
+      32
+    ],
+    "protected": true,
+    "accepted": true,
+    "simulation_seconds": 0.919246857,
+    "process_wall_seconds": 5.550557488008053,
+    "messages_received": 189
+  },
+  {
+    "edit": {
+      "node": "n032",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1024",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1024",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n031",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.125",
+        "metric": 0,
+        "as_path": "[64543, 64542, 64541, 64540, 64539, 64538, 64537, 64536, 64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1024",
+          "65000:42"
+        ]
+      }
+    },
+    "score_before": [
+      0,
+      32
+    ],
+    "score_after": [
+      0,
+      39
+    ],
+    "protected": true,
+    "accepted": true,
+    "simulation_seconds": 0.95510598,
+    "process_wall_seconds": 5.3601793179987,
+    "messages_received": 203
+  },
+  {
+    "edit": {
+      "node": "n039",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1032",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1032",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n038",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.153",
+        "metric": 0,
+        "as_path": "[64550, 64549, 64548, 64547, 64546, 64545, 64544, 64543, 64542, 64541, 64540, 64539, 64538, 64537, 64536, 64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1032",
+          "65000:42"
+        ]
+      }
+    },
+    "score_before": [
+      0,
+      39
+    ],
+    "score_after": [
+      0,
+      47
+    ],
+    "protected": true,
+    "accepted": true,
+    "simulation_seconds": 1.028976732,
+    "process_wall_seconds": 5.096881204997771,
+    "messages_received": 219
+  },
+  {
+    "edit": {
+      "node": "n047",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1039",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1039",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n046",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.185",
+        "metric": 0,
+        "as_path": "[64558, 64557, 64556, 64555, 64554, 64553, 64552, 64551, 64550, 64549, 64548, 64547, 64546, 64545, 64544, 64543, 64542, 64541, 64540, 64539, 64538, 64537, 64536, 64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1039",
+          "65000:42"
+        ]
+      }
+    },
+    "score_before": [
+      0,
+      47
+    ],
+    "score_after": [
+      0,
+      55
+    ],
+    "protected": true,
+    "accepted": true,
+    "simulation_seconds": 0.906021677,
+    "process_wall_seconds": 5.604115157999331,
+    "messages_received": 235
+  },
+  {
+    "edit": {
+      "node": "n055",
+      "kind": "community-list",
+      "name": "EXPECT_UPSTREAM",
+      "old": "ip community-list standard EXPECT_UPSTREAM permit 65001:1047",
+      "new": "ip community-list standard EXPECT_UPSTREAM permit 65000:1047",
+      "policy": "FRONTIER_IMPORT",
+      "clause": "10",
+      "witness_source": "n054",
+      "witness_input": {
+        "prefix": "198.18.0.0/24",
+        "protocol": "BGP",
+        "next_hop": "10.64.0.217",
+        "metric": 0,
+        "as_path": "[64566, 64565, 64564, 64563, 64562, 64561, 64560, 64559, 64558, 64557, 64556, 64555, 64554, 64553, 64552, 64551, 64550, 64549, 64548, 64547, 64546, 64545, 64544, 64543, 64542, 64541, 64540, 64539, 64538, 64537, 64536, 64535, 64534, 64533, 64532, 64531, 64530, 64529, 64528, 64527, 64526, 64525, 64524, 64523, 64522, 64521, 64520, 64519, 64518, 64517, 64516, 64515, 64514, 64513, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:1047",
+          "65000:42"
+        ]
+      }
+    },
+    "score_before": [
+      0,
+      55
+    ],
+    "score_after": [
+      1,
+      64
+    ],
+    "protected": true,
+    "accepted": true,
+    "simulation_seconds": 0.929739299,
+    "process_wall_seconds": 5.294107116002124,
+    "messages_received": 252
+  }
+]

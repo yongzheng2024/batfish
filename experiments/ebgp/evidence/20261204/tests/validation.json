@@ -1,0 +1,16 @@
+{
+  "python_unit_tests": 14,
+  "observer_junit_tests": 3,
+  "native_bgp_test_cases_executed": 9,
+  "native_test_filter": "org.batfish.dataplane.ibdp.BgpRoutingProcessTest",
+  "fresh_build_targets": [
+    "//experiments/ebgp:simulation_probe",
+    "//experiments/ebgp:observer_test"
+  ],
+  "fresh_suite_cases": 8,
+  "baseline_parity_snapshots": 9,
+  "fixture_regeneration": "Every file byte-identical",
+  "initial_build_issue": "Probe used var under repository default source=8; fixed using explicit types",
+  "initial_native_test_selection_issue": "First filter targeted parent package without the class; corrected to ibdp:tests",
+  "status": "PASS"
+}

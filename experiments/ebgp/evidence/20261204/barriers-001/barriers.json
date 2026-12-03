@@ -1,0 +1,75 @@
+{
+  "scope": "Predeclared upstream-first interventions, oracle-assisted evaluation, not synthesis or incremental updates",
+  "devices": 32,
+  "barriers": 4,
+  "results": [
+    {
+      "restored_objects": 0,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 1,
+      "observed_rejecting_receivers": [
+        "n001"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 63,
+      "process_wall_seconds": 2.8836786769970786,
+      "simulation_seconds": 0.425285575,
+      "validated": true
+    },
+    {
+      "restored_objects": 1,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 8,
+      "observed_rejecting_receivers": [
+        "n008"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 77,
+      "process_wall_seconds": 3.2245305689866655,
+      "simulation_seconds": 0.402963094,
+      "validated": true
+    },
+    {
+      "restored_objects": 2,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 16,
+      "observed_rejecting_receivers": [
+        "n016"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 93,
+      "process_wall_seconds": 2.9295413450017804,
+      "simulation_seconds": 0.422780703,
+      "validated": true
+    },
+    {
+      "restored_objects": 3,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 23,
+      "observed_rejecting_receivers": [
+        "n023"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 107,
+      "process_wall_seconds": 3.479078443997423,
+      "simulation_seconds": 0.564289931,
+      "validated": true
+    },
+    {
+      "restored_objects": 4,
+      "target_passed": true,
+      "protected": true,
+      "devices_with_target_route": 32,
+      "observed_rejecting_receivers": [],
+      "trace_omitted_events": 0,
+      "messages_received": 124,
+      "process_wall_seconds": 4.493099519997486,
+      "simulation_seconds": 0.580486643,
+      "validated": true
+    }
+  ]
+}

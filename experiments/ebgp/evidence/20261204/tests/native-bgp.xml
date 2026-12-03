@@ -1,0 +1,103 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name='testsTestSuite' timestamp='2026-12-03T19:30:24.974Z' hostname='localhost' tests='144' failures='0' errors='0' time='0.334' package='' id='0'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.BgpFilterInactiveTest' timestamp='' hostname='localhost' tests='2' failures='0' errors='0' time='0.0' package='' id='1'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.BgpNextHopUnchangedTest' timestamp='' hostname='localhost' tests='3' failures='0' errors='0' time='0.0' package='' id='2'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' timestamp='2026-12-03T19:30:24.974Z' hostname='localhost' tests='9' failures='0' errors='0' time='0.334' package='' id='3'>
+    <properties />
+    <testcase name='testRedistributionNoPolicy' classname='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' time='0.275' />
+    <testcase name='testResendInitializationOnTopologyUpdate' classname='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' time='0.043' />
+    <testcase name='testCrossVrfImport' classname='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' time='0.007' />
+    <testcase name='testRedistributionWithPolicy' classname='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' time='0.002' />
+    <testcase name='testComputeRtToVrfMapping' classname='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' time='0.001' />
+    <testcase name='testInitEvpnType3Route' classname='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' time='0.0' />
+    <testcase name='testQueueInitializationAddressFamiliesMustOverlap' classname='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' time='0.001' />
+    <testcase name='testInitEvpnRoutes' classname='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' time='0.001' />
+    <testcase name='testInitRibsEmpty' classname='org.batfish.dataplane.ibdp.BgpRoutingProcessTest' time='0.0' />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.BgpTopologyChangeTest' timestamp='' hostname='localhost' tests='1' failures='0' errors='0' time='0.0' package='' id='4'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.CrossVrfEdgeIdTest' timestamp='' hostname='localhost' tests='2' failures='0' errors='0' time='0.0' package='' id='5'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.EigrpRoutingProcessTest' timestamp='' hostname='localhost' tests='5' failures='0' errors='0' time='0.0' package='' id='6'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.EigrpTest' timestamp='' hostname='localhost' tests='1' failures='0' errors='0' time='0.0' package='' id='7'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.EvpnTest' timestamp='' hostname='localhost' tests='2' failures='0' errors='0' time='0.0' package='' id='8'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.FixedPointTopologyTest' timestamp='' hostname='localhost' tests='5' failures='0' errors='0' time='0.0' package='' id='9'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.IncrementalDataPlanePluginTest' timestamp='' hostname='localhost' tests='16' failures='0' errors='0' time='0.0' package='' id='10'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.IsisTest' timestamp='' hostname='localhost' tests='6' failures='0' errors='0' time='0.0' package='' id='11'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.OspfRoutingProcessTest' timestamp='' hostname='localhost' tests='28' failures='0' errors='0' time='0.0' package='' id='12'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.OspfTest' timestamp='' hostname='localhost' tests='19' failures='0' errors='0' time='0.0' package='' id='13'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.PrefixTracerTest' timestamp='' hostname='localhost' tests='7' failures='0' errors='0' time='0.0' package='' id='14'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.RouteReflectionTest' timestamp='' hostname='localhost' tests='5' failures='0' errors='0' time='0.0' package='' id='15'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.TopologyContextTest' timestamp='' hostname='localhost' tests='2' failures='0' errors='0' time='0.0' package='' id='16'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.TunnelTopologyTest' timestamp='' hostname='localhost' tests='2' failures='0' errors='0' time='0.0' package='' id='17'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.VirtualRouterTest' timestamp='' hostname='localhost' tests='17' failures='0' errors='0' time='0.0' package='' id='18'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='org.batfish.dataplane.ibdp.schedule.NodeColoredScheduleTest' timestamp='' hostname='localhost' tests='12' failures='0' errors='0' time='0.0' package='' id='19'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='[0]' timestamp='' hostname='localhost' tests='4' failures='0' errors='0' time='0.0' package='' id='20'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='[1]' timestamp='' hostname='localhost' tests='4' failures='0' errors='0' time='0.0' package='' id='21'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite>
+  <testsuite name='[2]' timestamp='' hostname='localhost' tests='4' failures='0' errors='0' time='0.0' package='' id='22'>
+    <properties />
+    <system-out />
+    <system-err /></testsuite></testsuites>

@@ -1,0 +1,12 @@
+{
+  "date": "2026-12-04",
+  "java_command": "java -Xmx2g",
+  "python": "3.10.12",
+  "kernel": "6.8.0-149-generic",
+  "logical_cpus_visible": 12,
+  "timing_caveat": "Single executions, some experiments run concurrently; not controlled repeated performance estimates",
+  "engine_overlay_commit": "de7498c62a",
+  "original_source_commit": "1a7e846df4d28e83231947e02d863e9de00076e1",
+  "complete_raw_runs": "experiments/ebgp/runs (local, git-ignored)",
+  "fresh_engine_build": "Bazel build and independent pinned source-build runtime suite/parity validated; historical timing rows retain their original runtime"
+}

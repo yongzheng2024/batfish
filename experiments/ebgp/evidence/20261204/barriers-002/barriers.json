@@ -1,0 +1,131 @@
+{
+  "scope": "Predeclared upstream-first interventions, oracle-assisted evaluation, not synthesis or incremental updates",
+  "devices": 64,
+  "barriers": 8,
+  "results": [
+    {
+      "restored_objects": 0,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 1,
+      "observed_rejecting_receivers": [
+        "n001"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 127,
+      "process_wall_seconds": 9.902224433011725,
+      "simulation_seconds": 2.831279483,
+      "validated": true
+    },
+    {
+      "restored_objects": 1,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 8,
+      "observed_rejecting_receivers": [
+        "n008"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 141,
+      "process_wall_seconds": 9.98230972600868,
+      "simulation_seconds": 1.436133321,
+      "validated": true
+    },
+    {
+      "restored_objects": 2,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 16,
+      "observed_rejecting_receivers": [
+        "n016"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 157,
+      "process_wall_seconds": 14.467918640002608,
+      "simulation_seconds": 2.415582406,
+      "validated": true
+    },
+    {
+      "restored_objects": 3,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 24,
+      "observed_rejecting_receivers": [
+        "n024"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 173,
+      "process_wall_seconds": 7.136736080006813,
+      "simulation_seconds": 1.051305012,
+      "validated": true
+    },
+    {
+      "restored_objects": 4,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 32,
+      "observed_rejecting_receivers": [
+        "n032"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 189,
+      "process_wall_seconds": 10.325625084995409,
+      "simulation_seconds": 1.877868652,
+      "validated": true
+    },
+    {
+      "restored_objects": 5,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 39,
+      "observed_rejecting_receivers": [
+        "n039"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 203,
+      "process_wall_seconds": 7.444279914998333,
+      "simulation_seconds": 1.388406627,
+      "validated": true
+    },
+    {
+      "restored_objects": 6,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 47,
+      "observed_rejecting_receivers": [
+        "n047"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 219,
+      "process_wall_seconds": 7.184264997995342,
+      "simulation_seconds": 1.248349594,
+      "validated": true
+    },
+    {
+      "restored_objects": 7,
+      "target_passed": false,
+      "protected": true,
+      "devices_with_target_route": 55,
+      "observed_rejecting_receivers": [
+        "n055"
+      ],
+      "trace_omitted_events": 0,
+      "messages_received": 235,
+      "process_wall_seconds": 8.9909173840133,
+      "simulation_seconds": 1.963359274,
+      "validated": true
+    },
+    {
+      "restored_objects": 8,
+      "target_passed": true,
+      "protected": true,
+      "devices_with_target_route": 64,
+      "observed_rejecting_receivers": [],
+      "trace_omitted_events": 0,
+      "messages_received": 252,
+      "process_wall_seconds": 8.35794625300332,
+      "simulation_seconds": 1.365998446,
+      "validated": true
+    }
+  ]
+}
