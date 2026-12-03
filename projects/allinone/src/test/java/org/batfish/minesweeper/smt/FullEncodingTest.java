@@ -369,6 +369,26 @@ public final class FullEncodingTest {
         s.add(definition.getConstraint());
       }
       assertEquals(Status.SATISFIABLE, s.check());
+      // The function consumes prepared expressions and binds the policy result before
+      // protocol output validity. Existing SSA definitions remain necessary.
+      int variableCount = e.getAllVariables().size();
+      ConfigurationObjectFunctions functions = new ConfigurationObjectFunctions(ctx);
+      ConfigurationObjectFunctions.RouteMapApplication application =
+          functions.routeMap("r0", "PARENT", encoding.getPolicyInput());
+      BoolExpr binding =
+          application.bindNativeResult(encoding.getPolicyResult(), input.getPermitted());
+      assertEquals(variableCount, e.getAllVariables().size());
+      assertEquals(assertionCount, e.getSolver().getAssertions().length);
+      Solver functionCheck = ctx.mkSolver();
+      functionCheck.add(input.getPermitted(), binding, encoding.getRelation());
+      for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
+        functionCheck.add(definition.getConstraint());
+      }
+      assertEquals(Status.SATISFIABLE, functionCheck.check());
+      functionCheck.add(
+          ctx.mkNot(
+              ctx.mkEq(application.getLocalPref(), ctx.mkAdd(input.getLocalPref(), ctx.mkInt(1)))));
+      assertEquals(Status.UNSATISFIABLE, functionCheck.check());
       // Native output binding keeps receiver-local AD initialized before the policy.
       s.add(ctx.mkNot(ctx.mkEq(output.getAdminDist(), ctx.mkInt(20))));
       assertEquals(Status.UNSATISFIABLE, s.check());

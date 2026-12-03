@@ -1,6 +1,6 @@
 # Minesweeper programmable repair restart plan
 
-Date: 2026-12-04. Status: native baseline restart; object interface implementation is next.
+Date: 2026-12-04. Status: native baseline restored; first function-interface increment implemented and verified.
 
 ## Objective
 
@@ -381,3 +381,13 @@ milestone is the three-object interface prototype grounded in that encoding.
 For every validated milestone, explicitly stage maintained source/tests/docs,
 commit, and push to `origin/specloom`; do not stage generated SMT, reports, caches,
 or intermediate outputs. Functional repair implementation has not started yet.
+
+## Progress 2026-12-04
+
+The baseline restart is committed as `86fb72ec81`. The first interface increment
+adds device-local function declarations and a native policy-result binding, with
+no scalar aliases. See [the interface implementation and validation notes](OBJECT_FUNCTION_INTERFACES.md).
+Twenty-one focused Java tests pass, including three parsed-configuration SMT
+exports. Independent SMT checks validate the native bindings and zero added
+scalar variables. Automatic open-mode integration and UF contract extraction are
+still pending; these results do not claim that programmable repair is complete.
