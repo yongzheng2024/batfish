@@ -2,9 +2,9 @@
 
 The first increment implements explicit function interfaces in
 [`ConfigurationObjectFunctions`](../projects/minesweeper/src/main/java/org/batfish/minesweeper/smt/ConfigurationObjectFunctions.java).
-It does not yet automatically open policies in `TransferSSA`, add repair mode
-flags, or enable UF contract extraction. Ordinary verification still uses the
-native encoding.
+Selected prefix-list and community-list objects now integrate with `TransferSSA`.
+Route-map opening and UF contract extraction remain subsequent increments.
+Ordinary verification, with no registered targets, still uses native encoding.
 
 ## Identity and expressions
 
@@ -120,3 +120,37 @@ python3 -B speclens/tools/check_object_function_encoding.py \
 Commit source, tests, and this documentation. Keep generated SMT, logs, archives,
 and reports outside the staged changes. The first verified run is preserved
 locally under `smts/object_function_interfaces_0001` for formula review.
+
+## Selected predicate integration
+
+Before `computeEncoding`, call `Encoder.registerProgrammableObject(ObjectId)` on
+a standalone full-encoding problem. The configuration object must exist. An
+unencountered target or unsupported non-eBGP use is rejected. Registrations must
+not change after encoding starts. Different configuration versions sharing a Z3
+context are not supported repair problems at this stage.
+
+Each selected object owns one `Enabled_<device>_<kind>_<name>` Boolean. This is
+necessary repair state, not a call alias. Every call uses:
+
+```text
+if Enabled_object then Function_object(actual input expressions)
+                  else native predicate expression
+```
+
+The function denotes the unknown replacement; in closed mode its unused values
+are unrestricted. Analyzing the original configuration requires
+`getObjectFunctions().nativeModes()`; repair queries explicitly assert the selected
+modes. Registering targets is a repair-analysis API, not a change to default
+verification. No per-call match or invocation variable is introduced. The community
+empty-set restriction is a policy-owned constraint; other native bounds remain.
+
+Compiler fixtures cover open accept/reject choices, closed-mode native equivalence,
+three peers sharing one object (conflicting equal-input requirements are UNSAT),
+and two devices with same-named objects (different results are SAT). Both kinds
+add exactly one scalar per selected object, its mode.
+
+For the sharing fixtures also include `ProgrammableObjectSharingTest` in the test
+filter, or run the complete `full_encoding_tests` target. Generated review files
+for this increment are under `smts/object_function_predicates_0001`. The Python
+checker automatically validates the additional fixtures when present. Twenty-seven
+focused Java tests pass across the two targets.

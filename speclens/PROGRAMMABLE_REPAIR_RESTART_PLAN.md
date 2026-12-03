@@ -391,3 +391,14 @@ Twenty-one focused Java tests pass, including three parsed-configuration SMT
 exports. Independent SMT checks validate the native bindings and zero added
 scalar variables. Automatic open-mode integration and UF contract extraction are
 still pending; these results do not claim that programmable repair is complete.
+
+### Predicate compiler integration
+
+The interface milestone is committed as `92633afa95`. Selected prefix-list and
+community-list functions now participate in native `TransferSSA` evaluation, with
+one mode per device-local object and no additional match/input/output aliases.
+Closed-mode equivalence, open-mode choices, community empty-set legality, three-peer
+sharing and cross-device isolation pass Java and independent generated-SMT checks.
+There are 27 focused Java tests across the interface and encoding targets.
+Route-map opening, functional contract extraction and concrete candidate checking
+remain active work; generated examples stay local and out of commits.

@@ -74,8 +74,37 @@ def check_artifacts(directory, timeout_ms=30000):
             raise AssertionError((kind, "Unexpected scalar variables", sorted(added)))
         checks[f"{kind}/new_scalar_variables"] = 0
         checks[f"{kind}/function"] = str(application.decl().name())
+    # Additional fixtures are generated after compiler integration of selected predicates.
+    for kind in ("prefix_list", "community_list"):
+        case = directory / (kind + "_programmable")
+        if not case.exists():
+            continue
+        info = json.loads((case / "interface.json").read_text())
+        enabled = z3.Bool(info["enabled"])
+        def parse_extra(name):
+            data = (case / name).read_bytes()
+            hashes[f"{case.name}/{name}"] = sha256(data).hexdigest()
+            return z3.And(*z3.parse_smt2_string(data.decode()))
+        original = parse_extra("original_encoding.smt2")
+        modified = parse_extra("modified_encoding.smt2")
+        closed = z3.simplify(z3.substitute(modified, (enabled, z3.BoolVal(False))))
+        check(f"{kind}/closed_native_equivalence", z3.Xor(original, closed), z3.unsat)
+        check(f"{kind}/open_repair_witness", parse_extra("open_seed.smt2"), z3.sat)
+        check(f"{kind}/closed_repair_counterexample", parse_extra("closed_counterexample.smt2"), z3.unsat)
+        if kind == "community_list":
+            check(f"{kind}/empty_set_counterexample", parse_extra("empty_counterexample.smt2"), z3.unsat)
+        added = scalar_variables(modified) - scalar_variables(original)
+        if added != {enabled.sexpr()}:
+            raise AssertionError((kind, "Only the object mode may add scalar state", sorted(added)))
+        checks[f"{kind}/added_scalars"] = sorted(added)
+        for scenario, expected in (("shared", z3.unsat), ("devices", z3.sat)):
+            path = directory / (kind + "_" + scenario) / "query.smt2"
+            if path.exists():
+                data = path.read_bytes()
+                hashes[str(path.relative_to(directory))] = sha256(data).hexdigest()
+                check(f"{kind}/{scenario}", z3.And(*z3.parse_smt2_string(data.decode())), expected)
     return {
-        "scope": "Native interface fixtures only; no open repair or contract extraction claimed",
+        "scope": "Native interfaces and available predicate compiler fixtures; contract extraction is not checked here",
         "z3_version": z3.get_version_string(),
         "checks": checks,
         "source_sha256": hashes,

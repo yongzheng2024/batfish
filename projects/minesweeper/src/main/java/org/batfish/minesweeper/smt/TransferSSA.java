@@ -370,15 +370,23 @@ class TransferSSA {
       NamedPrefixSet x = (NamedPrefixSet) e;
       String name = x.getName();
       RouteFilterList fl = conf.getRouteFilterLists().get(name);
-      if (!mps.getEnableSmtVariable()) {
-        return result.setReturnValue(matchFilterList(fl, other));
-      } else {
-        BoolExpr bgpRelevant = matchFilterList(fl, other);
-        return result.setReturnValue(bgpRelevant);
-        // NOTE: symbolic encoding for the line enable
-        // bgpRelevant = _enc.mkIf(lineEnable, bgpRelevant, _enc.mkTrue());
-        // return result.setReturnValue(bgpRelevant);
+      BoolExpr nativeMatch = matchFilterList(fl, other);
+      ConfigurationObjectFunctions objects = _enc.getEncoder().getObjectFunctions();
+      ConfigurationObjectFunctions.ObjectId id =
+          new ConfigurationObjectFunctions.ObjectId(
+              conf.getHostname(), ConfigurationObjectFunctions.Kind.PREFIX_LIST, name);
+      BoolExpr enabled = objects.getEnabled(id);
+      if (enabled == null) {
+        return result.setReturnValue(nativeMatch);
       }
+      requireProgrammableEbgp();
+      BoolExpr application =
+          objects.prefixList(
+              conf.getHostname(),
+              name,
+              _enc.getSymbolicPacket().getDstIp(),
+              other.getPrefixLength());
+      return result.setReturnValue(_enc.mkIf(enabled, application, nativeMatch));
 
     } else {
       throw new BatfishException("TODO: match prefix set: " + e);
@@ -566,10 +574,10 @@ class TransferSSA {
     return acc;
   }
 
-  /**
-   * Converts a community set to a boolean expression
-   */
-  private BoolExpr matchCommunitySet(Configuration conf, CommunitySetExpr e, SymbolicRouteBV other) {
+  /** Converts a community set to a boolean expression */
+  private BoolExpr matchCommunitySet(
+      Configuration conf, CommunitySetExpr e, TransferParam<SymbolicRouteBV> p) {
+    SymbolicRouteBV other = p.getData();
     // if (e instanceof CommunityList) {
     //   Set<CommunityVar> comms = collectCommunityVars(conf, e);
     //   BoolExpr acc = _enc.mkTrue();
@@ -600,7 +608,28 @@ class TransferSSA {
     if (e instanceof NamedCommunitySet) {
       NamedCommunitySet x = (NamedCommunitySet) e;
       CommunityList cl = conf.getCommunityLists().get(x.getName());
-      return matchCommunityList(cl, other);
+      BoolExpr nativeMatch = matchCommunityList(cl, other);
+      ConfigurationObjectFunctions objects = _enc.getEncoder().getObjectFunctions();
+      ConfigurationObjectFunctions.ObjectId id =
+          new ConfigurationObjectFunctions.ObjectId(
+              conf.getHostname(), ConfigurationObjectFunctions.Kind.COMMUNITY_LIST, x.getName());
+      BoolExpr enabled = objects.getEnabled(id);
+      if (enabled == null) {
+        return nativeMatch;
+      }
+      requireProgrammableEbgp();
+      BoolExpr application =
+          objects.communityList(conf.getHostname(), x.getName(), other.getCommunitiesBitVec());
+      recordDefinition(
+          p,
+          _enc.getCtx()
+              .mkImplies(
+                  _enc.mkAnd(
+                      enabled,
+                      SymbolicRouteBV.communitiesEmpty(
+                          _enc.getCtx(), other.getCommunitiesBitVec(), _commsIndex.size())),
+                  _enc.mkNot(application)));
+      return _enc.mkIf(enabled, application, nativeMatch);
     }
 
     if (e instanceof LiteralCommunity) {
@@ -733,7 +762,8 @@ class TransferSSA {
       //   throw new BatfishException("configCommunities: " +
       //       stmtName + " enable SMT variable but line enable flag is null");
       // }
-      BitVecExpr newX = createBitVecVariableWith(curP, "COMMUNITIES", _commsIndex.size(), commsBvNew);
+      BitVecExpr newX =
+          createBitVecVariableWith(curP, "COMMUNITIES", _commsIndex.size(), commsBvNew);
       BitVecExpr oldX = curP.getData().getCommunitiesBitVec();
       x = newX;
       // NOTE: symbolic encoding for the line enable
@@ -942,9 +972,9 @@ class TransferSSA {
       pCur.debug("MatchCommunitySet");
       MatchCommunitySet mcs = (MatchCommunitySet) expr;
       if (!mcs.getEnableSmtVariable()) {
-        return fromExpr(matchCommunitySet(_conf, mcs.getExpr(), pCur.getData()));
+        return fromExpr(matchCommunitySet(_conf, mcs.getExpr(), pCur));
       } else {
-        BoolExpr x = matchCommunitySet(_conf, mcs.getExpr(), pCur.getData());
+        BoolExpr x = matchCommunitySet(_conf, mcs.getExpr(), pCur);
         return fromExpr(x);
         // NOTE: symbolic encoding for the line enable
         // BoolExpr lineEnable = mcs.getConfigLineEnable();
@@ -2206,6 +2236,12 @@ class TransferSSA {
     return new TransferEncoding(
         policyInput, _policyResult, _definitions, _outputBindings, _outputValidity,
         result.getReturnValue());
+  }
+
+  private void requireProgrammableEbgp() {
+    if (!_proto.isBgp() || _enc.getGraph().peerType(_graphEdge) != Graph.BgpSendType.TO_EBGP) {
+      throw new IllegalArgumentException("Programmable objects currently require eBGP call sites");
+    }
   }
 
   private void recordDefinition(TransferParam<SymbolicRouteBV> p, BoolExpr constraint) {

@@ -309,6 +309,47 @@ public class Encoder {
   private Graph _graph;
 
   private Context _ctx;
+  @Nullable private ConfigurationObjectFunctions _objectFunctions;
+  private boolean _encodingStarted;
+
+  ConfigurationObjectFunctions getObjectFunctions() {
+    if (_objectFunctions == null) {
+      _objectFunctions = new ConfigurationObjectFunctions(_ctx);
+    }
+    return _objectFunctions;
+  }
+
+  /** Select a device-local repair boundary before encoding; query modes remain explicit. */
+  BoolExpr registerProgrammableObject(ConfigurationObjectFunctions.ObjectId id) {
+    if (_encodingStarted || !_question.getFullEncoding() || _previousEncoder != null) {
+      throw new IllegalStateException(
+          "Register objects before encoding a standalone full-encoding problem");
+    }
+    Configuration configuration = _graph.getConfigurations().get(id.getDevice());
+    if (configuration == null) {
+      throw new IllegalArgumentException("Unknown device: " + id.getDevice());
+    }
+    boolean exists;
+    switch (id.getKind()) {
+      case PREFIX_LIST:
+        exists = configuration.getRouteFilterLists().containsKey(id.getName());
+        break;
+      case COMMUNITY_LIST:
+        exists = configuration.getCommunityLists().containsKey(id.getName());
+        break;
+      case ROUTE_MAP:
+        exists = configuration.getRoutingPolicies().containsKey(id.getName());
+        break;
+      default:
+        throw new IllegalArgumentException("Unsupported object kind");
+    }
+    if (!exists) {
+      throw new IllegalArgumentException("Unknown configuration object: " + id.getFunctionName());
+    }
+    BoolExpr enabled = getObjectFunctions().request(id);
+    _allVariables.put(enabled.toString(), enabled);
+    return enabled;
+  }
 
   private Solver _solver;
 
@@ -1201,6 +1242,7 @@ public class Encoder {
    * network. This should be called prior to calling the <b>verify method</b>
    */
   void computeEncoding() {
+    _encodingStarted = true;
     if (_graph.hasStaticRouteWithDynamicNextHop()) {
       throw new BatfishException(
           "Cannot encode a network that has a static route with a dynamic next hop");
@@ -1223,6 +1265,10 @@ public class Encoder {
         slice.computeEncoding();
         overallBestAttrs.addAll(slice.getOverallBestAttrs());
       }
+    }
+
+    if (_objectFunctions != null) {
+      _objectFunctions.validateRequestedObjects();
     }
 
     for (String attr : overallBestAttrs) {
@@ -1251,10 +1297,10 @@ public class Encoder {
     String outputModelIgpName               = _outputDirectoryName + "/0_all_model_igp.txt";
     String outputHistoryEnumsFileName       = _outputDirectoryName + "/0_smt_history_enums.txt";
     String outputCommunityIndexesFileName   = _outputDirectoryName + "/0_smt_community_indexes.txt";
-    String outputOverallAttributesFileName  = _outputDirectoryName + "/0_smt_overall_attributes.txt";
-    String outputControlFwdIgnoresFileName  = _outputDirectoryName + "/0_smt_controlfwd_ignores.txt";
+    String outputOverallAttributesFileName = _outputDirectoryName + "/0_smt_overall_attributes.txt";
+    String outputControlFwdIgnoresFileName = _outputDirectoryName + "/0_smt_controlfwd_ignores.txt";
     String outputPropertyFileName           = _outputDirectoryName + "/0_smt_property.txt";
-    String outputPropertyVariablesFileName  = _outputDirectoryName + "/0_smt_property_variables.txt";
+    String outputPropertyVariablesFileName = _outputDirectoryName + "/0_smt_property_variables.txt";
     String outputKeyPrefixListsFileName     = _outputDirectoryName + "/0_opt_key_prefixlists.txt";
     String outputEmptyCommunitiesFileName   = _outputDirectoryName + "/0_opt_empty_communities.txt";
 
@@ -1622,7 +1668,11 @@ public class Encoder {
         // }
 
         String configVarPrefix =
-                "Config_" + hostName + "_RouteFilterList_" + SymbolicUtil.format(routeFilterListName) + "_";
+            "Config_"
+                + hostName
+                + "_RouteFilterList_"
+                + SymbolicUtil.format(routeFilterListName)
+                + "_";
 
         routeFilterList.initSmtVariable(_ctx, _solver, configVarPrefix);
       }
@@ -1634,7 +1684,11 @@ public class Encoder {
           CommunityList communityList = communityListEntry.getValue();
 
           String configVarPrefix =
-              "Config_" + hostName + "_CommunityList_" + SymbolicUtil.format(communityListName) + "_";
+              "Config_"
+                  + hostName
+                  + "_CommunityList_"
+                  + SymbolicUtil.format(communityListName)
+                  + "_";
           // NOTE: Improve SMT variable names compatibility with line numbers
           // configVarPrefix += "_Line0__";
 
@@ -1819,7 +1873,8 @@ public class Encoder {
           for (Community community : communities) {
             String communityString = SymbolicUtil.format(community.getCommunityString());
             String matchString = community.matchString();
-            String configVarName = configVarPrefix + "add_community_" + communityString + "_community";
+            String configVarName =
+                configVarPrefix + "add_community_" + communityString + "_community";
             _formattedToMatchString.put(communityString, matchString);
             _communityToConfigVars
                     .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1830,7 +1885,8 @@ public class Encoder {
           LiteralCommunity lc = (LiteralCommunity) communitySetExpr;
           String communityString = SymbolicUtil.format(lc.getCommunity().getCommunityString());
           String matchString = lc.getCommunity().matchString();
-          String configVarName = configVarPrefix + "add_community_" + communityString + "_community";
+          String configVarName =
+              configVarPrefix + "add_community_" + communityString + "_community";
           _formattedToMatchString.put(communityString, matchString);
           _communityToConfigVars
               .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1862,7 +1918,8 @@ public class Encoder {
           for (Community community : communities) {
             String communityString = SymbolicUtil.format(community.getCommunityString());
             String matchString = community.matchString();
-            String configVarName = configVarPrefixUpdated + "set_community_" + communityString + "_community";
+            String configVarName =
+                configVarPrefixUpdated + "set_community_" + communityString + "_community";
             _formattedToMatchString.put(communityString, matchString);
             _communityToConfigVars
                     .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1874,7 +1931,8 @@ public class Encoder {
           String communityString = SymbolicUtil.format(lc.getCommunity().getCommunityString());
           incrementRoutingPolicyEntryLineNumber();
           String matchString = lc.getCommunity().matchString();
-          String configVarName = configVarPrefixUpdated + "set_community_" + communityString + "_community";
+          String configVarName =
+              configVarPrefixUpdated + "set_community_" + communityString + "_community";
           _formattedToMatchString.put(communityString, matchString);
           _communityToConfigVars
               .computeIfAbsent(communityString, k -> new HashMap<>())

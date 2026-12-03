@@ -236,6 +236,7 @@ junit_tests(
         exclude = [
             "src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java",
             "src/test/java/org/batfish/minesweeper/smt/ConfigurationObjectEncodingTest.java",
+            "src/test/java/org/batfish/minesweeper/smt/ProgrammableObjectSharingTest.java",
         ],
     ),
     tags = ["z3"],
@@ -263,6 +264,7 @@ junit_tests(
     srcs = [
         "src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java",
         "src/test/java/org/batfish/minesweeper/smt/ConfigurationObjectEncodingTest.java",
+        "src/test/java/org/batfish/minesweeper/smt/ProgrammableObjectSharingTest.java",
     ],
     tags = ["z3"],
     deps = [

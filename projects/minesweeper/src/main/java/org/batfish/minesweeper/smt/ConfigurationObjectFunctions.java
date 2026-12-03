@@ -97,6 +97,36 @@ final class ConfigurationObjectFunctions {
   private final Context _ctx;
   private final Map<ObjectId, FuncDecl> _functions = new LinkedHashMap<>();
   private final Map<Integer, DatatypeSort> _results = new LinkedHashMap<>();
+  private final Map<ObjectId, BoolExpr> _enabled = new LinkedHashMap<>();
+
+  BoolExpr request(ObjectId id) {
+    return _enabled.computeIfAbsent(
+        id,
+        key ->
+            _ctx.mkBoolConst("Enabled_" + key.getFunctionName().substring("Function_".length())));
+  }
+
+  @Nullable
+  BoolExpr getEnabled(ObjectId id) {
+    return _enabled.get(id);
+  }
+
+  Map<ObjectId, BoolExpr> getModes() {
+    return ImmutableMap.copyOf(_enabled);
+  }
+
+  BoolExpr nativeModes() {
+    return _ctx.mkAnd(_enabled.values().stream().map(_ctx::mkNot).toArray(BoolExpr[]::new));
+  }
+
+  void validateRequestedObjects() {
+    for (ObjectId id : _enabled.keySet()) {
+      checkArgument(
+          _functions.containsKey(id),
+          "Requested object has no supported encoded call: %s",
+          id.getFunctionName());
+    }
+  }
 
   ConfigurationObjectFunctions(Context ctx) {
     _ctx = requireNonNull(ctx);

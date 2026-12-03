@@ -206,4 +206,158 @@ public final class ConfigurationObjectEncodingTest {
   public void testRouteMapEncoding() throws Exception {
     verify("route_map");
   }
+
+  private void verifyProgrammablePredicate(String kind) throws Exception {
+    String source = config(kind).replace("MATCH permit", "MATCH deny");
+    String fixture = kind + "_programmable";
+    ConfigurationObjectFunctions.Kind objectKind =
+        kind.equals("prefix_list")
+            ? ConfigurationObjectFunctions.Kind.PREFIX_LIST
+            : ConfigurationObjectFunctions.Kind.COMMUNITY_LIST;
+    for (boolean selected : new boolean[] {false, true}) {
+      Batfish batfish =
+          BatfishTestUtils.getBatfishFromTestrigText(
+              TestrigText.builder()
+                  .setConfigurationBytes(
+                      ImmutableMap.of("r0.cfg", source.getBytes(StandardCharsets.UTF_8)))
+                  .build(),
+              _temp);
+      Graph graph = new Graph(batfish, batfish.getSnapshot());
+      HeaderQuestion question = new HeaderQuestion();
+      question.setFullEncoding(true);
+      question.setDstIps(ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
+      Files.createDirectories(Paths.get(System.getenv("SMT_DIRECTORY_PREFIX")));
+      Encoder.createOutputDirectory();
+      Encoder encoder = new Encoder(graph, question, ImmutableSet.of());
+      try {
+        BoolExpr enabled =
+            selected
+                ? encoder.registerProgrammableObject(
+                    new ConfigurationObjectFunctions.ObjectId("r0", objectKind, "MATCH"))
+                : null;
+        encoder.computeEncoding();
+        Context ctx = encoder.getCtx();
+        BoolExpr base = ctx.mkAnd(encoder.getSolver().getAssertions());
+        save(fixture, "r0.cfg", source);
+        if (!selected) {
+          save(fixture, "original_encoding.smt2", smt(ctx, base));
+          continue;
+        }
+        List<ModuleInvocation> imports =
+            encoder.getMainSlice().getModuleInvocations().stream()
+                .filter(c -> c.getDirection() == ModuleInvocation.Direction.IMPORT)
+                .collect(Collectors.toList());
+        assertEquals(1, imports.size());
+        ModuleInvocation call = imports.get(0);
+        RouteInterface input = call.getEncoding().getPolicyInput();
+        BoolExpr supplied =
+            ctx.mkAnd(
+                call.getInvoked(),
+                ctx.mkEq(input.getPrefixLength(), ctx.mkInt(24)),
+                ctx.mkEq(input.getMetric(), ctx.mkInt(1)),
+                ctx.mkEq(input.getMed(), ctx.mkInt(0)));
+        BoolExpr communities = ctx.mkTrue();
+        if (kind.equals("community_list")) {
+          int bit =
+              graph.getAllCommunitiesIndex().entrySet().stream()
+                  .filter(
+                      e ->
+                          e.getKey().getType() == CommunityVar.Type.EXACT
+                              && e.getKey().getLiteralValue().toString().equals("65000:100"))
+                  .findFirst()
+                  .get()
+                  .getValue();
+          communities =
+              ctx.mkEq(
+                  input.getCommunities(),
+                  ctx.mkBV(1L << bit, input.getCommunities().getSortSize()));
+        }
+        Solver check = ctx.mkSolver();
+        check.add(base, supplied, communities);
+        check.push();
+        check.add(ctx.mkNot(enabled));
+        assertEquals(Status.SATISFIABLE, check.check());
+        check.add(call.getOutput().getPermitted());
+        assertEquals(Status.UNSATISFIABLE, check.check());
+        check.pop();
+        check.push();
+        check.add(enabled, call.getOutput().getPermitted());
+        assertEquals(Status.SATISFIABLE, check.check());
+        check.add(ctx.mkNot(ctx.mkEq(call.getOutput().getPrefixLength(), input.getPrefixLength())));
+        assertEquals(Status.UNSATISFIABLE, check.check());
+        check.pop();
+        check.push();
+        check.add(enabled, ctx.mkNot(call.getOutput().getPermitted()));
+        assertEquals(Status.SATISFIABLE, check.check());
+        check.pop();
+        if (kind.equals("community_list")) {
+          BoolExpr empty =
+              ctx.mkAnd(
+                  base,
+                  supplied,
+                  enabled,
+                  call.getOutput().getPermitted(),
+                  ctx.mkEq(
+                      input.getCommunities(), ctx.mkBV(0, input.getCommunities().getSortSize())));
+          Solver emptyCheck = ctx.mkSolver();
+          emptyCheck.add(empty);
+          assertEquals(Status.UNSATISFIABLE, emptyCheck.check());
+          save(fixture, "empty_counterexample.smt2", smt(ctx, empty));
+        }
+        assertEquals(1, encoder.getObjectFunctions().getModes().size());
+        assertEquals(1, encoder.getObjectFunctions().getDeclarations().size());
+        save(fixture, "modified_encoding.smt2", smt(ctx, base));
+        save(fixture, "closed_encoding.smt2", smt(ctx, base, ctx.mkNot(enabled)));
+        save(
+            fixture,
+            "open_seed.smt2",
+            smt(ctx, base, enabled, supplied, communities, call.getOutput().getPermitted()));
+        save(
+            fixture,
+            "closed_counterexample.smt2",
+            smt(
+                ctx,
+                base,
+                ctx.mkNot(enabled),
+                supplied,
+                communities,
+                call.getOutput().getPermitted()));
+        save(
+            fixture,
+            "interface.json",
+            org.batfish.common.util.BatfishObjectMapper.writePrettyStringRuntimeError(
+                ImmutableMap.of(
+                    "device",
+                    "r0",
+                    "kind",
+                    kind,
+                    "name",
+                    "MATCH",
+                    "enabled",
+                    enabled.toString(),
+                    "function",
+                    encoder
+                        .getObjectFunctions()
+                        .getDeclarations()
+                        .values()
+                        .iterator()
+                        .next()
+                        .getName()
+                        .toString())));
+      } finally {
+        encoder._smtWriter.close();
+        encoder.getCtx().close();
+      }
+    }
+  }
+
+  @Test
+  public void testProgrammablePrefixListEncoding() throws Exception {
+    verifyProgrammablePredicate("prefix_list");
+  }
+
+  @Test
+  public void testProgrammableCommunityListEncoding() throws Exception {
+    verifyProgrammablePredicate("community_list");
+  }
 }
