@@ -83,3 +83,5 @@ Yosys 区分较粗和较细的表示，并在 technology mapping 中落实到实
 `speclens/PROGRAMMABLE_REPAIR_RESTART_PLAN.md` 的对象身份、函数确定性、native envelope、共享调用一致性继续作为语义约束。现有 symbolic functional subspecification 可用于离线比较和检查概念，但不进入这里的修复引擎。
 
 `~/codes/netx-old` 中的 prepared candidate universe、合同边界、domain propagation 和 backtracking 提供了值得复查的经验。其文档明确 joint repair space 围绕同一个 prepared candidate universe；本轮暂不复制这条搜索架构。详细属性输出本身不能证明状态爆炸，必须用候选数、不能合并的相关状态和实际成本检验。后续只在具体边界需要时借用独立片段，并记录来源。
+
+收尾时发现源 `~/codes/batfish` 已另行推进到 `d8f857cf98`，而本实验仍固定在起始 `1a7e846df4`。新的 architecture correction 区分了“共享 replacement function”和“先独立定义 native parameterized object，再连接调用”；前者已验证，后者 Java 集成仍有缺口。这个修正很重要：不能假定已有代码已经提供可独立重放的 native object body。下一阶段应先定义这个执行边界。本轮没有合并期间的两条 SMT/文档提交，也没有修改源目录。
