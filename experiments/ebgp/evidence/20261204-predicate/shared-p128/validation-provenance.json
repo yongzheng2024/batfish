@@ -1,0 +1,25 @@
+{
+  "configs_sha256": {
+    "n000.cfg": "34d9826f188ce4c0dd17cf8b6d630d743a5fb066e9117215b76d0e1074a59362",
+    "n001.cfg": "8eb15784ab30537fdc9be05c420f7d60e31f21ff3032b0229b51dfba7ff0db2d",
+    "n002.cfg": "067a612568818288f0b7d03a9709d40cb99f54f439da597daf5d06e8b6f3cc69",
+    "n003.cfg": "346b9cc76d190244df60105015a612adc36a8603b7ad772f55b450362e818a49",
+    "n004.cfg": "649676a8b08116a70224e9637863520407578bde753bb3bbd5be95fbc9689a83",
+    "n005.cfg": "1584057ef82f130a0b1d52caad65eb7c085a8c894015b77b7b010d21e984b74e",
+    "n006.cfg": "5294a0e7b2cffc9cef36fc7459f02d1e6e5c87f4e8818650c8a6dcf580bd8fd1",
+    "n007.cfg": "2eb0a23a9420ce033b473e6391b1ef10d480b3c1138dc7b480e0de9b5b43e65e",
+    "n008.cfg": "cc2aa5a531352f1bbe2861e129c749b073589d6798cfd94eff3fb2d4939920c6",
+    "n009.cfg": "0445b6b75c1f7aab75cc981c07593ae46c1095242960007114f5b3badf1828f4",
+    "n010.cfg": "c0ae79c090516c9cac93b96a48b7983af21c61bd8ee68346fa7586c20faf3d60",
+    "n011.cfg": "e5ff34dd1240b496eefaf123047225139ffa098b632d81cb1aecc625794e9c36",
+    "n012.cfg": "258207c984eec1399367dcf98a8c861c67e92663c8b5a8beadab7240ecd091f0"
+  },
+  "runtime_sha256": "0854f010c49b950e2e1f7bd516e14f261c4c35e0b243e69ae7174ae626847509",
+  "probe_sha256": "5626dd3be6459f178741c5cfb514d5cc0afde5307944afb1875ad7061ee67293",
+  "process_wall_seconds": 4.585598726000171,
+  "timeout_seconds": 180,
+  "observer_options": [
+    "-Dstarloom.trace.limit=512"
+  ],
+  "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+}

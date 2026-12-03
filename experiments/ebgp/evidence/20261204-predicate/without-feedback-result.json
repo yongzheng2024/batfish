@@ -1,0 +1,27 @@
+{
+  "scope": "Fixed existing eBGP tree, fixed origins, community-set predicate functions; one concrete environment",
+  "devices": 4,
+  "prefixes": 3,
+  "intents": 3,
+  "initial_failed_intents": [
+    "p0_at_3"
+  ],
+  "message_transfers": 9,
+  "local_policy_evaluations": 9,
+  "function_cells": 6,
+  "provenance_nodes": 17,
+  "provenance_child_references": 6,
+  "obligation_literal_occurrences": 6,
+  "symbolic_flow_seconds": 0.0017200670117745176,
+  "native_simulations": 1,
+  "model_check_node_prefix_pairs": 12,
+  "input_sha256": {
+    "n000": "b9fa626b57aec890459f3f46895e168483293e2bcdfad481720ae75f42f0b174",
+    "n001": "805ec27bcb46df147af0231a046d8693fcec840900a5853290ca3171ea684513",
+    "n002": "8f60485aa375779dd65a7625c4b9af8791ab084457f8d2f88d9fb7d36764b1c6",
+    "n003": "b3de54a8e86bfc69b67316db266a89b0104c2d8694e0e8e14aa9a60010c0412c"
+  },
+  "derive_seconds": 1.9561994122341275e-05,
+  "status": "NO_IMPLEMENTATION_IN_LITERAL_LANGUAGE",
+  "realize_seconds": 1.793599221855402e-05
+}

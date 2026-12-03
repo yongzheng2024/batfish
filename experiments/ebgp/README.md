@@ -2,6 +2,8 @@
 
 运行真实 Batfish IBDP 的 concrete route-message simulation。当前有实验基础设施、消息观察、一个受限的自动 community 修复原型和结构缺失检查；一般的模块化修复尚未解决。参见 [探索计划](PLAN.md)、[执行边界](ENGINE_MAP.md) 和 [实验记录](RESULTS.md)。
 
+后续方向已转向 [predicate-flow 实验](PREDICATE_FLOW.md)：固定已有结构，从 symbolic message 中的共享对象调用联合推导行为要求，让局部实现能力反馈给跨设备阻断位置的选择。旧 `frontier.py` 保留作历史对照，未继续扩充其故障修复规则。
+
 ## 范围和输入
 
 六设备案例借鉴 `user-study` 的拓扑、community producer/consumer、共享过滤与选路问题，重新规范化为直接相连的 eBGP、IPv4、default VRF、单路径。原文件哈希保存在 `baseline.json`；这些案例不是原 user-study 的逐字复制。

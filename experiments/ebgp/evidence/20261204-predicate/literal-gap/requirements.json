@@ -1,0 +1,33 @@
+{
+  "status": "UNRESOLVED_IMPLEMENTATION_CHOICES",
+  "decisions": {
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]": true,
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]": false
+  },
+  "pending": [
+    {
+      "cube": {
+        "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]": true
+      },
+      "intents": [
+        "p2_at_2"
+      ]
+    }
+  ],
+  "implementation_feedback": [
+    {
+      "cell": "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]",
+      "requested": false,
+      "conflict": {
+        "positive_cell": "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]",
+        "negative_cells": [
+          "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]",
+          "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]"
+        ],
+        "reason": "Every literal available to this positive example is excluded by negative examples"
+      }
+    }
+  ],
+  "local_capability_checks": 4,
+  "reason": "No locally realizable extension of the chosen witnesses; earlier choices were not backtracked"
+}

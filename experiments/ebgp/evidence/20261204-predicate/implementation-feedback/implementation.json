@@ -1,0 +1,29 @@
+{
+  "status": "IMPLEMENTED",
+  "objects": [
+    {
+      "device": "n001",
+      "kind": "community-list",
+      "name": "SHARED",
+      "before": [
+        "ip community-list standard SHARED permit 65000:30"
+      ],
+      "after": [
+        "ip community-list standard SHARED permit 65000:20",
+        "ip community-list standard SHARED permit 65000:30"
+      ]
+    },
+    {
+      "device": "n002",
+      "kind": "community-list",
+      "name": "SHARED",
+      "before": [
+        "ip community-list standard SHARED permit 65000:30"
+      ],
+      "after": [
+        "ip community-list standard SHARED permit 65000:10",
+        "ip community-list standard SHARED permit 65000:30"
+      ]
+    }
+  ]
+}

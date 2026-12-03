@@ -1,0 +1,1302 @@
+{
+  "schema_version" : 1,
+  "engine" : "Batfish native IBDP concrete route-message computation",
+  "scope" : "One concrete snapshot; main-RIB/session checks, not packet delivery or universal convergence proof",
+  "parse_status" : {
+    "configs/n000.cfg" : "PASSED",
+    "configs/n001.cfg" : "PASSED",
+    "configs/n002.cfg" : "PASSED",
+    "configs/n003.cfg" : "PASSED"
+  },
+  "parse_warnings" : { },
+  "conversion_warnings" : {
+    "internet" : { }
+  },
+  "undefined_references" : {
+    "configs/n000.cfg" : { },
+    "configs/n001.cfg" : { },
+    "configs/n002.cfg" : { },
+    "configs/n003.cfg" : { }
+  },
+  "main_ribs" : {
+    "n000/default" : [
+      {
+        "prefix" : "10.64.0.0/30",
+        "protocol" : "CONNECTED",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/0",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "10.64.0.1/32",
+        "protocol" : "LOCAL",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/0",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "172.16.0.0/24",
+        "protocol" : "STATIC",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "null_interface",
+        "admin" : 1,
+        "metric" : 0
+      },
+      {
+        "prefix" : "172.16.1.0/24",
+        "protocol" : "STATIC",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "null_interface",
+        "admin" : 1,
+        "metric" : 0
+      }
+    ],
+    "n001/default" : [
+      {
+        "prefix" : "10.64.0.0/30",
+        "protocol" : "CONNECTED",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/0",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "10.64.0.2/32",
+        "protocol" : "LOCAL",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/0",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "10.64.0.4/30",
+        "protocol" : "CONNECTED",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/1",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "10.64.0.5/32",
+        "protocol" : "LOCAL",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/1",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "172.16.0.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.1",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      },
+      {
+        "prefix" : "172.16.1.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.1",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      }
+    ],
+    "n002/default" : [
+      {
+        "prefix" : "10.64.0.4/30",
+        "protocol" : "CONNECTED",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/0",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "10.64.0.6/32",
+        "protocol" : "LOCAL",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/0",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "10.64.0.8/30",
+        "protocol" : "CONNECTED",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/1",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "10.64.0.9/32",
+        "protocol" : "LOCAL",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/1",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "172.16.0.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.5",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64513, 64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      },
+      {
+        "prefix" : "172.16.1.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.5",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64513, 64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      }
+    ],
+    "n003/default" : [
+      {
+        "prefix" : "10.64.0.10/32",
+        "protocol" : "LOCAL",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/0",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "10.64.0.8/30",
+        "protocol" : "CONNECTED",
+        "next_hop_ip" : "AUTO/NONE(-1l)",
+        "next_hop_interface" : "GigabitEthernet0/0",
+        "admin" : 0,
+        "metric" : 0
+      },
+      {
+        "prefix" : "172.16.0.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.9",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64514, 64513, 64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      },
+      {
+        "prefix" : "172.16.1.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.9",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64514, 64513, 64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      }
+    ]
+  },
+  "bgp_ribs" : {
+    "n000/default" : [ ],
+    "n001/default" : [
+      {
+        "prefix" : "172.16.0.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.1",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      },
+      {
+        "prefix" : "172.16.1.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.1",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      }
+    ],
+    "n002/default" : [
+      {
+        "prefix" : "172.16.0.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.5",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64513, 64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      },
+      {
+        "prefix" : "172.16.1.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.5",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64513, 64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      }
+    ],
+    "n003/default" : [
+      {
+        "prefix" : "172.16.0.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.9",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64514, 64513, 64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      },
+      {
+        "prefix" : "172.16.1.0/24",
+        "protocol" : "BGP",
+        "next_hop_ip" : "10.64.0.9",
+        "next_hop_interface" : "dynamic",
+        "admin" : 20,
+        "metric" : 0,
+        "as_path" : "[64514, 64513, 64512]",
+        "local_preference" : 100,
+        "communities" : [
+          "65000:10"
+        ]
+      }
+    ]
+  },
+  "sessions" : [
+    {
+      "source" : "n000",
+      "target" : "n001",
+      "source_vrf" : "default",
+      "target_vrf" : "default",
+      "ebgp" : true,
+      "session_type" : "EBGP_SINGLEHOP"
+    },
+    {
+      "source" : "n001",
+      "target" : "n000",
+      "source_vrf" : "default",
+      "target_vrf" : "default",
+      "ebgp" : true,
+      "session_type" : "EBGP_SINGLEHOP"
+    },
+    {
+      "source" : "n001",
+      "target" : "n002",
+      "source_vrf" : "default",
+      "target_vrf" : "default",
+      "ebgp" : true,
+      "session_type" : "EBGP_SINGLEHOP"
+    },
+    {
+      "source" : "n002",
+      "target" : "n001",
+      "source_vrf" : "default",
+      "target_vrf" : "default",
+      "ebgp" : true,
+      "session_type" : "EBGP_SINGLEHOP"
+    },
+    {
+      "source" : "n002",
+      "target" : "n003",
+      "source_vrf" : "default",
+      "target_vrf" : "default",
+      "ebgp" : true,
+      "session_type" : "EBGP_SINGLEHOP"
+    },
+    {
+      "source" : "n003",
+      "target" : "n002",
+      "source_vrf" : "default",
+      "target_vrf" : "default",
+      "ebgp" : true,
+      "session_type" : "EBGP_SINGLEHOP"
+    }
+  ],
+  "prefix_trace_summary" : {
+    "n000" : {
+      "default" : { }
+    },
+    "n001" : {
+      "default" : { }
+    },
+    "n002" : {
+      "default" : { }
+    },
+    "n003" : {
+      "default" : { }
+    }
+  },
+  "trace_scope" : "Native aggregate prefix tracing; not a chronological message trace or a causal proof",
+  "iterations" : {
+    "bgpBestPathRibRoutesByIteration" : {
+      "1" : 2,
+      "2" : 4,
+      "3" : 6,
+      "4" : 6
+    },
+    "bgpMultipathRibRoutesByIteration" : {
+      "1" : 2,
+      "2" : 4,
+      "3" : 6,
+      "4" : 6
+    },
+    "dependentRoutesIterations" : 4,
+    "mainRibRoutesByIteration" : {
+      "1" : 16,
+      "2" : 18,
+      "3" : 20,
+      "4" : 20
+    },
+    "ospfInternalIterations" : 1,
+    "version" : "0.36.0",
+    "warnings" : { }
+  },
+  "route_message_observation" : {
+    "enabled" : true,
+    "counts" : {
+      "RECEIVE" : 12,
+      "IMPORT_PROTOCOL_REJECT" : 6,
+      "IMPORT_POLICY_REJECT" : 0,
+      "IMPORT_ACCEPT" : 6,
+      "EXPORT_PROTOCOL_REJECT" : 0,
+      "EXPORT_POLICY_REJECT" : 20
+    },
+    "received_withdrawals" : 0,
+    "sample_limit" : 512,
+    "sample_prefix" : null,
+    "eligible_events" : 44,
+    "omitted_events" : 0,
+    "samples" : [
+      {
+        "sequence" : 0,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n002",
+        "target" : "n003",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.10~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.6/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 1,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n002",
+        "target" : "n003",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.10~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.4/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 2,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n002",
+        "target" : "n003",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.10~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.9/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 3,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n000",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.2~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.1/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 4,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n002",
+        "target" : "n003",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.10~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.8/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 5,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n000",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.2~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.0/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 6,
+        "stage" : "RECEIVE",
+        "source" : "n000",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.1",
+          "metric" : 0,
+          "as_path" : "[64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 7,
+        "stage" : "IMPORT_ACCEPT",
+        "source" : "n000",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.1",
+          "metric" : 0,
+          "as_path" : "[64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.1",
+          "metric" : 0,
+          "as_path" : "[64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        }
+      },
+      {
+        "sequence" : 8,
+        "stage" : "RECEIVE",
+        "source" : "n000",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.1",
+          "metric" : 0,
+          "as_path" : "[64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 9,
+        "stage" : "IMPORT_ACCEPT",
+        "source" : "n000",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.1",
+          "metric" : 0,
+          "as_path" : "[64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.1",
+          "metric" : 0,
+          "as_path" : "[64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        }
+      },
+      {
+        "sequence" : 10,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n002",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.5~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.6/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 11,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n002",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.5~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.4/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 12,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n002",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.5~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.9/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 13,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n002",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.5~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.8/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 14,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n001",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.6~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.2/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 15,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n001",
+        "target" : "n000",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.1~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.2/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 16,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n001",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.6~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.0/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 17,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n001",
+        "target" : "n000",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.1~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.0/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 18,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n001",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.6~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.5/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 19,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n001",
+        "target" : "n000",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.1~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.5/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 20,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n001",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.6~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.4/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 21,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n001",
+        "target" : "n000",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.1~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.4/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 22,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n003",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.9~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.10/32",
+          "protocol" : "LOCAL",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 23,
+        "stage" : "EXPORT_POLICY_REJECT",
+        "source" : "n003",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : "~BGP_PEER_EXPORT_POLICY:default:10.64.0.9~",
+        "action" : "UNKNOWN",
+        "input" : {
+          "prefix" : "10.64.0.8/30",
+          "protocol" : "CONNECTED",
+          "next_hop" : "AUTO/NONE(-1l)",
+          "metric" : 0
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 24,
+        "stage" : "RECEIVE",
+        "source" : "n001",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.5",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 25,
+        "stage" : "RECEIVE",
+        "source" : "n001",
+        "target" : "n000",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.2",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 26,
+        "stage" : "IMPORT_PROTOCOL_REJECT",
+        "source" : "n001",
+        "target" : "n000",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.2",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 27,
+        "stage" : "IMPORT_ACCEPT",
+        "source" : "n001",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.5",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.5",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        }
+      },
+      {
+        "sequence" : 28,
+        "stage" : "RECEIVE",
+        "source" : "n001",
+        "target" : "n000",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.2",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 29,
+        "stage" : "IMPORT_PROTOCOL_REJECT",
+        "source" : "n001",
+        "target" : "n000",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.2",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 30,
+        "stage" : "RECEIVE",
+        "source" : "n001",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.5",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 31,
+        "stage" : "IMPORT_ACCEPT",
+        "source" : "n001",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.5",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.5",
+          "metric" : 0,
+          "as_path" : "[64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        }
+      },
+      {
+        "sequence" : 32,
+        "stage" : "RECEIVE",
+        "source" : "n002",
+        "target" : "n003",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.9",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 33,
+        "stage" : "RECEIVE",
+        "source" : "n002",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.6",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 34,
+        "stage" : "IMPORT_ACCEPT",
+        "source" : "n002",
+        "target" : "n003",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.9",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.9",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        }
+      },
+      {
+        "sequence" : 35,
+        "stage" : "IMPORT_PROTOCOL_REJECT",
+        "source" : "n002",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.6",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 36,
+        "stage" : "RECEIVE",
+        "source" : "n002",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.6",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 37,
+        "stage" : "RECEIVE",
+        "source" : "n002",
+        "target" : "n003",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.9",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 38,
+        "stage" : "IMPORT_PROTOCOL_REJECT",
+        "source" : "n002",
+        "target" : "n001",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.6",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 39,
+        "stage" : "IMPORT_ACCEPT",
+        "source" : "n002",
+        "target" : "n003",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.9",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.9",
+          "metric" : 0,
+          "as_path" : "[64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        }
+      },
+      {
+        "sequence" : 40,
+        "stage" : "RECEIVE",
+        "source" : "n003",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.10",
+          "metric" : 0,
+          "as_path" : "[64515, 64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 41,
+        "stage" : "IMPORT_PROTOCOL_REJECT",
+        "source" : "n003",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.0.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.10",
+          "metric" : 0,
+          "as_path" : "[64515, 64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 42,
+        "stage" : "RECEIVE",
+        "source" : "n003",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.10",
+          "metric" : 0,
+          "as_path" : "[64515, 64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      },
+      {
+        "sequence" : 43,
+        "stage" : "IMPORT_PROTOCOL_REJECT",
+        "source" : "n003",
+        "target" : "n002",
+        "vrf" : "default",
+        "policy" : null,
+        "action" : "ADD",
+        "input" : {
+          "prefix" : "172.16.1.0/24",
+          "protocol" : "BGP",
+          "next_hop" : "10.64.0.10",
+          "metric" : 0,
+          "as_path" : "[64515, 64514, 64513, 64512]",
+          "local_preference" : 100,
+          "communities" : [
+            "65000:10"
+          ]
+        },
+        "output" : null
+      }
+    ],
+    "scope" : "IPv4 delta deliveries and selected import/export outcomes across the whole computeDataPlane call; repeated deliveries count separately; sample sequence is observer order, not distributed causality; export events have action UNKNOWN because transformation has no advertisement reason"
+  },
+  "parse_seconds" : 3.423158206,
+  "simulation_seconds" : 0.340637396
+}

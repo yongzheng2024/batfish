@@ -1,0 +1,27 @@
+{
+  "status": "NO_IMPLEMENTATION_IN_LITERAL_LANGUAGE",
+  "device": "n001",
+  "object": "SHARED",
+  "reason": "A required positive input has no literal available outside negative inputs",
+  "examples": [
+    {
+      "input": [
+        "65000:10",
+        "65000:20"
+      ],
+      "desired": true
+    },
+    {
+      "input": [
+        "65000:10"
+      ],
+      "desired": false
+    },
+    {
+      "input": [
+        "65000:20"
+      ],
+      "desired": false
+    }
+  ]
+}

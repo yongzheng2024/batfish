@@ -1,0 +1,8 @@
+{
+  "status": "INCONSISTENT_FIXED_MODEL",
+  "conflict": [
+    "p0_at_3",
+    "p1_at_3"
+  ],
+  "reason": "All blocking choices are required by positive intents"
+}

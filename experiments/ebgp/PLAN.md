@@ -1,5 +1,7 @@
 # 探索计划：让边界要求与配置实现一起确定
 
+**2026-12-04 后续调整。** 按新的讨论，暂不处理 missing peer / origination；不再把下文的 structural capability 输入作为当前下一步。先假设已有 session tree、单一 origin、无路径竞争，检验共享对象调用能否聚合大量 intents，并用实现反馈延迟选择中间边界。可执行进展、反例与限制见 [PREDICATE_FLOW.md](PREDICATE_FLOW.md)。这些假设是可放开的实验边界，不是硬编码故障类别。下文保留首轮计划与证据，不能将其当作新方法已经实现的能力清单。
+
 本轮先建立可反驳的方法实验，不把一个修复启发式固定成架构。当前可执行部分是 native concrete simulation、有限消息观察、受限 community 修复、结构缺失检查；自动 assume-guarantee 推导尚未实现。
 
 ## 固定骨架

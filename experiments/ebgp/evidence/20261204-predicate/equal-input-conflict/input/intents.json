@@ -1,0 +1,20 @@
+{
+  "targets": [
+    {
+      "id": "p1_at_3",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": false,
+      "prefix": "172.16.1.0/24"
+    }
+  ],
+  "protect": [
+    {
+      "id": "p0_at_3",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.16.0.0/24"
+    }
+  ]
+}

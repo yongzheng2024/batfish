@@ -1,0 +1,49 @@
+{
+  "status": "FUNCTIONAL_REQUIREMENTS_DERIVED",
+  "decisions": {
+    "[\"n002\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]": true,
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]": true,
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]": false,
+    "[\"n002\",\"community-list\",\"SHARED\",[\"65000:20\"]]": false
+  },
+  "positive_reasons": {
+    "[\"n002\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]": [
+      "p0_at_3"
+    ],
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]": [
+      "p0_at_3"
+    ]
+  },
+  "negative_witnesses": [
+    {
+      "cell": "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]",
+      "value": false,
+      "intents": [
+        "p1_at_3"
+      ]
+    },
+    {
+      "cell": "[\"n002\",\"community-list\",\"SHARED\",[\"65000:20\"]]",
+      "value": false,
+      "intents": [
+        "p2_at_3"
+      ]
+    }
+  ],
+  "implementation_feedback": [
+    {
+      "cell": "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]",
+      "requested": false,
+      "conflict": {
+        "positive_cell": "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]",
+        "negative_cells": [
+          "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]",
+          "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]"
+        ],
+        "reason": "Every literal available to this positive example is excluded by negative examples"
+      }
+    }
+  ],
+  "local_capability_checks": 8,
+  "distinct_negative_clauses": 2
+}

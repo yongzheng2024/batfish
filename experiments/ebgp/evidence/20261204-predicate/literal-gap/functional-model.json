@@ -1,0 +1,97 @@
+{
+  "cells": {
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]": {
+      "device": "n001",
+      "kind": "community-list",
+      "name": "SHARED",
+      "input": [
+        "65000:10",
+        "65000:20"
+      ],
+      "native": false
+    },
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]": {
+      "device": "n001",
+      "kind": "community-list",
+      "name": "SHARED",
+      "input": [
+        "65000:10"
+      ],
+      "native": false
+    },
+    "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]": {
+      "device": "n001",
+      "kind": "community-list",
+      "name": "SHARED",
+      "input": [
+        "65000:20"
+      ],
+      "native": false
+    }
+  },
+  "terms": [
+    [
+      "const",
+      false
+    ],
+    [
+      "const",
+      true
+    ],
+    [
+      "var",
+      "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]"
+    ],
+    [
+      "not",
+      2
+    ],
+    [
+      "var",
+      "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]"
+    ],
+    [
+      "not",
+      4
+    ],
+    [
+      "var",
+      "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]"
+    ],
+    [
+      "not",
+      6
+    ]
+  ],
+  "obligations": [
+    {
+      "id": "p0_at_2",
+      "role": "targets",
+      "term": 2,
+      "desired": true
+    },
+    {
+      "id": "p1_at_2",
+      "role": "protect",
+      "term": 4,
+      "desired": false
+    },
+    {
+      "id": "p2_at_2",
+      "role": "protect",
+      "term": 6,
+      "desired": false
+    }
+  ],
+  "path_clauses": {
+    "2": {
+      "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\",\"65000:20\"]]": true
+    },
+    "4": {
+      "[\"n001\",\"community-list\",\"SHARED\",[\"65000:10\"]]": true
+    },
+    "6": {
+      "[\"n001\",\"community-list\",\"SHARED\",[\"65000:20\"]]": true
+    }
+  }
+}

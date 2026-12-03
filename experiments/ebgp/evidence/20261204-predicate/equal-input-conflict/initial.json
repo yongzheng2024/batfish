@@ -1,0 +1,27 @@
+{
+  "all_passed": false,
+  "intents": [
+    {
+      "id": "p1_at_3",
+      "role": "targets",
+      "passed": false,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.64.0.9"
+        ]
+      }
+    },
+    {
+      "id": "p0_at_3",
+      "role": "protect",
+      "passed": true,
+      "observed": {
+        "present": true,
+        "next_hops": [
+          "10.64.0.9"
+        ]
+      }
+    }
+  ]
+}

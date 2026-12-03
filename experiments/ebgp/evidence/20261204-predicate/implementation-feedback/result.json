@@ -1,0 +1,36 @@
+{
+  "scope": "Fixed existing eBGP tree, fixed origins, community-set predicate functions; one concrete environment",
+  "devices": 4,
+  "prefixes": 3,
+  "intents": 3,
+  "initial_failed_intents": [
+    "p0_at_3"
+  ],
+  "message_transfers": 9,
+  "local_policy_evaluations": 9,
+  "function_cells": 6,
+  "provenance_nodes": 17,
+  "provenance_child_references": 6,
+  "obligation_literal_occurrences": 6,
+  "symbolic_flow_seconds": 0.0009937469876604155,
+  "native_simulations": 2,
+  "model_check_node_prefix_pairs": 12,
+  "engine_sha256": "de5b3e1c62b5f6c29d13735887919f5fee1168820c06684af39e2115d0a6ec0b",
+  "intents_sha256": "a31e919ed6dbb667df2e11fcde547d45eeaa45345b06df470b830a7bb415db24",
+  "input_sha256": {
+    "n000": "b9fa626b57aec890459f3f46895e168483293e2bcdfad481720ae75f42f0b174",
+    "n001": "805ec27bcb46df147af0231a046d8693fcec840900a5853290ca3171ea684513",
+    "n002": "8f60485aa375779dd65a7625c4b9af8791ab084457f8d2f88d9fb7d36764b1c6",
+    "n003": "b3de54a8e86bfc69b67316db266a89b0104c2d8694e0e8e14aa9a60010c0412c"
+  },
+  "derive_seconds": 0.00014626799384132028,
+  "status": "SATISFIED_IN_SNAPSHOT",
+  "local_capability_checks": 8,
+  "implementation_feedback_count": 1,
+  "realize_seconds": 0.00012716298806481063,
+  "changed_objects": 2,
+  "baseline_simulation_seconds": 0.354704762,
+  "validation_simulation_seconds": 0.403615677,
+  "baseline_process_wall_seconds": 3.778058986994438,
+  "validation_process_wall_seconds": 3.976289190002717
+}

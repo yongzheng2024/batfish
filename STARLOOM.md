@@ -2,6 +2,8 @@
 
 从 Batfish / SpecLens 的 `1a7e846df4` 创建的独立实验分支。冻结的原目录不参与实验修改。
 
-当前入口：[eBGP simulation lab](experiments/ebgp/README.md)。先建立可以反驳方法的错误案例、原生仿真和测量，再探索设备级解释与修复。协调与验证必须基于 concrete route-message simulation；不调用 SMT，不先求全网目标 RIB。
+当前入口：[eBGP simulation lab](experiments/ebgp/README.md)。先建立可以反驳方法的错误案例、原生仿真和测量，再探索设备级解释与修复。探索基于 route-message simulation，可以保留未定的对象行为；最终配置由原生 concrete simulation 验证。不调用 SMT，不先求全网目标 RIB。
+
+最新实验：[共享谓词行为与实现反馈](experiments/ebgp/PREDICATE_FLOW.md)。暂时固定 peer、origination 和单一路径，联合成功与失败 intents，探索从共享对象的输入推导部分行为要求。这是受限的 symbolic message 实验，尚非一般的模块化修复方法。
 
 原有 object module / programmable repair 保留在历史与代码中，作为模块语义和配置实现的参考。它们不自动成为本实验的求解后端。
