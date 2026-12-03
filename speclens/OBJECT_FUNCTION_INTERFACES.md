@@ -154,3 +154,30 @@ filter, or run the complete `full_encoding_tests` target. Generated review files
 for this increment are under `smts/object_function_predicates_0001`. The Python
 checker automatically validates the additional fixtures when present. Twenty-seven
 focused Java tests pass across the two targets.
+
+
+## Route-map compiler integration
+
+Selected eBGP entry policies and named `CallExpr` policy uses now share the same
+function registry. Cisco export wrappers are retained: only the named source
+route-map call is opened. This matters when one configuration object is attached
+to both import and export. Export preprocessing increments the AS-path length
+before the application; the repair result must be at least that prepared length.
+The function does not add another hop.
+
+Closing a parent preserves independently opened child predicates. Opening a parent
+gates its original POLICY definitions, including child constraints, while retaining
+PROTOCOL_INPUT definitions. Unknown policies return a decisive accept/reject result;
+arbitrary context-dependent fallthrough repair and unsupported side effects are not
+part of this bounded interface. Existing native evaluation remains in the closed
+branch. No result aliases are registered in the scalar variable inventory.
+
+The route-map increment passes 34 focused Java tests (12 interface/guard tests and
+22 parsed-network tests). Generated-SMT checks independently prove native-mode
+recovery for import, community-bearing route-map, and mixed import/export fixtures.
+Additional checks cover prepend-only bounds, attribute/community changes, rejected
+and unavailable routes, both parent/child flags, three-peer conflict, device
+isolation, and a single export increment. Artifacts are local under
+`smts/object_function_route_maps_0001`; they are not source fixtures or committed
+outputs. Functional subspec extraction and concrete candidate realization are the
+next separate gates.

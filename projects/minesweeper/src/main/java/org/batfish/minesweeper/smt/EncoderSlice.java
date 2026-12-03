@@ -2200,7 +2200,7 @@ class EncoderSlice {
           TransferSSA f = new TransferSSA(
               this, conf, varsOther, vars, proto, statements, cost, ge, false,
               _logicalGraph.getGraph().getAllCommunitiesIndex());
-          TransferEncoding encoding = f.computeEncoding(false);
+          TransferEncoding encoding = f.computeEncoding(false, pol == null ? null : pol.getName());
           addTransferDefinitions(encoding);
           importFunction = encoding.getRelation();
 
@@ -2357,7 +2357,7 @@ class EncoderSlice {
         TransferSSA f = new TransferSSA(
             this, conf, varsOther, vars, proto, statements, cost, ge, true,
             _logicalGraph.getGraph().getAllCommunitiesIndex());
-        TransferEncoding encoding = f.computeEncoding(isEbgp);
+        TransferEncoding encoding = f.computeEncoding(isEbgp, pol == null ? null : pol.getName());
         addTransferDefinitions(encoding);
         acc = encoding.getRelation();
 

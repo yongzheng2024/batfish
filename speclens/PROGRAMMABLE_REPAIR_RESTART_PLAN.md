@@ -402,3 +402,16 @@ sharing and cross-device isolation pass Java and independent generated-SMT check
 There are 27 focused Java tests across the interface and encoding targets.
 Route-map opening, functional contract extraction and concrete candidate checking
 remain active work; generated examples stay local and out of commits.
+
+
+### Route-map compiler integration
+
+The predicate milestone is committed as `87efb7a1c7`. Route-map opening now uses the
+same device-local registry at entry policies and named policy-expression calls.
+The latter is necessary for Cisco's generated export wrappers; replacing a wrapper
+would incorrectly replace protocol behavior along with configuration behavior.
+Thirty-four focused Java tests and independent exported-SMT equivalence checks
+cover this increment, including mixed import/export and all parent/child modes.
+The existing cases and full backups remain untouched. UF contract extraction,
+semantic export metadata, and concrete candidate/configuration checks remain to be
+completed; the earlier introductory status paragraphs describe historical stages.

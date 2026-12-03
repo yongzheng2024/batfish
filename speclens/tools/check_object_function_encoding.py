@@ -75,7 +75,7 @@ def check_artifacts(directory, timeout_ms=30000):
         checks[f"{kind}/new_scalar_variables"] = 0
         checks[f"{kind}/function"] = str(application.decl().name())
     # Additional fixtures are generated after compiler integration of selected predicates.
-    for kind in ("prefix_list", "community_list"):
+    for kind in ("prefix_list", "community_list", "route_map", "route_map_communities"):
         case = directory / (kind + "_programmable")
         if not case.exists():
             continue
@@ -103,8 +103,28 @@ def check_artifacts(directory, timeout_ms=30000):
                 data = path.read_bytes()
                 hashes[str(path.relative_to(directory))] = sha256(data).hexdigest()
                 check(f"{kind}/{scenario}", z3.And(*z3.parse_smt2_string(data.decode())), expected)
+    for kind in ("prefix_list", "community_list"):
+        for parent in (False, True):
+            for child in (False, True):
+                path = directory / (kind + "_composition") / f"mode_{str(parent).lower()}_{str(child).lower()}.smt2"
+                if path.exists():
+                    check(str(path.relative_to(directory)), z3.And(*z3.parse_smt2_file(str(path))),
+                          z3.sat if parent or child else z3.unsat)
+        path = directory / (kind + "_composition") / "unavailable.smt2"
+        if path.exists():
+            check(str(path.relative_to(directory)), z3.And(*z3.parse_smt2_file(str(path))), z3.unsat)
+    mixed = directory / "route_map_import_export"
+    if (mixed / "original_encoding.smt2").exists():
+        original = z3.And(*z3.parse_smt2_file(str(mixed / "original_encoding.smt2")))
+        modified = z3.And(*z3.parse_smt2_file(str(mixed / "modified_encoding.smt2")))
+        closed = z3.simplify(z3.substitute(modified, (z3.Bool("Enabled_r0_route_map_IMPORT"), z3.BoolVal(False))))
+        check("route_map/import_export_closed_equivalence", z3.Xor(original, closed), z3.unsat)
+    for name, expected in (("single_increment", z3.sat), ("too_short", z3.unsat)):
+        path = directory / "route_map_import_export" / (name + ".smt2")
+        if path.exists():
+            check(str(path.relative_to(directory)), z3.And(*z3.parse_smt2_file(str(path))), expected)
     return {
-        "scope": "Native interfaces and available predicate compiler fixtures; contract extraction is not checked here",
+        "scope": "Native interfaces and available object compiler fixtures; contract extraction is not checked here",
         "z3_version": z3.get_version_string(),
         "checks": checks,
         "source_sha256": hashes,

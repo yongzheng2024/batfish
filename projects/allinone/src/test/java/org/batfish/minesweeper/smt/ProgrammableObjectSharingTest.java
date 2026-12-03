@@ -65,12 +65,14 @@ public final class ProgrammableObjectSharingTest {
               + "ip prefix-list MATCH deny 203.0.113.0/24\n"
               + "route-map IMPORT permit 10\n"
               + " match ip address prefix-list MATCH\n");
-    } else {
+    } else if (kind.equals("community_list")) {
       result.append(
           "!\n"
               + "ip community-list standard MATCH deny 65000:100\n"
               + "route-map IMPORT permit 10\n"
               + " match community MATCH\n");
+    } else {
+      result.append("!\nroute-map IMPORT deny 10\n");
     }
     return result.append("!\nend\n").toString();
   }
@@ -97,17 +99,20 @@ public final class ProgrammableObjectSharingTest {
     Encoder encoder = new Encoder(graph, question, ImmutableSet.of());
     try {
       ConfigurationObjectFunctions.Kind objectKind =
-          kind.equals("prefix_list")
-              ? ConfigurationObjectFunctions.Kind.PREFIX_LIST
-              : ConfigurationObjectFunctions.Kind.COMMUNITY_LIST;
+          kind.equals("route_map")
+              ? ConfigurationObjectFunctions.Kind.ROUTE_MAP
+              : kind.equals("prefix_list")
+                  ? ConfigurationObjectFunctions.Kind.PREFIX_LIST
+                  : ConfigurationObjectFunctions.Kind.COMMUNITY_LIST;
+      String objectName = kind.equals("route_map") ? "IMPORT" : "MATCH";
       List<BoolExpr> modes = new ArrayList<>();
       modes.add(
           encoder.registerProgrammableObject(
-              new ConfigurationObjectFunctions.ObjectId("r0", objectKind, "MATCH")));
+              new ConfigurationObjectFunctions.ObjectId("r0", objectKind, objectName)));
       if (differentDevices) {
         modes.add(
             encoder.registerProgrammableObject(
-                new ConfigurationObjectFunctions.ObjectId("r1", objectKind, "MATCH")));
+                new ConfigurationObjectFunctions.ObjectId("r1", objectKind, objectName)));
       }
       encoder.computeEncoding();
       Context ctx = encoder.getCtx();
@@ -190,5 +195,15 @@ public final class ProgrammableObjectSharingTest {
   @Test
   public void testDeviceLocalCommunityLists() throws Exception {
     verify("community_list", true);
+  }
+
+  @Test
+  public void testSharedRouteMap() throws Exception {
+    verify("route_map", false);
+  }
+
+  @Test
+  public void testDeviceLocalRouteMaps() throws Exception {
+    verify("route_map", true);
   }
 }

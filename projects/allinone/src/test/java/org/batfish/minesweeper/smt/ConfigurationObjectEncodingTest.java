@@ -48,6 +48,10 @@ public final class ConfigurationObjectEncodingTest {
       case "route_map":
         policy = "route-map IMPORT permit 10\n set local-preference 150\n";
         break;
+      case "route_map_communities":
+        policy =
+            "route-map IMPORT permit 10\n set local-preference 150\n set community 65000:100\n";
+        break;
       default:
         throw new IllegalArgumentException(object);
     }
@@ -208,12 +212,19 @@ public final class ConfigurationObjectEncodingTest {
   }
 
   private void verifyProgrammablePredicate(String kind) throws Exception {
-    String source = config(kind).replace("MATCH permit", "MATCH deny");
+    boolean routeMap = kind.startsWith("route_map");
+    String source =
+        routeMap
+            ? config(kind).replace("route-map IMPORT permit", "route-map IMPORT deny")
+            : config(kind).replace("MATCH permit", "MATCH deny");
+    String objectName = routeMap ? "IMPORT" : "MATCH";
     String fixture = kind + "_programmable";
     ConfigurationObjectFunctions.Kind objectKind =
-        kind.equals("prefix_list")
-            ? ConfigurationObjectFunctions.Kind.PREFIX_LIST
-            : ConfigurationObjectFunctions.Kind.COMMUNITY_LIST;
+        routeMap
+            ? ConfigurationObjectFunctions.Kind.ROUTE_MAP
+            : kind.equals("prefix_list")
+                ? ConfigurationObjectFunctions.Kind.PREFIX_LIST
+                : ConfigurationObjectFunctions.Kind.COMMUNITY_LIST;
     for (boolean selected : new boolean[] {false, true}) {
       Batfish batfish =
           BatfishTestUtils.getBatfishFromTestrigText(
@@ -233,7 +244,7 @@ public final class ConfigurationObjectEncodingTest {
         BoolExpr enabled =
             selected
                 ? encoder.registerProgrammableObject(
-                    new ConfigurationObjectFunctions.ObjectId("r0", objectKind, "MATCH"))
+                    new ConfigurationObjectFunctions.ObjectId("r0", objectKind, objectName))
                 : null;
         encoder.computeEncoding();
         Context ctx = encoder.getCtx();
@@ -304,6 +315,35 @@ public final class ConfigurationObjectEncodingTest {
           assertEquals(Status.UNSATISFIABLE, emptyCheck.check());
           save(fixture, "empty_counterexample.smt2", smt(ctx, empty));
         }
+        if (routeMap) {
+          check.push();
+          check.add(
+              enabled,
+              call.getOutput().getPermitted(),
+              ctx.mkLt(call.getOutput().getMetric(), input.getMetric()));
+          assertEquals(Status.UNSATISFIABLE, check.check());
+          check.pop();
+          check.push();
+          check.add(
+              enabled,
+              call.getOutput().getPermitted(),
+              ctx.mkEq(call.getOutput().getMetric(), ctx.mkInt(2)),
+              ctx.mkEq(call.getOutput().getLocalPref(), ctx.mkInt(200)));
+          assertEquals(Status.SATISFIABLE, check.check());
+          check.pop();
+          if (kind.equals("route_map_communities")) {
+            check.push();
+            check.add(
+                enabled,
+                call.getOutput().getPermitted(),
+                ctx.mkEq(input.getCommunities(), ctx.mkBV(0, input.getCommunities().getSortSize())),
+                ctx.mkEq(
+                    call.getOutput().getCommunities(),
+                    ctx.mkBV(1, input.getCommunities().getSortSize())));
+            assertEquals(Status.SATISFIABLE, check.check());
+            check.pop();
+          }
+        }
         assertEquals(1, encoder.getObjectFunctions().getModes().size());
         assertEquals(1, encoder.getObjectFunctions().getDeclarations().size());
         save(fixture, "modified_encoding.smt2", smt(ctx, base));
@@ -332,7 +372,7 @@ public final class ConfigurationObjectEncodingTest {
                     "kind",
                     kind,
                     "name",
-                    "MATCH",
+                    objectName,
                     "enabled",
                     enabled.toString(),
                     "function",
@@ -359,5 +399,228 @@ public final class ConfigurationObjectEncodingTest {
   @Test
   public void testProgrammableCommunityListEncoding() throws Exception {
     verifyProgrammablePredicate("community_list");
+  }
+
+  @Test
+  public void testProgrammableRouteMapEncoding() throws Exception {
+    verifyProgrammablePredicate("route_map");
+  }
+
+  @Test
+  public void testProgrammableRouteMapCommunities() throws Exception {
+    verifyProgrammablePredicate("route_map_communities");
+  }
+
+  private void verifyParentChild(String kind) throws Exception {
+    String source = config(kind).replace("MATCH permit", "MATCH deny");
+    Batfish batfish =
+        BatfishTestUtils.getBatfishFromTestrigText(
+            TestrigText.builder()
+                .setConfigurationBytes(
+                    ImmutableMap.of("r0.cfg", source.getBytes(StandardCharsets.UTF_8)))
+                .build(),
+            _temp);
+    Graph graph = new Graph(batfish, batfish.getSnapshot());
+    HeaderQuestion question = new HeaderQuestion();
+    question.setFullEncoding(true);
+    question.setDstIps(ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
+    Files.createDirectories(Paths.get(System.getenv("SMT_DIRECTORY_PREFIX")));
+    Encoder.createOutputDirectory();
+    Encoder encoder = new Encoder(graph, question, ImmutableSet.of());
+    try {
+      BoolExpr parent =
+          encoder.registerProgrammableObject(
+              new ConfigurationObjectFunctions.ObjectId(
+                  "r0", ConfigurationObjectFunctions.Kind.ROUTE_MAP, "IMPORT"));
+      BoolExpr child =
+          encoder.registerProgrammableObject(
+              new ConfigurationObjectFunctions.ObjectId(
+                  "r0",
+                  kind.equals("prefix_list")
+                      ? ConfigurationObjectFunctions.Kind.PREFIX_LIST
+                      : ConfigurationObjectFunctions.Kind.COMMUNITY_LIST,
+                  "MATCH"));
+      encoder.computeEncoding();
+      Context ctx = encoder.getCtx();
+      ModuleInvocation call =
+          encoder.getMainSlice().getModuleInvocations().stream()
+              .filter(c -> c.getDirection() == ModuleInvocation.Direction.IMPORT)
+              .findFirst()
+              .get();
+      RouteInterface input = call.getEncoding().getPolicyInput();
+      BoolExpr base = ctx.mkAnd(encoder.getSolver().getAssertions());
+      BoolExpr facts =
+          ctx.mkAnd(
+              call.getInvoked(),
+              ctx.mkEq(input.getPrefixLength(), ctx.mkInt(24)),
+              ctx.mkEq(input.getMetric(), ctx.mkInt(1)),
+              ctx.mkEq(input.getMed(), ctx.mkInt(0)));
+      if (kind.equals("community_list")) {
+        facts =
+            ctx.mkAnd(
+                facts,
+                ctx.mkEq(
+                    input.getCommunities(), ctx.mkBV(1, input.getCommunities().getSortSize())));
+      }
+      for (boolean p : new boolean[] {false, true}) {
+        for (boolean c : new boolean[] {false, true}) {
+          BoolExpr query =
+              ctx.mkAnd(
+                  base,
+                  facts,
+                  p ? parent : ctx.mkNot(parent),
+                  c ? child : ctx.mkNot(child),
+                  call.getOutput().getPermitted());
+          Solver check = ctx.mkSolver();
+          check.add(query);
+          assertEquals(p || c ? Status.SATISFIABLE : Status.UNSATISFIABLE, check.check());
+          save(kind + "_composition", "mode_" + p + "_" + c + ".smt2", smt(ctx, query));
+        }
+      }
+      // A bypassed predicate cannot determine the opened parent's acceptance.
+      BoolExpr childCall =
+          kind.equals("prefix_list")
+              ? encoder
+                  .getObjectFunctions()
+                  .prefixList("r0", "MATCH", input.getDestinationIp(), input.getPrefixLength())
+              : encoder.getObjectFunctions().communityList("r0", "MATCH", input.getCommunities());
+      Solver bypass = ctx.mkSolver();
+      bypass.add(base, facts, parent, child, ctx.mkNot(childCall), call.getOutput().getPermitted());
+      assertEquals(Status.SATISFIABLE, bypass.check());
+      // The network activation still owns route existence when the object is open.
+      Solver unavailable = ctx.mkSolver();
+      unavailable.add(base, parent, ctx.mkNot(call.getInvoked()), call.getOutput().getPermitted());
+      assertEquals(Status.UNSATISFIABLE, unavailable.check());
+      save(
+          kind + "_composition",
+          "unavailable.smt2",
+          smt(ctx, ctx.mkAnd(unavailable.getAssertions())));
+      if (kind.equals("community_list")) {
+        Solver empty = ctx.mkSolver();
+        empty.add(
+            base,
+            parent,
+            child,
+            call.getInvoked(),
+            ctx.mkEq(input.getCommunities(), ctx.mkBV(0, input.getCommunities().getSortSize())),
+            childCall,
+            call.getOutput().getPermitted());
+        assertEquals(Status.SATISFIABLE, empty.check());
+        save(
+            kind + "_composition",
+            "empty_bypassed.smt2",
+            smt(ctx, ctx.mkAnd(empty.getAssertions())));
+      }
+    } finally {
+      encoder._smtWriter.close();
+      encoder.getCtx().close();
+    }
+  }
+
+  @Test
+  public void testPrefixParentChildModes() throws Exception {
+    verifyParentChild("prefix_list");
+  }
+
+  @Test
+  public void testCommunityParentChildModes() throws Exception {
+    verifyParentChild("community_list");
+  }
+
+  @Test
+  public void testSharedImportExportBoundary() throws Exception {
+    String source =
+        config("route_map")
+            .replace(
+                "router bgp 65000",
+                "interface GigabitEthernet0/2\n"
+                    + " ip address 10.0.2.1 255.255.255.252\n"
+                    + " no shutdown\n"
+                    + "!\n"
+                    + "router bgp 65000")
+            .replace(
+                " neighbor 10.0.1.2 route-map IMPORT in",
+                " neighbor 10.0.1.2 route-map IMPORT in\n"
+                    + " neighbor 10.0.2.2 remote-as 65102\n"
+                    + " neighbor 10.0.2.2 route-map IMPORT out");
+    for (boolean selected : new boolean[] {false, true}) {
+      Batfish batfish =
+          BatfishTestUtils.getBatfishFromTestrigText(
+              TestrigText.builder()
+                  .setConfigurationBytes(
+                      ImmutableMap.of("r0.cfg", source.getBytes(StandardCharsets.UTF_8)))
+                  .build(),
+              _temp);
+      Graph graph = new Graph(batfish, batfish.getSnapshot());
+      HeaderQuestion question = new HeaderQuestion();
+      question.setFullEncoding(true);
+      question.setDstIps(ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
+      Encoder.createOutputDirectory();
+      Encoder encoder = new Encoder(graph, question, ImmutableSet.of());
+      try {
+        BoolExpr enabled =
+            selected
+                ? encoder.registerProgrammableObject(
+                    new ConfigurationObjectFunctions.ObjectId(
+                        "r0", ConfigurationObjectFunctions.Kind.ROUTE_MAP, "IMPORT"))
+                : null;
+        encoder.computeEncoding();
+        Context ctx = encoder.getCtx();
+        save(
+            "route_map_import_export",
+            selected ? "modified_encoding.smt2" : "original_encoding.smt2",
+            smt(ctx, ctx.mkAnd(encoder.getSolver().getAssertions())));
+        if (!selected) {
+          continue;
+        }
+        Solver solver = ctx.mkSolver();
+        solver.add(encoder.getSolver().getAssertions());
+        solver.add(enabled);
+        ModuleInvocation imported = null, exported = null;
+        for (ModuleInvocation call : encoder.getMainSlice().getModuleInvocations()) {
+          if ("IMPORT".equals(call.getPolicyName())) {
+            if (call.getDirection() == ModuleInvocation.Direction.IMPORT) {
+              imported = call;
+            } else {
+              exported = call;
+            }
+          } else if (call.getDirection() == ModuleInvocation.Direction.IMPORT) {
+            solver.add(ctx.mkNot(call.getInput().getPermitted()));
+          } else if (call.getEdge().getStart().getName().equals("GigabitEthernet0/2")) {
+            exported = call; // Cisco's generated wrapper retains its own entry name.
+          }
+        }
+        assertNotNull(imported);
+        assertNotNull(exported);
+        RouteInterface input = imported.getEncoding().getPolicyInput();
+        solver.add(
+            imported.getInvoked(),
+            ctx.mkEq(input.getPrefixLength(), ctx.mkInt(24)),
+            ctx.mkEq(input.getMetric(), ctx.mkInt(1)),
+            imported.getOutput().getPermitted(),
+            ctx.mkEq(imported.getOutput().getMetric(), ctx.mkInt(1)),
+            exported.getInvoked(),
+            exported.getOutput().getPermitted());
+        assertEquals(1, encoder.getObjectFunctions().getDeclarations().size());
+        solver.push();
+        solver.add(ctx.mkEq(exported.getOutput().getMetric(), ctx.mkInt(2)));
+        assertEquals(Status.SATISFIABLE, solver.check());
+        save(
+            "route_map_import_export",
+            "single_increment.smt2",
+            smt(ctx, ctx.mkAnd(solver.getAssertions())));
+        solver.pop();
+        solver.add(ctx.mkLt(exported.getOutput().getMetric(), ctx.mkInt(2)));
+        assertEquals(Status.UNSATISFIABLE, solver.check());
+        save(
+            "route_map_import_export",
+            "too_short.smt2",
+            smt(ctx, ctx.mkAnd(solver.getAssertions())));
+        save("route_map_import_export", "r0.cfg", source);
+      } finally {
+        encoder._smtWriter.close();
+        encoder.getCtx().close();
+      }
+    }
   }
 }

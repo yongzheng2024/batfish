@@ -955,8 +955,19 @@ class TransferSSA {
       String name = c.getCalledPolicyName();
       RoutingPolicy pol = _conf.getRoutingPolicies().get(name);
       pCur = pCur.setCallContext(TransferParam.CallContext.EXPR_CALL);
+      SymbolicRouteBV callInput = new SymbolicRouteBV(pCur.getData());
+      int definitionStart = _definitions.size();
       TransferResult<BoolExpr, BoolExpr> r =
           compute(pol.getStatements(), pCur.indent().enterScope(name), initialResult());
+      ConfigurationObjectFunctions objects = _enc.getEncoder().getObjectFunctions();
+      BoolExpr enabled =
+          objects.getEnabled(
+              new ConfigurationObjectFunctions.ObjectId(
+                  _conf.getHostname(), ConfigurationObjectFunctions.Kind.ROUTE_MAP, name));
+      if (enabled != null) {
+        requireProgrammableEbgp();
+        r = openPolicyCall(name, callInput, pCur, r, definitionStart, objects, enabled);
+      }
       pCur.debug("CallExpr (return): " + r.getReturnValue());
       pCur.debug("CallExpr (fallthrough): " + r.getFallthroughValue());
       return r;
@@ -2223,19 +2234,204 @@ class TransferSSA {
 
   /** Computes the complete result without writing SSA definitions into the solver. */
   TransferEncoding computeEncoding(boolean isEbgp) {
+    return computeEncoding(isEbgp, null);
+  }
+
+  /** Named entry policies and their named policy calls share device-local repair objects. */
+  TransferEncoding computeEncoding(boolean isEbgp, String policyName) {
     _definitions.clear();
     _definitionPhase = TransferEncoding.Phase.PROTOCOL_INPUT;
     _policyResult = null;
     _outputBindings = null;
     _outputValidity = null;
     TransferParam<SymbolicRouteBV> p = preparePolicyInput(isEbgp);
+    SymbolicRouteBV preparedInput = new SymbolicRouteBV(p.getData());
     RouteInterface policyInput =
         new RouteInterface(p.getData(), _enc.getSymbolicPacket().getDstIp());
     _definitionPhase = TransferEncoding.Phase.POLICY;
     TransferResult<BoolExpr, BoolExpr> result = compute(_statements, p, initialResult());
+    TransferEncoding nativeEncoding =
+        new TransferEncoding(
+            policyInput,
+            _policyResult,
+            _definitions,
+            _outputBindings,
+            _outputValidity,
+            result.getReturnValue());
+    if (policyName == null) {
+      return nativeEncoding;
+    }
+    ConfigurationObjectFunctions objects = _enc.getEncoder().getObjectFunctions();
+    ConfigurationObjectFunctions.ObjectId id =
+        new ConfigurationObjectFunctions.ObjectId(
+            _conf.getHostname(), ConfigurationObjectFunctions.Kind.ROUTE_MAP, policyName);
+    BoolExpr enabled = objects.getEnabled(id);
+    if (enabled == null) {
+      return nativeEncoding;
+    }
+    requireProgrammableEbgp();
+    return openRouteMap(nativeEncoding, preparedInput, objects, policyName, enabled);
+  }
+
+  private TransferEncoding openRouteMap(
+      TransferEncoding nativeEncoding,
+      SymbolicRouteBV prepared,
+      ConfigurationObjectFunctions objects,
+      String name,
+      BoolExpr enabled) {
+    com.microsoft.z3.Context ctx = _enc.getCtx();
+    ConfigurationObjectFunctions.RouteMapApplication application =
+        objects.routeMap(_conf.getHostname(), name, nativeEncoding.getPolicyInput());
+    SymbolicRouteBV opened = new SymbolicRouteBV(prepared);
+    opened.setPermitted(application.getAccepted());
+    opened.setMetric(application.getMetric());
+    opened.setMed(application.getMed());
+    opened.setLocalPref(application.getLocalPref());
+    opened.setCommunitiesBitVec(application.getCommunities());
+    TransferParam<SymbolicRouteBV> openParam =
+        new TransferParam<>(opened, Encoder.ENABLE_DEBUGGING);
+    BoolExpr related =
+        relateVariables(openParam, initialResult().setReturnValue(application.getAccepted()));
+    Map<TransferEncoding.OutputField, BoolExpr> openBindings = _outputBindings;
+    BoolExpr openValidity = _outputValidity;
+    // The existing route domains apply to accepted function results through these bindings.
+    // A result that fails native output validity cannot be accepted by this repair capability.
+    BoolExpr openRelation =
+        ctx.mkAnd(
+            ctx.mkEq(_current.getPermitted(), application.getAccepted()),
+            ctx.mkImplies(
+                application.getAccepted(),
+                ctx.mkAnd(related, ctx.mkGe(application.getMetric(), prepared.getMetric()))));
+    List<TransferEncoding.Definition> definitions = new ArrayList<>();
+    for (TransferEncoding.Definition definition : nativeEncoding.getDefinitions()) {
+      definitions.add(
+          new TransferEncoding.Definition(
+              definition.getPhase(),
+              definition.getPolicyScope(),
+              definition.getPhase() == TransferEncoding.Phase.POLICY
+                  ? ctx.mkImplies(ctx.mkNot(enabled), definition.getConstraint())
+                  : definition.getConstraint()));
+    }
+    RouteInterface nativeResult = nativeEncoding.getPolicyResult();
+    SymbolicRouteBV selected = new SymbolicRouteBV(prepared);
+    selected.setPermitted(
+        (BoolExpr) selectPolicyValue(enabled, opened.getPermitted(), nativeResult.getPermitted()));
+    selected.setPrefixLength(
+        (ArithExpr)
+            selectPolicyValue(enabled, opened.getPrefixLength(), nativeResult.getPrefixLength()));
+    selected.setAdminDist(
+        (ArithExpr) selectPolicyValue(enabled, opened.getAdminDist(), nativeResult.getAdminDist()));
+    selected.setMetric(
+        (ArithExpr) selectPolicyValue(enabled, opened.getMetric(), nativeResult.getMetric()));
+    selected.setMed((ArithExpr) selectPolicyValue(enabled, opened.getMed(), nativeResult.getMed()));
+    selected.setLocalPref(
+        (ArithExpr) selectPolicyValue(enabled, opened.getLocalPref(), nativeResult.getLocalPref()));
+    selected.setCommunitiesBitVec(
+        (BitVecExpr)
+            selectPolicyValue(
+                enabled, opened.getCommunitiesBitVec(), nativeResult.getCommunities()));
+    Map<TransferEncoding.OutputField, BoolExpr> bindings = new java.util.LinkedHashMap<>();
+    for (Map.Entry<TransferEncoding.OutputField, BoolExpr> entry :
+        nativeEncoding.getOutputBindings().entrySet()) {
+      bindings.put(
+          entry.getKey(),
+          (BoolExpr) ctx.mkITE(enabled, openBindings.get(entry.getKey()), entry.getValue()));
+    }
     return new TransferEncoding(
-        policyInput, _policyResult, _definitions, _outputBindings, _outputValidity,
-        result.getReturnValue());
+        nativeEncoding.getPolicyInput(),
+        new RouteInterface(selected, _enc.getSymbolicPacket().getDstIp()),
+        definitions,
+        bindings,
+        (BoolExpr) ctx.mkITE(enabled, openValidity, nativeEncoding.getOutputValidity()),
+        (BoolExpr) ctx.mkITE(enabled, openRelation, nativeEncoding.getRelation()));
+  }
+
+  /** Preserve the parser's export wrapper while opening only its source policy call. */
+  private TransferResult<BoolExpr, BoolExpr> openPolicyCall(
+      String name,
+      SymbolicRouteBV input,
+      TransferParam<SymbolicRouteBV> p,
+      TransferResult<BoolExpr, BoolExpr> nativeResult,
+      int definitionStart,
+      ConfigurationObjectFunctions objects,
+      BoolExpr enabled) {
+    com.microsoft.z3.Context ctx = _enc.getCtx();
+    ConfigurationObjectFunctions.RouteMapApplication application =
+        objects.routeMap(
+            _conf.getHostname(),
+            name,
+            new RouteInterface(input, _enc.getSymbolicPacket().getDstIp()));
+    for (int i = definitionStart; i < _definitions.size(); i++) {
+      TransferEncoding.Definition definition = _definitions.get(i);
+      _definitions.set(
+          i,
+          new TransferEncoding.Definition(
+              definition.getPhase(),
+              definition.getPolicyScope(),
+              ctx.mkImplies(ctx.mkNot(enabled), definition.getConstraint())));
+    }
+    recordDefinition(
+        p,
+        ctx.mkImplies(
+            ctx.mkAnd(enabled, application.getAccepted()),
+            ctx.mkGe(application.getMetric(), input.getMetric())));
+    Map<String, Expr> nativeFields = new java.util.LinkedHashMap<>();
+    // Use the final changed value for each native field, as the caller's SSA merge does.
+    for (MsPair<String, Expr> change : nativeResult.getChangedVariables()) {
+      nativeFields.putIfAbsent(change.getFirst(), change.getSecond());
+    }
+    Map<String, Expr> openFields = new java.util.LinkedHashMap<>();
+    openFields.put("METRIC", application.getMetric());
+    openFields.put("MED", application.getMed());
+    openFields.put("LOCAL-PREF", application.getLocalPref());
+    if (application.getCommunities() != null) {
+      openFields.put("COMMUNITIES", application.getCommunities());
+    }
+    Map<String, Expr> inputFields = new java.util.LinkedHashMap<>();
+    inputFields.put("METRIC", input.getMetric());
+    inputFields.put("MED", input.getMed());
+    inputFields.put("LOCAL-PREF", input.getLocalPref());
+    inputFields.put("COMMUNITIES", input.getCommunitiesBitVec());
+    inputFields.put("PREFIX-LEN", input.getPrefixLength());
+    inputFields.put("ADMIN-DIST", input.getAdminDist());
+    for (String field : nativeFields.keySet()) {
+      if (field.equals("RETURN") || field.equals("FALLTHROUGH")) {
+        continue;
+      }
+      if (!inputFields.containsKey(field)) {
+        throw new IllegalArgumentException("Unsupported opened policy side effect: " + field);
+      }
+      if (!openFields.containsKey(field)) {
+        openFields.put(field, inputFields.get(field));
+      }
+    }
+    TransferResult<BoolExpr, BoolExpr> selected =
+        nativeResult
+            .clearChanged()
+            .setReturnValue(
+                (BoolExpr)
+                    ctx.mkITE(enabled, application.getAccepted(), nativeResult.getReturnValue()))
+            .setFallthroughValue(
+                (BoolExpr) ctx.mkITE(enabled, ctx.mkFalse(), nativeResult.getFallthroughValue()))
+            .setReturnAssignedValue(
+                (BoolExpr) ctx.mkITE(enabled, ctx.mkTrue(), nativeResult.getReturnAssignedValue()));
+    for (Map.Entry<String, Expr> field : openFields.entrySet()) {
+      Expr nativeValue = nativeFields.getOrDefault(field.getKey(), inputFields.get(field.getKey()));
+      Expr value = selectPolicyValue(enabled, field.getValue(), nativeValue);
+      selected = selected.addChangedVariable(field.getKey(), value);
+      updateSingleValue(p, field.getKey(), value);
+    }
+    return selected;
+  }
+
+  private Expr selectPolicyValue(BoolExpr enabled, Expr opened, Expr nativeValue) {
+    if (opened == null && nativeValue == null) {
+      return null;
+    }
+    if (opened == null || nativeValue == null || !opened.getSort().equals(nativeValue.getSort())) {
+      throw new IllegalArgumentException("Native/open policy result schemas differ");
+    }
+    return _enc.getCtx().mkITE(enabled, opened, nativeValue);
   }
 
   private void requireProgrammableEbgp() {
