@@ -1,6 +1,6 @@
 # Minesweeper programmable repair restart plan
 
-Date: 2026-12-04. Status: all seven acceptance gates completed for the bounded eBGP repair scope described below. Historical progress notes follow the completion record.
+Date: 2026-12-04. Status: the bounded shared-replacement-function workflow is verified. Independent native object definitions are an identified architectural gap; a quantified-definition prototype has been validated, but Java integration remains pending. Historical acceptance records below describe the earlier implementation.
 
 ## Objective
 
@@ -516,3 +516,27 @@ native configuration repairs. Current artifacts are in
 `smts/programmable_repair_communities_0001`; earlier counts and measurements above
 refer to the preceding implementation. See OBJECT_FUNCTION_INTERFACES.md for the
 schema and concrete 01 declaration. The original case inputs remain unchanged.
+
+
+### Architecture correction: define native objects before connecting them
+
+The user clarified that object modularization includes the known configuration
+implementation, not only a shared replacement function. The existing compiler keeps
+native per-call branches and therefore does not meet that stronger object boundary.
+The earlier completed checks remain evidence for replacement semantics, not evidence
+that native object implementation was compiled once independently of its calls.
+
+The next compiler design must bind each function to its native parameterized body,
+connect all uses through the same function, and open the implementation binding for
+repair. A small experiment (`speclens/tools/probe_object_definitions.py`) checks
+`declare-fun` plus guarded `forall` definitions, mode-independent connections,
+shared determinism and a closed parent with an opened child. Explicit mode fixing
+and native-definition substitution, or `macro-finder` for the tested definition,
+allow the existing QF extractor to compute the child subspec. Raw quantified input
+remains unsupported; one direct quantified SAT query timed out and is recorded as
+inconclusive. Finite instances are not a universal definition, as demonstrated by an
+uncalled-input counterexample. See OBJECT_FUNCTION_INTERFACES.md for results and
+`smts/object_definition_probe_0004` for reproducible formulas and reports.
+
+This is a design prototype only; there is no claim of completed Java integration
+or general support for quantified functional subspecification extraction.

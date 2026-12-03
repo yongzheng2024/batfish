@@ -1,9 +1,13 @@
 # Configuration object function interfaces
 
-The first increment implements explicit function interfaces in
+The current Java implementation provides shared replacement functions and verified
+native/open connection behavior. It does **not yet** compile each native configuration
+object into an independent function definition: closed branches still use the
+existing per-call native encoding. The object-definition experiment below addresses
+this architectural gap; it has not been integrated into the Java compiler.
+
+The interfaces live in
 [`ConfigurationObjectFunctions`](../projects/minesweeper/src/main/java/org/batfish/minesweeper/smt/ConfigurationObjectFunctions.java).
-Selected prefix-list and community-list objects now integrate with `TransferSSA`.
-Route-map opening and UF contract extraction remain subsequent increments.
 Ordinary verification, with no registered targets, still uses native encoding.
 
 ## Identity and expressions
@@ -384,3 +388,66 @@ were regenerated, with closed-mode equivalence and six concrete native repairs
 verified again. Updated artifacts are under `smts/programmable_repair_communities_0001`;
 `preserved_cases/01_route_map` contains the new native/programmed formulas and
 `subspec/functional_subspec.smt2`. Earlier output directories are historical snapshots.
+
+
+## Native object definitions: quantified prototype and extraction boundary
+
+The intended module boundary is now explicit: declare the object function, bind it
+to its configuration implementation in closed mode, then connect existing network
+records to applications of that function in both modes. Opening repair releases the
+implementation equation; it does not replace the connection with a separate body.
+The current Java implementation has not yet adopted this boundary. Prior closed-mode
+network-equivalence checks do not establish native-body modularization.
+
+`probe_object_definitions.py` is a standalone SMT/Python design experiment:
+
+```bash
+python3 -B speclens/tools/probe_object_definitions.py /tmp/object-definition-probe
+```
+
+It constructs `Result_route`, a six-argument route-map function, a native deny-all
+implementation guarded by `not Enabled`, and mode-independent connections. A second
+case has a closed route-map whose native body calls an open prefix-list. The native
+prefix-list implementation is a simple exact prefix match. The probe does not claim
+to support arbitrary native policy syntax or arbitrary quantified axioms.
+
+Observed results with Z3 4.15.3, recorded under `smts/object_definition_probe_0004`:
+
+- Closed deny-all can reject and cannot accept; opened behavior can accept; two
+  calls at identical inputs cannot require different results. Direct solver checks
+  pass with the quantified definition present.
+- The current extractor rejects raw quantified input, even if `Enabled` is merely
+  conjoined with it. Substituting the selected open mode and simplifying removes the
+  disabled definition, after which extraction succeeds and matches the expected
+  accepted route result (XOR UNSAT).
+- Generic `qe` leaves the closed function definition quantified in this experiment.
+  Direct solving of the closed-parent/open-child SAT query returned UNKNOWN after
+  the 10-second limit. This is inconclusive, not UNSAT or a passing solver result.
+- Substituting the closed parent's total, acyclic native expression leaves only the
+  open child function. The extracted subspec is precisely
+  `Function_r0_prefix_list_MATCH(#xcb007100, 24)`. The definition becomes universally
+  true under this substitution, providing a total parent extension for any child
+  interpretation. A concrete child witness and the rewritten network are SAT.
+- After explicit mode substitution, `macro-finder` also removes the parent's
+  definitional quantifier. Its result matches explicit native-body substitution
+  (XOR UNSAT), and the existing extractor produces the same child subspec. This is
+  a demonstrated preprocessing route, not general quantified-UF elimination.
+- One finite call instance is implied by the universal definition but is not equal
+  to it: the probe exhibits a different result at an uncalled input under the finite
+  constraint, which the universal native definition forbids. Finite compilation
+  requires an explicit relevant-call completeness argument.
+- A `define-fun` native body and mode wrapper parse without quantifiers. This Z3
+  parser expands those known definitions, leaving only the repair UF. A known
+  `define-fun` cannot itself become an unconstrained repair function by dropping an
+  assertion; a separate unknown behavior or a different encoding is required.
+
+`declare-fun` supplies typed identity and shared determinism; `forall` specifies
+what its implementation does for every input. Their roles are different. Retaining
+that object-level representation is compatible with a separate solving view that
+fixes modes, eliminates closed definitional functions and preserves open functions
+for extraction. A compiler implementation must recognize supported definitions,
+reject cyclic/unsupported bodies, rewrite guarantees as well as network constraints,
+and prove the projection/reconstruction boundary before replacing the current path.
+Full formulas before and after definition elimination are not equivalent over an
+arbitrarily fixed interpretation of an eliminated closed function; equivalence is
+through its defining interpretation (or projection of that function).
