@@ -79,9 +79,12 @@ Connections must reuse native symbolic inputs and expressions, not enumerate
 concrete prefixes or create duplicate port variables. Keep current SSA community
 updates and protocol preparation in their original evaluation order. Additional
 interface expressions require a semantic reason and symbolic-domain validation.
-The current canonical-prefix expression prevents different packet destinations
-inside one route prefix from producing different repair behavior; its placement
-and printed form remain under review, rather than grounds to specialize the input.
+The canonical-prefix expression prevents different packet destinations inside one
+route prefix from producing different repair behavior. The connection review retains
+that symbolic conversion and removes newly added whole-expression simplification.
+The first object definition and connection are exported without additional
+`simplify()` calls. Existing native TransferSSA local simplification is retained by
+user instruction; preprocessing for extraction/proofs remains a separate view.
 
 The bounded observation family is not a complete interface for arbitrary native
 routing policy code. Protocol-history tests, call/default/chain context, nested
@@ -507,3 +510,14 @@ pass; six concrete repairs were independently reparsed and verified with native
 encoding. Artifacts are under `smts/native_object_modules_0003`, with final Java
 fixture checks in `compiler_fixtures_final/checks.json`. These are bounded semantic
 checks, not a full repository test run or a performance claim.
+
+The subsequent connection review removes the newly introduced body/connection
+`simplify()` calls and preserves existing native local simplification. It passes
+47 focused Java tests, including symbolic connection equivalence with overflow
+on/off and exact preservation of input terms/compiler-provided bodies. Independent
+SMT checks, 12 extraction scenarios, all nine preserved cases, and six reparsed native
+repairs pass. Closed/open previous/current differences and closed native differences
+are UNSAT for every case. See `smts/symbolic_connection_review_0002/comparisons` for
+raw old/new/native files, diffs, isolated object/connection fragments, and checks;
+`preserved_cases` contains regenerated functional subspecifications. The source
+encoding and the extraction preprocessing are separate artifacts.

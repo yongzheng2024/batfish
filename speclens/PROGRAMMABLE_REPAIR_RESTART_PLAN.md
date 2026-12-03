@@ -1,6 +1,6 @@
 # Minesweeper programmable repair restart plan
 
-Date: 2026-12-04. Status: the bounded native-object-definition implementation is integrated and verified through generated SMT, functional subspecification extraction, and concrete native repair checks. Connection design remains under review for symbolic fidelity and clarity. Historical acceptance records below describe their respective earlier implementations; this is not support for arbitrary routing policy code.
+Date: 2026-12-04. Status: the bounded native-object-definition implementation is integrated and verified through generated SMT, functional subspecification extraction, and concrete native repair checks. The symbolic connection review retains shared functions and removes newly introduced intermediate simplification. Historical acceptance records below describe their respective earlier implementations; this is not support for arbitrary routing policy code.
 
 ## Objective
 
@@ -116,6 +116,11 @@ check. Do not wholesale cherry-pick the old repair implementation.
    ownership, and readability, even if it is technically symbolic. A conversion at
    the interface needs a semantic reason and a proof over its legal symbolic domain.
    Sharing an object must not merge distinct sessions' input expressions or state.
+9. Preserve the first compiler encoding for review. Do not add `simplify()` to object
+   definition compilation or connection construction. Existing native TransferSSA
+   simplification is retained by explicit user instruction. Definition elimination
+   and simplification for proof/extraction are a separate solving view and must not
+   overwrite the original Java-generated SMT.
 
 ## First milestone: define interfaces from the native implementation
 
@@ -598,3 +603,61 @@ Lessons and next review boundary:
   placement still need joint review. Do not remove that property merely to shorten
   printed SMT, or treat ugly solver rewriting as evidence of concrete enumeration.
 - Smaller printed formulas do not establish faster solving; no speedup is claimed.
+
+### Symbolic connection review and first-encoding preservation
+
+Decision: retain the current shared functions for route-map, prefix-list, and
+community-list. Object identity and deterministic behavior at equal inputs are
+necessary for the shared-session cases; independent scalar outputs alone do not
+provide that guarantee. Removing functions would require an alternative consistency
+and reconstruction mechanism. The existing extraction adapter already performs
+finite-application lowering when needed, while the source encoding keeps identity
+explicit. This decision does not claim that quantified modularization is faster.
+
+For 01 IMPORT, the connection contains one constructor equality binding the function
+result to existing accepted/rejected output, the native prefix-length/admin-distance
+bindings under acceptance, and the enabled prepend-only bound. The original
+availability/failure guard remains outside. No duplicate input/output variables are
+introduced. Prefix-list calls return Bool directly; community-list calls use the
+current SSA community expression. All three kinds use device-local identity.
+
+The canonical network expression is retained: native matching observes packet
+destination plus route length, whereas a shared repair object must not distinguish
+hosts within the same route prefix. A rule's configuration mask is not the route's
+symbolic prefix mask and cannot simply replace it. The existing symbolic proof covers
+legal rule/route-length pairs, /0 and /32. No concrete prefix enumeration is added.
+
+Removed the new whole-connection `simplify()` and native-body `simplify()` calls.
+Connections omit construction-time Boolean placeholders directly and borrow their
+input expressions unchanged. The three existing TransferSSA simplifications (guard,
+arithmetic SSA, Boolean SSA) are retained, as requested. Solver/extractor processing
+remains separate. Consequently an `ite false` in the first object definition may
+remain visible; first-encoding size is not compared against a simplified output as
+if it measured solver cost.
+
+The new symbolic connection test fixes no route prefix, attribute, mode, or failure
+value in its equivalence query. It checks a selector-based reference relation against
+the constructor-based connection with overflow modeling both disabled and enabled,
+and verifies that function arguments retain their original ASTs. A registry test
+also verifies that the compiler-supplied body is preserved without simplification.
+
+Review artifacts are local under `smts/symbolic_connection_review_0002`:
+`preserved_cases` contains the first Java-generated native/programmable SMT and
+functional subspecifications for 01–09; `01_import_review` contains the exact old/new
+network copies, `before_after.diff`, `native_current.diff`, the isolated object and
+connection, and semantic comparison checks. `_0001` is the intermediate run before
+removing the object-body simplification. Only source/tests/docs are committed.
+
+Final checks pass: 47 focused Java tests (including the updated body-preservation
+test), independent Python rechecks of generated SMT, 12 functional-subspec scenarios,
+and all nine preserved cases with six native configuration repairs. Each of 01–09
+also has old/current comparisons in both closed and open modes, plus current/native
+closed comparison: all differences are UNSAT and native scalar inventories match.
+These comparisons and isolated object/connection fragments for all three kinds are
+under `comparisons/<case>`. The original 165 case files remain unchanged.
+
+In the focused 01 comparison the connection has one printed function occurrence
+and 46 unique AST nodes (previously 50); scalar count remains 45. The complete
+first-encoding file is slightly larger because the native object body is no longer
+simplified. This is intentional evidence of the requested generation boundary,
+not a regression/speedup conclusion from text size.

@@ -597,6 +597,92 @@ public final class ConfigurationObjectEncodingTest {
   }
 
   @Test
+  public void testSymbolicRouteMapConnection() throws Exception {
+    for (boolean overflow : new boolean[] {false, true}) {
+      Batfish batfish =
+          BatfishTestUtils.getBatfishFromTestrigText(
+              TestrigText.builder()
+                  .setConfigurationBytes(
+                      ImmutableMap.of(
+                          "r0.cfg", config("route_map").getBytes(StandardCharsets.UTF_8)))
+                  .build(),
+              _temp);
+      HeaderQuestion question = new HeaderQuestion();
+      question.setFullEncoding(true);
+      question.setModelOverflow(overflow);
+      question.setDstIps(ImmutableSet.of(IpWildcard.parse("0.0.0.0/0")));
+      Files.createDirectories(Paths.get(System.getenv("SMT_DIRECTORY_PREFIX")));
+      Encoder.createOutputDirectory();
+      Graph graph = new Graph(batfish, batfish.getSnapshot());
+      Encoder encoder = new Encoder(graph, question, ImmutableSet.of());
+      try {
+        ConfigurationObjectFunctions.ObjectId id =
+            new ConfigurationObjectFunctions.ObjectId(
+                "r0", ConfigurationObjectFunctions.Kind.ROUTE_MAP, "IMPORT");
+        BoolExpr enabled = encoder.registerProgrammableObject(id);
+        encoder.computeEncoding();
+        Context ctx = encoder.getCtx();
+        ModuleInvocation call =
+            encoder.getMainSlice().getModuleInvocations().stream()
+                .filter(c -> c.getDirection() == ModuleInvocation.Direction.IMPORT)
+                .findFirst()
+                .get();
+        RouteInterface input = call.getEncoding().getPolicyInput();
+        RouteInterface output = call.getOutput();
+        ConfigurationObjectFunctions.RouteMapApplication application =
+            encoder.getObjectFunctions().routeMap("r0", "IMPORT", input);
+        BoolExpr valid =
+            overflow ? ctx.mkLe(application.getMetric(), ctx.mkInt(255)) : ctx.mkTrue();
+        // Independent selector-based contract: accepted, valid results supply the existing
+        // native fields; unavailable routes cannot be accepted. No network assertions, fixed
+        // prefix, metric, mode, or failure values restrict this equivalence query.
+        BoolExpr acceptedFields =
+            ctx.mkAnd(
+                ctx.mkEq(output.getPrefixLength(), input.getPrefixLength()),
+                ctx.mkEq(output.getAdminDist(), input.getAdminDist()),
+                ctx.mkEq(output.getMetric(), application.getMetric()),
+                ctx.mkEq(output.getMed(), application.getMed()),
+                ctx.mkEq(output.getLocalPref(), application.getLocalPref()),
+                ctx.mkEq(output.getCommunities(), application.getCommunities()));
+        BoolExpr expected =
+            ctx.mkAnd(
+                ctx.mkImplies(
+                    call.getInvoked(),
+                    ctx.mkAnd(
+                        ctx.mkEq(
+                            output.getPermitted(), ctx.mkAnd(application.getAccepted(), valid)),
+                        ctx.mkImplies(output.getPermitted(), acceptedFields),
+                        ctx.mkImplies(
+                            enabled,
+                            ctx.mkAnd(
+                                ctx.mkImplies(application.getAccepted(), valid),
+                                ctx.mkImplies(
+                                    output.getPermitted(),
+                                    ctx.mkGe(output.getMetric(), input.getMetric())))))),
+                ctx.mkImplies(ctx.mkNot(call.getInvoked()), ctx.mkNot(output.getPermitted())));
+        BoolExpr difference = ctx.mkXor(call.guard(ctx), expected);
+        Solver check = objectSolver(ctx);
+        check.add(difference);
+        assertEquals(Status.UNSATISFIABLE, check.check());
+        java.util.Set<com.microsoft.z3.Expr> applications = new java.util.LinkedHashSet<>();
+        findApplications(
+            call.guard(ctx),
+            encoder.getObjectFunctions().getDeclarations().get(id),
+            new java.util.HashSet<>(),
+            applications);
+        // The connection must borrow the actual expression, not normalize or specialize it.
+        assertEquals(ImmutableSet.of(application.getValue()), applications);
+        String fixture = "route_map_symbolic_connection_" + overflow;
+        save(fixture, "connection.smt2", smt(ctx, call.guard(ctx)));
+        save(fixture, "equivalence.smt2", smt(ctx, difference));
+      } finally {
+        encoder._smtWriter.close();
+        encoder.getCtx().close();
+      }
+    }
+  }
+
+  @Test
   public void testSharedImportExportBoundary() throws Exception {
     String source =
         config("route_map")

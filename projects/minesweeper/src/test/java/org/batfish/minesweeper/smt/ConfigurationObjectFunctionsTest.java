@@ -76,7 +76,7 @@ public final class ConfigurationObjectFunctionsTest {
       java.util.function.Function<Expr[], Expr> body =
           parameters -> {
             compilations.incrementAndGet();
-            return ctx.mkEq(parameters[1], ctx.mkInt(24));
+            return ctx.mkITE(ctx.mkTrue(), ctx.mkEq(parameters[1], ctx.mkInt(24)), ctx.mkFalse());
           };
       for (int i = 0; i < 2; i++) {
         objects.defineNative(
@@ -88,6 +88,8 @@ public final class ConfigurationObjectFunctionsTest {
             body);
       }
       assertEquals(1, compilations.get());
+      // The registry retains the first compiler expression; it must not simplify the body.
+      assertTrue(objects.getDefinitions().get(id).body.isITE());
       BoolExpr definition = objects.getDefinitions().get(id).constraint;
       BoolExpr notYetConnected = objects.prefixList("r0", "MATCH", ctx.mkBV(0, 32), ctx.mkInt(16));
       check(ctx, Status.UNSATISFIABLE, definition, ctx.mkNot(enabled), notYetConnected);

@@ -2428,7 +2428,9 @@ class TransferSSA {
         case COMMUNITIES:
           break;
         default:
-          remaining.add(entry.getValue());
+          if (!entry.getValue().equals(ctx.mkTrue())) {
+            remaining.add(entry.getValue());
+          }
       }
     }
     BoolExpr enabled =
@@ -2439,27 +2441,37 @@ class TransferSSA {
         ctx.mkEq(
             application.getValue(),
             objects.routeResult(new RouteInterface(_current, destinationIp())));
-    BoolExpr capability =
-        ctx.mkImplies(
-            enabled,
-            ctx.mkAnd(
-                ctx.mkImplies(application.getAccepted(), _outputValidity),
-                ctx.mkImplies(
-                    _current.getPermitted(),
-                    ctx.mkGe(_current.getMetric(), prepared.getMetric()))));
-    BoolExpr relation =
-        ctx.mkAnd(
-            (BoolExpr)
-                ctx.mkITE(_outputValidity, resultBinding, ctx.mkNot(_current.getPermitted())),
-            ctx.mkImplies(_current.getPermitted(), ctx.mkAnd(remaining.toArray(new BoolExpr[0]))),
-            capability);
+    // Fold only construction-time Boolean constants. A whole-expression simplify rewrites
+    // the borrowed symbolic input terms (including the prefix mask) into solver normal form.
+    // Keep those terms intact so the connection and its metadata use the same expressions.
+    List<BoolExpr> connection = new ArrayList<>();
+    boolean alwaysValid = _outputValidity.equals(ctx.mkTrue());
+    connection.add(
+        alwaysValid
+            ? resultBinding
+            : (BoolExpr)
+                ctx.mkITE(_outputValidity, resultBinding, ctx.mkNot(_current.getPermitted())));
+    if (!remaining.isEmpty()) {
+      connection.add(
+          ctx.mkImplies(_current.getPermitted(), ctx.mkAnd(remaining.toArray(new BoolExpr[0]))));
+    }
+    if (!enabled.equals(ctx.mkFalse())) {
+      connection.add(
+          ctx.mkImplies(
+              ctx.mkAnd(enabled, _current.getPermitted()),
+              ctx.mkGe(_current.getMetric(), prepared.getMetric())));
+      if (!alwaysValid) {
+        connection.add(
+            ctx.mkImplies(ctx.mkAnd(enabled, application.getAccepted()), _outputValidity));
+      }
+    }
     return new TransferEncoding(
         input,
         new RouteInterface(policy, destinationIp()),
         _definitions,
         _outputBindings,
         _outputValidity,
-        (BoolExpr) relation.simplify());
+        ctx.mkAnd(connection.toArray(new BoolExpr[0])));
   }
 
   private void requireProgrammableEbgp() {

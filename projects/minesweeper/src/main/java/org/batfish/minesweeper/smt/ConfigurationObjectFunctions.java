@@ -143,7 +143,8 @@ final class ConfigurationObjectFunctions {
         parameters[i] = _ctx.mkConst(names[i], domain[i]);
       }
       FuncDecl function = declare(id, parameters, range);
-      Expr body = compiler.apply(parameters).simplify();
+      // Preserve the compiler's first encoding; simplification belongs to the solving view.
+      Expr body = compiler.apply(parameters);
       checkArgument(
           body.getSort().equals(range), "Wrong native result sort: %s", id.getFunctionName());
       Set<Expr> allowed = new HashSet<>(configurationConstants);

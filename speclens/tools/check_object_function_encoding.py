@@ -126,6 +126,12 @@ def check_artifacts(directory, timeout_ms=30000):
         problem = Problem((mixed / 'modified_encoding.smt2').read_text(), metadata)
         closed = problem.modes({'modes': problem.repair_modes(False)})
         check("route_map/import_export_closed_equivalence", z3.Xor(original, closed), z3.unsat)
+    for overflow in ('false', 'true'):
+        fixture = directory / ('route_map_symbolic_connection_' + overflow)
+        if fixture.exists():
+            for name, expected in (('connection', z3.sat), ('equivalence', z3.unsat)):
+                formula = z3.And(*z3.parse_smt2_file(str(fixture / (name + '.smt2'))))
+                check(f'symbolic_connection/{overflow}/{name}', formula, expected)
     for name, expected in (("single_increment", z3.sat), ("too_short", z3.unsat)):
         path = directory / "route_map_import_export" / (name + ".smt2")
         if path.exists():
