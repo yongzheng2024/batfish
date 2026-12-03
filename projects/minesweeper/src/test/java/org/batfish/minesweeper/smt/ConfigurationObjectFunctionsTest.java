@@ -38,6 +38,7 @@ public final class ConfigurationObjectFunctionsTest {
     Solver solver = ctx.mkSolver();
     com.microsoft.z3.Params limits = ctx.mkParams();
     limits.add("timeout", 30000);
+    limits.add("macro_finder", true);
     solver.setParameters(limits);
     solver.add(clauses);
     assertEquals(expected, solver.check());
@@ -60,6 +61,56 @@ public final class ConfigurationObjectFunctionsTest {
       result.addAll(constants(expression.getArgs()));
     }
     return result;
+  }
+
+  @Test
+  public void testNativeObjectCompiledOnceAndDefinedBeyondConnections() {
+    try (Context ctx = new Context()) {
+      ConfigurationObjectFunctions objects = new ConfigurationObjectFunctions(ctx);
+      ConfigurationObjectFunctions.ObjectId id =
+          new ConfigurationObjectFunctions.ObjectId(
+              "r0", ConfigurationObjectFunctions.Kind.PREFIX_LIST, "MATCH");
+      BoolExpr enabled = objects.request(id);
+      java.util.concurrent.atomic.AtomicInteger compilations =
+          new java.util.concurrent.atomic.AtomicInteger();
+      java.util.function.Function<Expr[], Expr> body =
+          parameters -> {
+            compilations.incrementAndGet();
+            return ctx.mkEq(parameters[1], ctx.mkInt(24));
+          };
+      for (int i = 0; i < 2; i++) {
+        objects.defineNative(
+            id,
+            new com.microsoft.z3.Sort[] {ctx.mkBitVecSort(32), ctx.getIntSort()},
+            ctx.getBoolSort(),
+            new String[] {"network", "length"},
+            java.util.Collections.emptySet(),
+            body);
+      }
+      assertEquals(1, compilations.get());
+      BoolExpr definition = objects.getDefinitions().get(id).constraint;
+      BoolExpr notYetConnected = objects.prefixList("r0", "MATCH", ctx.mkBV(0, 32), ctx.mkInt(16));
+      check(ctx, Status.UNSATISFIABLE, definition, ctx.mkNot(enabled), notYetConnected);
+      check(ctx, Status.SATISFIABLE, definition, enabled, notYetConnected);
+      assertEquals(1, objects.getDeclarations().size());
+    }
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void testNativeObjectCannotCaptureConnectionState() {
+    try (Context ctx = new Context()) {
+      ConfigurationObjectFunctions objects = new ConfigurationObjectFunctions(ctx);
+      ConfigurationObjectFunctions.ObjectId id =
+          new ConfigurationObjectFunctions.ObjectId(
+              "r0", ConfigurationObjectFunctions.Kind.COMMUNITY_LIST, "MATCH");
+      objects.defineNative(
+          id,
+          new com.microsoft.z3.Sort[] {ctx.mkBitVecSort(1)},
+          ctx.getBoolSort(),
+          new String[] {"communities"},
+          java.util.Collections.emptySet(),
+          parameters -> ctx.mkBoolConst("connection_up"));
+    }
   }
 
   @Test

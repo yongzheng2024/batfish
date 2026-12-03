@@ -21,11 +21,14 @@ from speclens.utils.functional_subspec import (
 )
 
 
+from speclens.utils.native_objects import NativeObjects
+
+
 class Problem:
     def __init__(self, network, metadata):
         self.source = network
         self.metadata = metadata
-        if metadata.get('schemaVersion') != 1:
+        if metadata.get('schemaVersion') not in (1, 2):
             raise ValueError('Unsupported semantic interface schema')
         self.base = z3.And(*z3.parse_smt2_string(network))
         declarations = {str(n.decl().name()): n.decl() for n in walk(self.base)
@@ -40,12 +43,24 @@ class Problem:
             if ([s.sexpr() for s in (function.domain(i) for i in range(function.arity()))]
                     != obj['domain'] or function.range().sexpr() != obj['range']):
                 raise ValueError('Function schema mismatch: ' + name)
+        self.native_objects = (NativeObjects(self.base, self.objects, self.functions, self.expression, metadata.get('configurationConstants', ()))
+                               if metadata['schemaVersion'] == 2 else None)
 
     def expression(self, text):
         return z3.parse_smt2_string(self.source + '\n(assert (= ' + text + ' ' + text + '))')[-1].arg(0)
 
+    def repair_modes(self, enabled):
+        return {name: enabled for name, obj in self.objects.items()
+                if self.native_objects is None or obj.get('repairable', False)}
+
+    def normalize(self, formula, query):
+        return (self.native_objects.normalize(formula, query['modes'])
+                if self.native_objects is not None else formula)
+
     def modes(self, query):
         modes = query['modes']
+        if self.native_objects is not None:
+            return self.native_objects.network_for(modes)
         if set(modes) != set(self.objects) or any(type(v) is not bool for v in modes.values()):
             raise ValueError('Explicit Boolean mode required for every selected object')
         return z3.simplify(z3.substitute(self.base, *[
@@ -118,7 +133,7 @@ def run(network_path, interface_path, query_path, output, timeout_ms=30000):
     problem = Problem(network_path.read_text(), metadata)
     base = problem.modes(query)
     environment = problem.expression(query['environment'])
-    guarantee = problem.expression(query['guarantee'])
+    guarantee = problem.normalize(problem.expression(query['guarantee']), query)
     external = problem.external_context(query['environment_variables'])
     if not scalars(environment) <= external:
         raise ValueError('Environment depends on undeclared or internal state')
@@ -135,6 +150,8 @@ def run(network_path, interface_path, query_path, output, timeout_ms=30000):
         'z3_version': z3.get_version_string(),
         'source_sha256': {str(p): sha256(p.read_bytes()).hexdigest() for p in (network_path, interface_path, query_path)},
         'functions': metadata['objects'],
+        'native_definition_elimination': ('total acyclic interpretation witnesses verified'
+                                          if problem.native_objects is not None else 'not applicable'),
         'applications': len(contract.adapter.applications),
         'hidden_scalars': len(contract.hidden),
         'extraction_seconds': extraction_seconds,

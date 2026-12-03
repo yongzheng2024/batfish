@@ -66,7 +66,7 @@ def prepare(artifacts, contracts, output):
         problem = Problem((case / 'modified_encoding.smt2').read_text(),
                           json.loads((case / 'semantic_interface.json').read_text()))
         query = json.loads((certificate / 'query.json').read_text())
-        function = next(iter(problem.functions.values()))
+        function = problem.functions[next(name for name, opened in query['modes'].items() if opened)]
         obj = problem.objects[str(function.name())]
         arguments = [z3.Const('template_argument' + str(i), function.domain(i)) for i in range(function.arity())]
         if kind == 'prefix_list':
@@ -84,7 +84,7 @@ def prepare(artifacts, contracts, output):
         original = case / 'r0.cfg'
         generated = realize(original.read_text(), kind, obj['name'])
         (destination / 'configs' / 'r0.cfg').write_text(generated)
-        (destination / 'request.json').write_text(json.dumps({'prefixes': PREFIXES, 'targets': []}, indent=2) + '\n')
+        (destination / 'request.json').write_text(json.dumps({'prefixes': PREFIXES, 'targets': [], 'nativeBaseline': True}, indent=2) + '\n')
         (destination / 'candidate.json').write_text(json.dumps(query['candidates'], indent=2) + '\n')
         (destination / 'provenance.json').write_text(json.dumps({
             'source_config': str(original), 'source_sha256': sha256(original.read_bytes()).hexdigest(),

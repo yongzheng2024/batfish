@@ -32,6 +32,15 @@ import org.junit.rules.TemporaryFolder;
 public final class ConfigurationObjectEncodingTest {
   @Rule public TemporaryFolder _temp = new TemporaryFolder();
 
+  static Solver objectSolver(Context ctx) {
+    Solver solver = ctx.mkSolver();
+    com.microsoft.z3.Params parameters = ctx.mkParams();
+    parameters.add("macro_finder", true);
+    parameters.add("timeout", 10000);
+    solver.setParameters(parameters);
+    return solver;
+  }
+
   private static String config(String object) {
     String policy;
     switch (object) {
@@ -74,7 +83,7 @@ public final class ConfigurationObjectEncodingTest {
 
   private static String smt(Context ctx, BoolExpr... constraints) {
     // Export original assertions, not model-converter internals of a solved tactic solver.
-    Solver exporter = ctx.mkSolver();
+    Solver exporter = objectSolver(ctx);
     exporter.add(constraints);
     return exporter + "\n(check-sat)\n";
   }
@@ -157,7 +166,7 @@ public final class ConfigurationObjectEncodingTest {
                     ctx.mkBV(1L << bit, input.getCommunities().getSortSize())));
       }
       BoolExpr closed = ctx.mkAnd(original, binding);
-      Solver check = ctx.mkSolver();
+      Solver check = objectSolver(ctx);
       check.add(closed, supplied);
       assertEquals(Status.SATISFIABLE, check.check());
       check.push();
@@ -186,7 +195,7 @@ public final class ConfigurationObjectEncodingTest {
               + "Closed query: SAT\nCounterexample query: UNSAT\n");
       String exported = smt(ctx, closed, supplied, ctx.mkNot(expected));
       try (Context reader = new Context()) {
-        Solver reread = reader.mkSolver();
+        Solver reread = objectSolver(reader);
         reread.add(reader.parseSMTLIB2String(exported, null, null, null, null));
         assertEquals(Status.UNSATISFIABLE, reread.check());
       }
@@ -330,7 +339,7 @@ public final class ConfigurationObjectEncodingTest {
                   input.getCommunities(),
                   ctx.mkBV(1L << bit, input.getCommunities().getSortSize()));
         }
-        Solver check = ctx.mkSolver();
+        Solver check = objectSolver(ctx);
         check.add(base, supplied, communities);
         check.push();
         check.add(ctx.mkNot(enabled));
@@ -357,7 +366,7 @@ public final class ConfigurationObjectEncodingTest {
                   call.getOutput().getPermitted(),
                   ctx.mkEq(
                       input.getCommunities(), ctx.mkBV(0, input.getCommunities().getSortSize())));
-          Solver emptyCheck = ctx.mkSolver();
+          Solver emptyCheck = objectSolver(ctx);
           emptyCheck.add(empty);
           assertEquals(Status.UNSATISFIABLE, emptyCheck.check());
           save(fixture, "empty_counterexample.smt2", smt(ctx, empty));
@@ -392,7 +401,10 @@ public final class ConfigurationObjectEncodingTest {
           }
         }
         assertEquals(1, encoder.getObjectFunctions().getModes().size());
-        assertEquals(1, encoder.getObjectFunctions().getDeclarations().size());
+        assertEquals(
+            encoder.getObjectFunctions().getDeclarations().size(),
+            encoder.getObjectFunctions().getDefinitions().size());
+        org.junit.Assert.assertTrue(encoder.getObjectFunctions().getDefinitions().size() >= 1);
         save(
             fixture,
             "semantic_interface.json",
@@ -523,7 +535,7 @@ public final class ConfigurationObjectEncodingTest {
                   p ? parent : ctx.mkNot(parent),
                   c ? child : ctx.mkNot(child),
                   call.getOutput().getPermitted());
-          Solver check = ctx.mkSolver();
+          Solver check = objectSolver(ctx);
           check.add(query);
           assertEquals(p || c ? Status.SATISFIABLE : Status.UNSATISFIABLE, check.check());
           save(kind + "_composition", "mode_" + p + "_" + c + ".smt2", smt(ctx, query));
@@ -536,11 +548,11 @@ public final class ConfigurationObjectEncodingTest {
                   .getObjectFunctions()
                   .prefixList("r0", "MATCH", input.getDestinationIp(), input.getPrefixLength())
               : encoder.getObjectFunctions().communityList("r0", "MATCH", input.getCommunities());
-      Solver bypass = ctx.mkSolver();
+      Solver bypass = objectSolver(ctx);
       bypass.add(base, facts, parent, child, ctx.mkNot(childCall), call.getOutput().getPermitted());
       assertEquals(Status.SATISFIABLE, bypass.check());
       // The network activation still owns route existence when the object is open.
-      Solver unavailable = ctx.mkSolver();
+      Solver unavailable = objectSolver(ctx);
       unavailable.add(base, parent, ctx.mkNot(call.getInvoked()), call.getOutput().getPermitted());
       assertEquals(Status.UNSATISFIABLE, unavailable.check());
       save(
@@ -548,16 +560,21 @@ public final class ConfigurationObjectEncodingTest {
           "unavailable.smt2",
           smt(ctx, ctx.mkAnd(unavailable.getAssertions())));
       if (kind.equals("community_list")) {
-        Solver empty = ctx.mkSolver();
+        Solver empty = objectSolver(ctx);
         empty.add(
             base,
             parent,
             child,
             call.getInvoked(),
             ctx.mkEq(input.getCommunities(), ctx.mkBV(0, input.getCommunities().getSortSize())),
-            childCall,
+            ctx.mkNot(childCall),
             call.getOutput().getPermitted());
         assertEquals(Status.SATISFIABLE, empty.check());
+        // The child remains a well-defined object even when its parent bypasses it.
+        empty.push();
+        empty.add(childCall);
+        assertEquals(Status.UNSATISFIABLE, empty.check());
+        empty.pop();
         save(
             kind + "_composition",
             "empty_bypassed.smt2",
@@ -625,7 +642,7 @@ public final class ConfigurationObjectEncodingTest {
         if (!selected) {
           continue;
         }
-        Solver solver = ctx.mkSolver();
+        Solver solver = objectSolver(ctx);
         solver.add(encoder.getSolver().getAssertions());
         solver.add(enabled);
         ModuleInvocation imported = null, exported = null;
@@ -669,6 +686,11 @@ public final class ConfigurationObjectEncodingTest {
             "too_short.smt2",
             smt(ctx, ctx.mkAnd(solver.getAssertions())));
         save("route_map_import_export", "r0.cfg", source);
+        save(
+            "route_map_import_export",
+            "semantic_interface.json",
+            org.batfish.common.util.BatfishObjectMapper.writePrettyStringRuntimeError(
+                ProgrammableRepair.manifest(encoder, graph)));
       } finally {
         encoder._smtWriter.close();
         encoder.getCtx().close();
@@ -718,7 +740,7 @@ public final class ConfigurationObjectEncodingTest {
     org.junit.Assert.assertTrue(metadata.contains("Function_r0_route_map_IMPORT"));
     org.junit.Assert.assertTrue(metadata.contains("preparedInput"));
     try (Context ctx = new Context()) {
-      Solver check = ctx.mkSolver();
+      Solver check = objectSolver(ctx);
       check.add(ctx.parseSMTLIB2String(encoding, null, null, null, null));
       check.add(ctx.mkNot(ctx.mkBoolConst("Enabled_r0_route_map_IMPORT")));
       assertEquals(Status.SATISFIABLE, check.check());
@@ -779,7 +801,7 @@ public final class ConfigurationObjectEncodingTest {
       BoolExpr policyAccepts =
           encoder.getObjectFunctions().routeMap("r0", "IMPORT", input).getAccepted();
       for (boolean nodeFailure : new boolean[] {false, true}) {
-        Solver solver = ctx.mkSolver();
+        Solver solver = objectSolver(ctx);
         solver.add(encoder.getSolver().getAssertions());
         solver.add(
             enabled,
@@ -816,7 +838,7 @@ public final class ConfigurationObjectEncodingTest {
       com.microsoft.z3.FuncDecl function,
       java.util.Set<com.microsoft.z3.Expr> seen,
       java.util.Set<com.microsoft.z3.Expr> result) {
-    if (!seen.add(expression)) {
+    if (!expression.isApp() || !seen.add(expression)) {
       return;
     }
     if (expression.getFuncDecl().equals(function)) {
@@ -869,7 +891,7 @@ public final class ConfigurationObjectEncodingTest {
               .findFirst()
               .get();
       RouteInterface input = call.getInput();
-      Solver solver = ctx.mkSolver();
+      Solver solver = objectSolver(ctx);
       solver.add(encoder.getSolver().getAssertions());
       solver.add(
           enabled,
@@ -879,10 +901,21 @@ public final class ConfigurationObjectEncodingTest {
       assertEquals(Status.SATISFIABLE, solver.check());
       java.util.Set<com.microsoft.z3.Expr> applications = new java.util.LinkedHashSet<>();
       com.microsoft.z3.FuncDecl function =
-          encoder.getObjectFunctions().getDeclarations().values().iterator().next();
-      for (BoolExpr assertion : encoder.getSolver().getAssertions()) {
-        findApplications(assertion, function, new java.util.HashSet<>(), applications);
-      }
+          encoder
+              .getObjectFunctions()
+              .getDeclarations()
+              .get(
+                  new ConfigurationObjectFunctions.ObjectId(
+                      "r0", ConfigurationObjectFunctions.Kind.COMMUNITY_LIST, "MATCH"));
+      com.microsoft.z3.Expr parentBody =
+          encoder
+              .getObjectFunctions()
+              .getDefinitions()
+              .get(
+                  new ConfigurationObjectFunctions.ObjectId(
+                      "r0", ConfigurationObjectFunctions.Kind.ROUTE_MAP, "IMPORT"))
+              .body;
+      findApplications(parentBody, function, new java.util.HashSet<>(), applications);
       org.junit.Assert.assertFalse(applications.isEmpty());
       int bit =
           graph.getAllCommunitiesIndex().entrySet().stream()

@@ -1,21 +1,22 @@
 package org.batfish.minesweeper.smt;
 
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.graph.EndpointPair;
 import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BitVecExpr;
 import com.microsoft.z3.BitVecNum;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Expr;
+import com.microsoft.z3.FuncDecl;
 import com.microsoft.z3.Model;
 import com.microsoft.z3.Solver;
 import com.microsoft.z3.Status;
 import com.microsoft.z3.Tactic;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.graph.EndpointPair;
-
 import java.io.*;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -28,24 +29,21 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import org.batfish.common.BatfishException;
+import org.batfish.common.util.SymbolicUtil;
 import org.batfish.datamodel.*;
+import org.batfish.datamodel.bgp.community.Community;
 import org.batfish.datamodel.ospf.OspfNeighborConfigId;
-import org.batfish.minesweeper.CommunityVar;
-import org.batfish.minesweeper.Graph;
-import org.batfish.minesweeper.GraphEdge;
-import org.batfish.minesweeper.OspfType;
-import org.batfish.minesweeper.Protocol;
-import org.batfish.minesweeper.question.HeaderQuestion;
-import org.batfish.minesweeper.utils.MsPair;
-import org.batfish.minesweeper.utils.Tuple;
-
-import java.util.ArrayList;
-import java.util.stream.Collectors;
-import java.util.regex.Pattern;
-
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.communities.CommunitySetDifference;
+// import org.batfish.datamodel.routing_policy.communities.LiteralCommunitySet;
+import org.batfish.datamodel.routing_policy.communities.CommunitySetReference;
+import org.batfish.datamodel.routing_policy.communities.CommunitySetUnion;
+import org.batfish.datamodel.routing_policy.communities.InputCommunities;
+import org.batfish.datamodel.routing_policy.communities.SetCommunities;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
@@ -55,6 +53,8 @@ import org.batfish.datamodel.routing_policy.expr.ConjunctionChain;
 import org.batfish.datamodel.routing_policy.expr.Disjunction;
 import org.batfish.datamodel.routing_policy.expr.ExplicitPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.FirstMatchChain;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.MatchAsPath;
 import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.MatchIpv4;
@@ -67,8 +67,6 @@ import org.batfish.datamodel.routing_policy.expr.NamedPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.Not;
 import org.batfish.datamodel.routing_policy.expr.PrefixSetExpr;
 import org.batfish.datamodel.routing_policy.expr.WithEnvironmentExpr;
-import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
-import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.datamodel.routing_policy.statement.AddCommunity;
 import org.batfish.datamodel.routing_policy.statement.DeleteCommunity;
 import org.batfish.datamodel.routing_policy.statement.If;
@@ -83,19 +81,14 @@ import org.batfish.datamodel.routing_policy.statement.SetOspfMetricType;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements.StaticStatement;
 // import org.batfish.datamodel.routing_policy.communities.CommunitySetExpr;
-import org.batfish.datamodel.routing_policy.communities.SetCommunities;
-import org.batfish.datamodel.routing_policy.communities.InputCommunities;
-import org.batfish.datamodel.routing_policy.communities.CommunitySetReference;
-import org.batfish.datamodel.routing_policy.communities.CommunitySetUnion;
-import org.batfish.datamodel.routing_policy.communities.CommunitySetDifference;
-// import org.batfish.datamodel.routing_policy.communities.LiteralCommunitySet;
-
-import org.batfish.datamodel.bgp.community.Community;
-
-import org.batfish.common.util.SymbolicUtil;
-
-
-
+import org.batfish.minesweeper.CommunityVar;
+import org.batfish.minesweeper.Graph;
+import org.batfish.minesweeper.GraphEdge;
+import org.batfish.minesweeper.OspfType;
+import org.batfish.minesweeper.Protocol;
+import org.batfish.minesweeper.question.HeaderQuestion;
+import org.batfish.minesweeper.utils.MsPair;
+import org.batfish.minesweeper.utils.Tuple;
 
 /**
  * Data class to store RouteFilterList rule information for Trie matching.
@@ -327,12 +320,43 @@ public class Encoder {
     return _objectFunctions;
   }
 
+  private boolean _modularObjects;
+  private final Set<Expr> _configurationConstants = new HashSet<>();
+
+  void enableObjectDefinitions() {
+    if (_encodingStarted || !_question.getFullEncoding() || _previousEncoder != null) {
+      throw new IllegalStateException("Object definitions require standalone full encoding");
+    }
+    _modularObjects = true;
+  }
+
+  boolean hasObjectDefinitions() {
+    return _modularObjects;
+  }
+
+  Set<Expr> getConfigurationConstants() {
+    return java.util.Collections.unmodifiableSet(_configurationConstants);
+  }
+
+  private void collectConfigurationConstants(Expr term) {
+    if (term.isConst()
+        && !term.isNumeral()
+        && !term.equals(_ctx.mkTrue())
+        && !term.equals(_ctx.mkFalse())) {
+      _configurationConstants.add(term);
+    }
+    for (Expr child : term.getArgs()) {
+      collectConfigurationConstants(child);
+    }
+  }
+
   /** Select a device-local repair boundary before encoding; query modes remain explicit. */
   BoolExpr registerProgrammableObject(ConfigurationObjectFunctions.ObjectId id) {
     if (_encodingStarted || !_question.getFullEncoding() || _previousEncoder != null) {
       throw new IllegalStateException(
           "Register objects before encoding a standalone full-encoding problem");
     }
+    enableObjectDefinitions();
     validateProgrammableObject(_graph, id);
     BoolExpr enabled = getObjectFunctions().request(id);
     _allVariables.put(enabled.toString(), enabled);
@@ -506,7 +530,7 @@ public class Encoder {
         Tactic t3 = _ctx.mkTactic("solve-eqs");
         Tactic t4 = _ctx.mkTactic("bit-blast");
         Tactic t5 = _ctx.mkTactic("smt");
-        Tactic t = _ctx.then(t1, t2, t3, t4, t5);
+        Tactic t = _ctx.then(t1, t2, _ctx.mkTactic("macro-finder"), t3, t4, t5);
         _solver = _ctx.mkSolver(t);
       }
     } else {
@@ -536,6 +560,9 @@ public class Encoder {
     long start = System.currentTimeMillis();
     // initialize configuration constant - SMT symbolic variable
     initConfigurationConstants();
+    for (BoolExpr assertion : _solver.getAssertions()) {
+      collectConfigurationConstants(assertion);
+    }
     long end = System.currentTimeMillis();
     System.out.printf("SPECLENS_CONFIGURATION_ENCODING_MS=%d%n", end - start);
 
@@ -1290,6 +1317,29 @@ public class Encoder {
 
     if (_objectFunctions != null) {
       _objectFunctions.validateRequestedObjects();
+      if (_modularObjects) {
+        for (ConfigurationObjectFunctions.Definition definition :
+            _objectFunctions.getDefinitions().values()) {
+          _solver.add(definition.constraint);
+        }
+        // A predicate may never match an empty community set under this repair capability.
+        for (Entry<ConfigurationObjectFunctions.ObjectId, FuncDecl> entry :
+            _objectFunctions.getDeclarations().entrySet()) {
+          if (entry.getKey().getKind() == ConfigurationObjectFunctions.Kind.COMMUNITY_LIST) {
+            FuncDecl function = entry.getValue();
+            _solver.add(
+                _ctx.mkImplies(
+                    _objectFunctions.mode(entry.getKey()),
+                    _ctx.mkNot(
+                        (BoolExpr)
+                            function.apply(
+                                _ctx.mkBV(
+                                    0,
+                                    ((com.microsoft.z3.BitVecSort) function.getDomain()[0])
+                                        .getSize())))));
+          }
+        }
+      }
     }
 
     for (String attr : overallBestAttrs) {

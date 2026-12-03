@@ -1,14 +1,16 @@
 # Configuration object function interfaces
 
-The current Java implementation provides shared replacement functions and verified
-native/open connection behavior. It does **not yet** compile each native configuration
-object into an independent function definition: closed branches still use the
-existing per-call native encoding. The object-definition experiment below addresses
-this architectural gap; it has not been integrated into the Java compiler.
+The current Java implementation compiles reachable configuration objects into
+device-local parameterized native definitions. Both native and open connections
+use the same function. A selected object's mode disables its native definition,
+leaving its interpretation symbolic for repair. This is a bounded eBGP interface;
+the historical milestone sections below identify earlier implementation stages.
 
 The interfaces live in
 [`ConfigurationObjectFunctions`](../projects/minesweeper/src/main/java/org/batfish/minesweeper/smt/ConfigurationObjectFunctions.java).
-Ordinary verification, with no registered targets, still uses native encoding.
+Ordinary verification still uses native encoding. `ProgrammableRepair.export`
+enables object definitions even with no selected repair targets; `exportNative`
+provides the explicit unmodularized baseline.
 
 ## Identity and expressions
 
@@ -28,9 +30,11 @@ names such as `PL_IN` remain readable. The original components remain available
 through `ObjectId`. A registry must not be shared between different configuration
 versions merely because they happen to use the same Z3 context.
 
-Methods return applications over existing native expressions. They do not create
-scalar aliases, append solver assertions, or modify `Encoder.getAllVariables()`.
-Function declarations have their own registry. `let` expressions in exported SMT
+Application methods return terms over existing native expressions without scalar
+aliases or changes to `Encoder.getAllVariables()`. `defineNative` separately records
+one universal implementation equation, guarded by the object's mode if selectable;
+the encoder asserts these definitions after building its connections. Function
+declarations have their own registry. `let` expressions in exported SMT
 are local expression sharing, not extra declared route state.
 
 ## Signatures and native mapping
@@ -40,7 +44,7 @@ are local expression sharing, not extra declared route state.
 current route length at the match site. The caller retains the native domain
 `0 <= prefixLength <= 32`. A symbolic proof covers canonicalization for every
 legal rule/route-length pair; /0 and /32 are also checked explicitly. Native
-ordered-list semantics are supplied by the caller in closed mode.
+ordered-list semantics are compiled once into the object's native body.
 
 **Community-list:** `(currentCommunities BVw) -> Bool`. Pass the current SSA set,
 including earlier community updates. All calls in a problem use the encoder's community dictionary and width.
@@ -58,13 +62,26 @@ The width belongs to the community field's BitVec sort, not the datatype name.
 All route-map objects in one registry share this result schema; differing widths
 are rejected rather than creating similarly named result variants.
 
-`bindNativeResult` connects the application to
+The earlier manual interface helper `bindNativeResult` connects the application to
 `TransferEncoding.getPolicyResult()`, guarded by an existing activation/native-mode
 expression. Native SSA definitions must accompany it. Only accepted results carry
 route attributes. Rejected native records may have different payload values
 without making the object inconsistent. Field selectors are meaningful only
 under acceptance. The method does not bind postprocessed output availability or
 output validity to the policy's own accept/reject decision.
+
+The integrated connection binds the same function result to the existing native
+output via `F(inputs) = ite(permitted, Accept_route(fields), Reject_route)`, with
+native validity, protocol fields, and open-mode capability constraints retained.
+It does not duplicate the policy body at each entry connection.
+
+Connections must reuse native symbolic inputs and expressions, not enumerate
+concrete prefixes or create duplicate port variables. Keep current SSA community
+updates and protocol preparation in their original evaluation order. Additional
+interface expressions require a semantic reason and symbolic-domain validation.
+The current canonical-prefix expression prevents different packet destinations
+inside one route prefix from producing different repair behavior; its placement
+and printed form remain under review, rather than grounds to specialize the input.
 
 The bounded observation family is not a complete interface for arbitrary native
 routing policy code. Protocol-history tests, call/default/chain context, nested
@@ -127,7 +144,7 @@ Commit source, tests, and this documentation. Keep generated SMT, logs, archives
 and reports outside the staged changes. The first verified run is preserved
 locally under `smts/object_function_interfaces_0001` for formula review.
 
-## Selected predicate integration
+## Historical milestone: selected predicate integration
 
 Before `computeEncoding`, call `Encoder.registerProgrammableObject(ObjectId)` on
 a standalone full-encoding problem. The configuration object must exist. An
@@ -136,14 +153,14 @@ not change after encoding starts. Different configuration versions sharing a Z3
 context are not supported repair problems at this stage.
 
 Each selected object owns one `Enabled_<device>_<kind>_<name>` Boolean. This is
-necessary repair state, not a call alias. Every call uses:
+necessary repair state, not a call alias. The earlier implementation used:
 
 ```text
 if Enabled_object then Function_object(actual input expressions)
                   else native predicate expression
 ```
 
-The function denotes the unknown replacement; in closed mode its unused values
+At that milestone the function denoted the unknown replacement; in closed mode its unused values
 are unrestricted. Analyzing the original configuration requires
 `getObjectFunctions().nativeModes()`; repair queries explicitly assert the selected
 modes. Registering targets is a repair-analysis API, not a change to default
@@ -162,7 +179,7 @@ checker automatically validates the additional fixtures when present. Twenty-sev
 focused Java tests pass across the two targets.
 
 
-## Route-map compiler integration
+## Historical milestone: route-map replacement integration
 
 Selected eBGP entry policies and named `CallExpr` policy uses now share the same
 function registry. Cisco export wrappers are retained: only the named source
@@ -188,13 +205,42 @@ isolation, and a single export increment. Artifacts are local under
 outputs. At this milestone, functional subspec extraction and concrete candidate realization
 were the next separate gates; both are covered in the completion sections below.
 
-## Public export and semantic metadata
+## Native definitions and public export
+
+The current compiler reuses native TransferSSA evaluation on formal route fields
+to build one expression body per object. It rejects captured connection state and
+recursive compilation. Source route-map calls nested inside another source object,
+caller-dependent context/default behavior, and policy effects outside the bounded
+result interface are unsupported. Generated export wrappers remain native adapters.
+Closed parents may refer to independently open predicate children. An opened
+parent no longer uses its old body, but a selected child's own capability constraint
+still applies: in particular an open community-list cannot match the empty set.
+
+The selected object definition is:
+
+```smt2
+(assert (=> (not Enabled_object)
+  (forall ((input InputSort)) (= (Function_object input) nativeBody))))
+```
+
+Unselected dependencies omit the mode guard. This is a total definition, including
+uncalled inputs; finite equations at observed calls would be a weaker model.
+The schema-2 adapter in `utils/native_objects.py` checks asserted definitions,
+parameter coverage/order, configuration-constant captures, and acyclic dependencies.
+It fixes modes and substitutes closed bodies, checking their total interpretation
+witnesses before invoking the QF extractor. It also rewrites guarantees. Open
+functions stay symbolic; arbitrary quantified formulas remain unsupported.
 
 `ProgrammableRepair.export(graph, question, destinations, targets, directory)`
 creates a standalone full-encoding problem. Each `Target` explicitly names a
 device, object kind (`prefix_list`, `community_list`, `route_map`), and source
 configuration name. It writes `network.smt2` and schema-versioned `interface.json`
-to a new output directory; it refuses to replace an existing artifact. The native
+to a new output directory; it refuses to replace an existing artifact. Schema 2
+includes all reached objects, their `repairable` status, asserted `definition`, and
+explicit compiler-owned `configurationConstants`. Modes select repairable objects
+only. `RepairCaseEncoder` accepts `nativeBaseline: true` with no targets to select
+`exportNative`; an empty target list alone now produces closed object modules.
+The native
 encoder still requires its normal writable `SMT_DIRECTORY_PREFIX` environment.
 Each export needs freshly parsed configuration ASTs: native initialization stores
 context-owned SMT expressions in them. A new Graph wrapping previously encoded
@@ -390,14 +436,15 @@ verified again. Updated artifacts are under `smts/programmable_repair_communitie
 `subspec/functional_subspec.smt2`. Earlier output directories are historical snapshots.
 
 
-## Native object definitions: quantified prototype and extraction boundary
+## Historical experiment: quantified definitions and extraction boundary
 
 The intended module boundary is now explicit: declare the object function, bind it
 to its configuration implementation in closed mode, then connect existing network
 records to applications of that function in both modes. Opening repair releases the
 implementation equation; it does not replace the connection with a separate body.
-The current Java implementation has not yet adopted this boundary. Prior closed-mode
-network-equivalence checks do not establish native-body modularization.
+The Java implementation at the time of this experiment had not adopted this boundary.
+Prior closed-mode network-equivalence checks alone did not establish native-body
+modularization. The integrated schema-2 implementation above now uses this boundary.
 
 `probe_object_definitions.py` is a standalone SMT/Python design experiment:
 
@@ -447,7 +494,16 @@ that object-level representation is compatible with a separate solving view that
 fixes modes, eliminates closed definitional functions and preserves open functions
 for extraction. A compiler implementation must recognize supported definitions,
 reject cyclic/unsupported bodies, rewrite guarantees as well as network constraints,
-and prove the projection/reconstruction boundary before replacing the current path.
+and prove the projection/reconstruction boundary before replacing the earlier path.
 Full formulas before and after definition elimination are not equivalent over an
 arbitrarily fixed interpretation of an eliminated closed function; equivalence is
 through its defining interpretation (or projection of that function).
+
+The integrated milestone passes 46 focused Java tests and 24 Python tests. Its
+generated-SMT checks include mixed import/export, current SSA community arguments,
+availability guards, all parent/child modes, shared-object conflicts, and device
+isolation. Twelve functional-subspecification scenarios and nine preserved cases
+pass; six concrete repairs were independently reparsed and verified with native
+encoding. Artifacts are under `smts/native_object_modules_0003`, with final Java
+fixture checks in `compiler_fixtures_final/checks.json`. These are bounded semantic
+checks, not a full repository test run or a performance claim.

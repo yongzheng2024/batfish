@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 
 import z3
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from speclens.tools.extract_functional_subspec import Problem
 
 
 def walk(expression):
@@ -28,7 +31,7 @@ def check_artifacts(directory, timeout_ms=30000):
 
     def check(name, formula, expected):
         solver = z3.Solver()
-        solver.set(timeout=timeout_ms)
+        solver.set(timeout=timeout_ms, macro_finder=True)
         solver.add(formula)
         result = solver.check()
         if result != expected:
@@ -87,7 +90,9 @@ def check_artifacts(directory, timeout_ms=30000):
             return z3.And(*z3.parse_smt2_string(data.decode()))
         original = parse_extra("original_encoding.smt2")
         modified = parse_extra("modified_encoding.smt2")
-        closed = z3.simplify(z3.substitute(modified, (enabled, z3.BoolVal(False))))
+        metadata = json.loads((case / 'semantic_interface.json').read_text())
+        problem = Problem((case / 'modified_encoding.smt2').read_text(), metadata)
+        closed = problem.modes({'modes': problem.repair_modes(False)})
         check(f"{kind}/closed_native_equivalence", z3.Xor(original, closed), z3.unsat)
         check(f"{kind}/open_repair_witness", parse_extra("open_seed.smt2"), z3.sat)
         check(f"{kind}/closed_repair_counterexample", parse_extra("closed_counterexample.smt2"), z3.unsat)
@@ -117,7 +122,9 @@ def check_artifacts(directory, timeout_ms=30000):
     if (mixed / "original_encoding.smt2").exists():
         original = z3.And(*z3.parse_smt2_file(str(mixed / "original_encoding.smt2")))
         modified = z3.And(*z3.parse_smt2_file(str(mixed / "modified_encoding.smt2")))
-        closed = z3.simplify(z3.substitute(modified, (z3.Bool("Enabled_r0_route_map_IMPORT"), z3.BoolVal(False))))
+        metadata = json.loads((mixed / 'semantic_interface.json').read_text())
+        problem = Problem((mixed / 'modified_encoding.smt2').read_text(), metadata)
+        closed = problem.modes({'modes': problem.repair_modes(False)})
         check("route_map/import_export_closed_equivalence", z3.Xor(original, closed), z3.unsat)
     for name, expected in (("single_increment", z3.sat), ("too_short", z3.unsat)):
         path = directory / "route_map_import_export" / (name + ".smt2")

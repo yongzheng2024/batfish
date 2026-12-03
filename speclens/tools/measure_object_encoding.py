@@ -51,7 +51,7 @@ def main():
               for p in (args.native, args.programmable)]
     if hashes[0] != hashes[1] or native.objects:
         raise ValueError('Compare the same configuration with an ordinary native baseline')
-    closed = opened.modes({'modes': {name: False for name in opened.objects}})
+    closed = opened.modes({'modes': opened.repair_modes(False)})
     if solve(z3.Xor(native.base, closed)) != z3.unsat:
         raise AssertionError('Not equivalent under aligned native state; do not compare timings')
     result = {'scope': 'One equivalent closed-mode query; single construction/solver samples are not a speedup claim',

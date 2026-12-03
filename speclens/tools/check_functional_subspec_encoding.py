@@ -35,6 +35,8 @@ def query_for(problem, scenario):
     environment = z3.And(*facts)
     candidates = {}
     for name, function in problem.functions.items():
+        if name not in problem.repair_modes(True):
+            continue
         obj = problem.objects[name]
         reject = scenario == 'devices' and obj['device'] != connections[0]['device']
         if function.range() == z3.BoolSort():
@@ -70,7 +72,7 @@ def query_for(problem, scenario):
             network_goals.append(control == problem.expression(call['output']['accepted']))
             if 'data' in row:
                 network_goals.append(problem.expression(row['data']) == control)
-    query = {'modes': {name: True for name in problem.objects}, 'environment': environment.sexpr(),
+    query = {'modes': problem.repair_modes(True), 'environment': environment.sexpr(),
              'guarantee': z3.And(*[g for _, g in requirements], *network_goals).sexpr(),
              'environment_variables': sorted(v.sexpr() for v in scalars(environment)), 'candidates': candidates}
     return query, requirements
@@ -89,7 +91,7 @@ def check_fixture(case, scenario, output):
     if report['contract_status'] != expected or report['candidate']['valid'] != (scenario != 'shared'):
         raise AssertionError((case.name, report))
     environment = problem.expression(query['environment'])
-    closed = problem.modes({'modes': {name: False for name in problem.objects}})
+    closed = problem.modes({'modes': problem.repair_modes(False)})
     if solve(z3.And(closed, environment)) != z3.sat:
         raise AssertionError('Native diagnostic domain is empty')
     diagnoses = []

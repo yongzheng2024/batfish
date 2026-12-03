@@ -54,6 +54,24 @@ public final class ProgrammableRepair {
       List<Target> targets,
       Path directory)
       throws IOException {
+    export(graph, question, destinations, targets, directory, true);
+  }
+
+  /** Baseline export for independent comparisons; no object modules or repair targets. */
+  public static void exportNative(
+      Graph graph, HeaderQuestion question, Set<GraphEdge> destinations, Path directory)
+      throws IOException {
+    export(graph, question, destinations, Collections.emptyList(), directory, false);
+  }
+
+  private static void export(
+      Graph graph,
+      HeaderQuestion question,
+      Set<GraphEdge> destinations,
+      List<Target> targets,
+      Path directory,
+      boolean modules)
+      throws IOException {
     if (!question.getFullEncoding()) {
       throw new IllegalArgumentException("Repair export requires full encoding");
     }
@@ -69,6 +87,9 @@ public final class ProgrammableRepair {
     long constructionStarted = System.nanoTime();
     Encoder encoder = new Encoder(graph, question, destinations);
     try {
+      if (modules) {
+        encoder.enableObjectDefinitions();
+      }
       for (Target target : targets) {
         encoder.registerProgrammableObject(target._id);
       }
@@ -139,7 +160,7 @@ public final class ProgrammableRepair {
   /** Metadata holds identity/provenance; consumers never need to decode native SMT suffixes. */
   static Map<String, Object> manifest(Encoder encoder, Graph graph) {
     Map<String, Object> result = new LinkedHashMap<>();
-    result.put("schemaVersion", 1);
+    result.put("schemaVersion", encoder.hasObjectDefinitions() ? 2 : 1);
     result.put("scope", "one configuration snapshot and community dictionary; bounded eBGP repair");
     ConfigurationObjectFunctions registry = encoder.getObjectFunctions();
     List<Object> objects = new ArrayList<>();
@@ -152,7 +173,12 @@ public final class ProgrammableRepair {
       object.put("kind", id.getKind().toString().toLowerCase(java.util.Locale.ROOT));
       object.put("name", id.getName());
       object.put("function", function.getName().toString());
-      object.put("enabled", registry.getEnabled(id).toString());
+      object.put("enabled", registry.mode(id).toString());
+      object.put("repairable", registry.getEnabled(id) != null);
+      ConfigurationObjectFunctions.Definition definition = registry.getDefinitions().get(id);
+      if (definition != null) {
+        object.put("definition", definition.constraint.toString());
+      }
       List<String> domain = new ArrayList<>();
       for (com.microsoft.z3.Sort sort : function.getDomain()) {
         domain.add(sort.toString());
@@ -176,6 +202,12 @@ public final class ProgrammableRepair {
       objects.add(object);
     }
     result.put("objects", objects);
+    result.put(
+        "configurationConstants",
+        encoder.getConfigurationConstants().stream()
+            .map(Object::toString)
+            .sorted()
+            .collect(java.util.stream.Collectors.toList()));
     List<Object> communities = new ArrayList<>();
     for (Map.Entry<CommunityVar, Integer> entry : encoder.getCommunityIndex().entrySet()) {
       Map<String, Object> community = new LinkedHashMap<>();

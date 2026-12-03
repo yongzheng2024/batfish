@@ -22,12 +22,13 @@ import org.batfish.common.BatfishException;
 import org.batfish.datamodel.*;
 import org.batfish.datamodel.ospf.OspfMetricType;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.communities.MatchCommunities;
+import org.batfish.datamodel.routing_policy.communities.SetCommunities;
 import org.batfish.datamodel.routing_policy.expr.AsPathListExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
 import org.batfish.datamodel.routing_policy.expr.CommunitySetExpr;
-import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
 import org.batfish.datamodel.routing_policy.expr.Conjunction;
 import org.batfish.datamodel.routing_policy.expr.ConjunctionChain;
 import org.batfish.datamodel.routing_policy.expr.DecrementLocalPreference;
@@ -39,6 +40,7 @@ import org.batfish.datamodel.routing_policy.expr.IncrementLocalPreference;
 import org.batfish.datamodel.routing_policy.expr.IncrementMetric;
 import org.batfish.datamodel.routing_policy.expr.IntExpr;
 import org.batfish.datamodel.routing_policy.expr.LiteralAsList;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
 import org.batfish.datamodel.routing_policy.expr.LiteralInt;
 import org.batfish.datamodel.routing_policy.expr.LiteralLong;
 import org.batfish.datamodel.routing_policy.expr.LongExpr;
@@ -68,8 +70,6 @@ import org.batfish.datamodel.routing_policy.statement.SetOrigin;
 import org.batfish.datamodel.routing_policy.statement.SetOspfMetricType;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements.StaticStatement;
-import org.batfish.datamodel.routing_policy.communities.MatchCommunities;
-import org.batfish.datamodel.routing_policy.communities.SetCommunities;
 import org.batfish.minesweeper.CommunityVar;
 import org.batfish.minesweeper.CommunityVar.Type;
 import org.batfish.minesweeper.Graph;
@@ -160,6 +160,12 @@ class TransferSSA {
   private RouteInterface _policyResult;
   private Map<TransferEncoding.OutputField, BoolExpr> _outputBindings;
   private BoolExpr _outputValidity;
+  private boolean _compilingObject;
+  private BitVecExpr _objectDestination;
+
+  private BitVecExpr destinationIp() {
+    return _objectDestination == null ? _enc.getSymbolicPacket().getDstIp() : _objectDestination;
+  }
 
   TransferSSA(
       EncoderSlice encoderSlice,
@@ -370,23 +376,28 @@ class TransferSSA {
       NamedPrefixSet x = (NamedPrefixSet) e;
       String name = x.getName();
       RouteFilterList fl = conf.getRouteFilterLists().get(name);
-      BoolExpr nativeMatch = matchFilterList(fl, other);
       ConfigurationObjectFunctions objects = _enc.getEncoder().getObjectFunctions();
       ConfigurationObjectFunctions.ObjectId id =
           new ConfigurationObjectFunctions.ObjectId(
               conf.getHostname(), ConfigurationObjectFunctions.Kind.PREFIX_LIST, name);
-      BoolExpr enabled = objects.getEnabled(id);
-      if (enabled == null) {
-        return result.setReturnValue(nativeMatch);
+      if (!_enc.getEncoder().hasObjectDefinitions()) {
+        return result.setReturnValue(matchFilterList(fl, other));
       }
       requireProgrammableEbgp();
-      BoolExpr application =
-          objects.prefixList(
-              conf.getHostname(),
-              name,
-              _enc.getSymbolicPacket().getDstIp(),
-              other.getPrefixLength());
-      return result.setReturnValue(_enc.mkIf(enabled, application, nativeMatch));
+      objects.defineNative(
+          id,
+          new com.microsoft.z3.Sort[] {_enc.getCtx().mkBitVecSort(32), _enc.getCtx().getIntSort()},
+          _enc.getCtx().getBoolSort(),
+          new String[] {"network", "prefixLength"},
+          _enc.getEncoder().getConfigurationConstants(),
+          parameters -> {
+            SymbolicRouteBV formal = new SymbolicRouteBV("parameters", Protocol.BGP);
+            formal.setPrefixLength((ArithExpr) parameters[1]);
+            return matchFilterList(fl, formal)
+                .substitute(_enc.getSymbolicPacket().getDstIp(), parameters[0]);
+          });
+      return result.setReturnValue(
+          objects.prefixList(conf.getHostname(), name, destinationIp(), other.getPrefixLength()));
 
     } else {
       throw new BatfishException("TODO: match prefix set: " + e);
@@ -608,28 +619,26 @@ class TransferSSA {
     if (e instanceof NamedCommunitySet) {
       NamedCommunitySet x = (NamedCommunitySet) e;
       CommunityList cl = conf.getCommunityLists().get(x.getName());
-      BoolExpr nativeMatch = matchCommunityList(cl, other);
       ConfigurationObjectFunctions objects = _enc.getEncoder().getObjectFunctions();
       ConfigurationObjectFunctions.ObjectId id =
           new ConfigurationObjectFunctions.ObjectId(
               conf.getHostname(), ConfigurationObjectFunctions.Kind.COMMUNITY_LIST, x.getName());
-      BoolExpr enabled = objects.getEnabled(id);
-      if (enabled == null) {
-        return nativeMatch;
+      if (!_enc.getEncoder().hasObjectDefinitions()) {
+        return matchCommunityList(cl, other);
       }
       requireProgrammableEbgp();
-      BoolExpr application =
-          objects.communityList(conf.getHostname(), x.getName(), other.getCommunitiesBitVec());
-      recordDefinition(
-          p,
-          _enc.getCtx()
-              .mkImplies(
-                  _enc.mkAnd(
-                      enabled,
-                      SymbolicRouteBV.communitiesEmpty(
-                          _enc.getCtx(), other.getCommunitiesBitVec(), _commsIndex.size())),
-                  _enc.mkNot(application)));
-      return _enc.mkIf(enabled, application, nativeMatch);
+      objects.defineNative(
+          id,
+          new com.microsoft.z3.Sort[] {other.getCommunitiesBitVec().getSort()},
+          _enc.getCtx().getBoolSort(),
+          new String[] {"communities"},
+          _enc.getEncoder().getConfigurationConstants(),
+          parameters -> {
+            SymbolicRouteBV formal = new SymbolicRouteBV("parameters", Protocol.BGP);
+            formal.setCommunitiesBitVec((BitVecExpr) parameters[0]);
+            return matchCommunityList(cl, formal);
+          });
+      return objects.communityList(conf.getHostname(), x.getName(), other.getCommunitiesBitVec());
     }
 
     if (e instanceof LiteralCommunity) {
@@ -907,6 +916,10 @@ class TransferSSA {
     }
 
     if (expr instanceof MatchProtocol) {
+      if (_compilingObject) {
+        throw new IllegalArgumentException(
+            "Protocol history is outside the route-map object interface");
+      }
       pCur.debug("MatchProtocol");
       MatchProtocol mp = (MatchProtocol) expr;
       Set<RoutingProtocol> rps = mp.getProtocols();
@@ -955,19 +968,44 @@ class TransferSSA {
       String name = c.getCalledPolicyName();
       RoutingPolicy pol = _conf.getRoutingPolicies().get(name);
       pCur = pCur.setCallContext(TransferParam.CallContext.EXPR_CALL);
-      SymbolicRouteBV callInput = new SymbolicRouteBV(pCur.getData());
-      int definitionStart = _definitions.size();
+      if (_enc.getEncoder().hasObjectDefinitions() && !RoutingPolicy.isGenerated(name)) {
+        if (_compilingObject) {
+          throw new IllegalArgumentException(
+              "Nested route-map calls require a side-effect/context interface: " + name);
+        }
+        if (pCur.getDefaultAcceptLocal() || pCur.getDefaultPolicy() != null) {
+          throw new IllegalArgumentException(
+              "A modular route-map cannot inherit caller default-policy state");
+        }
+        requireProgrammableEbgp();
+        ConfigurationObjectFunctions.RouteMapApplication application =
+            objectRouteMap(name, pCur.getData());
+        ConfigurationObjectFunctions.ObjectId id =
+            new ConfigurationObjectFunctions.ObjectId(
+                _conf.getHostname(), ConfigurationObjectFunctions.Kind.ROUTE_MAP, name);
+        recordDefinition(
+            pCur,
+            _enc.mkImplies(
+                _enc.mkAnd(
+                    _enc.getEncoder().getObjectFunctions().mode(id), application.getAccepted()),
+                _enc.mkGe(application.getMetric(), pCur.getData().getMetric())));
+        TransferResult<BoolExpr, BoolExpr> result =
+            initialResult()
+                .setReturnValue(application.getAccepted())
+                .setReturnAssignedValue(_enc.mkTrue());
+        Map<String, Expr> fields = new java.util.LinkedHashMap<>();
+        fields.put("METRIC", application.getMetric());
+        fields.put("MED", application.getMed());
+        fields.put("LOCAL-PREF", application.getLocalPref());
+        fields.put("COMMUNITIES", application.getCommunities());
+        for (Map.Entry<String, Expr> field : fields.entrySet()) {
+          result = result.addChangedVariable(field.getKey(), field.getValue());
+          updateSingleValue(pCur, field.getKey(), field.getValue());
+        }
+        return result;
+      }
       TransferResult<BoolExpr, BoolExpr> r =
           compute(pol.getStatements(), pCur.indent().enterScope(name), initialResult());
-      ConfigurationObjectFunctions objects = _enc.getEncoder().getObjectFunctions();
-      BoolExpr enabled =
-          objects.getEnabled(
-              new ConfigurationObjectFunctions.ObjectId(
-                  _conf.getHostname(), ConfigurationObjectFunctions.Kind.ROUTE_MAP, name));
-      if (enabled != null) {
-        requireProgrammableEbgp();
-        r = openPolicyCall(name, callInput, pCur, r, definitionStart, objects, enabled);
-      }
       pCur.debug("CallExpr (return): " + r.getReturnValue());
       pCur.debug("CallExpr (fallthrough): " + r.getFallthroughValue());
       return r;
@@ -975,6 +1013,9 @@ class TransferSSA {
     } else if (expr instanceof WithEnvironmentExpr) {
       pCur.debug("WithEnvironmentExpr");
       // TODO: this is not correct
+      if (_compilingObject) {
+        throw new IllegalArgumentException("WithEnvironmentExpr is not a pure object expression");
+      }
       WithEnvironmentExpr we = (WithEnvironmentExpr) expr;
       // TODO: postStatements() and preStatements()
       return compute(we.getExpr(), pCur);
@@ -995,6 +1036,11 @@ class TransferSSA {
 
     } else if (expr instanceof BooleanExprs.StaticBooleanExpr) {
       BooleanExprs.StaticBooleanExpr b = (BooleanExprs.StaticBooleanExpr) expr;
+      if (_compilingObject
+          && (b.getType() == BooleanExprs.StaticExpressionType.CallExprContext
+              || b.getType() == BooleanExprs.StaticExpressionType.CallStatementContext)) {
+        throw new IllegalArgumentException("Object behavior depends on caller context");
+      }
       switch (b.getType()) {
         case CallExprContext:
           pCur.debug("CallExprContext");
@@ -1624,6 +1670,10 @@ class TransferSSA {
             break;
 
           case FallThrough:
+            if (_compilingObject) {
+              throw new IllegalArgumentException(
+                  "Fallthrough requires an extended object result interface");
+            }
             curP.debug("Fallthrough");
             curResult = fallthrough(curP, curResult);
             break;
@@ -1634,6 +1684,10 @@ class TransferSSA {
             break;
 
           case RemovePrivateAs:
+            if (_compilingObject) {
+              throw new IllegalArgumentException(
+                  "RemovePrivateAs is outside length-only route-map semantics");
+            }
             curP.debug("RemovePrivateAs");
             curP.debug("Warning: use of unimplemented feature RemovePrivateAs");
             break;
@@ -1723,6 +1777,10 @@ class TransferSSA {
         }
 
       } else if (stmt instanceof SetDefaultPolicy) {
+        if (_compilingObject) {
+          throw new IllegalArgumentException(
+              "Unsupported modular route-map statement: SetDefaultPolicy");
+        }
         curP.debug("SetDefaultPolicy");
         curP = curP.setDefaultPolicy((SetDefaultPolicy) stmt);
 
@@ -1751,6 +1809,10 @@ class TransferSSA {
         }
 
       } else if (stmt instanceof SetOspfMetricType) {
+        if (_compilingObject) {
+          throw new IllegalArgumentException(
+              "Unsupported modular route-map statement: SetOspfMetricType");
+        }
         curP.debug("SetOspfMetricType");
         SetOspfMetricType somt = (SetOspfMetricType) stmt;
         OspfMetricType mt = somt.getMetricType();
@@ -2030,14 +2092,24 @@ class TransferSSA {
 
 
       } else if (stmt instanceof SetOrigin) {
+        if (_compilingObject) {
+          throw new IllegalArgumentException("Unsupported modular route-map statement: SetOrigin");
+        }
         curP.debug("SetOrigin");
         curP.debug("Warning: use of unimplemented feature SetOrigin");
 
       } else if (stmt instanceof SetNextHop) {
+        if (_compilingObject) {
+          throw new IllegalArgumentException("Unsupported modular route-map statement: SetNextHop");
+        }
         curP.debug("SetNextHop");
         curP.debug("Warning: use of unimplemented feature SetNextHop");
 
       } else if (stmt instanceof SetCommunities) {
+        if (_compilingObject) {
+          throw new IllegalArgumentException(
+              "Unsupported modular route-map statement: SetCommunities");
+        }
         curP.debug("SetCommunities");
         curP.debug("Warning: use of unimplemented feature SetCommunities");
 
@@ -2069,7 +2141,10 @@ class TransferSSA {
       // Capture the actual final SSA state, including changes from nested policy calls.
       SymbolicRouteBV policyResult = new SymbolicRouteBV(curP.getData());
       policyResult.setPermitted(curResult.getReturnValue());
-      _policyResult = new RouteInterface(policyResult, _enc.getSymbolicPacket().getDstIp());
+      _policyResult = new RouteInterface(policyResult, destinationIp());
+      if (_compilingObject) {
+        return curResult;
+      }
       BoolExpr related = relateVariables(curP, curResult);
       BoolExpr retValue =
           _enc.mkIf(curResult.getReturnValue(), related, _enc.mkNot(_current.getPermitted()));
@@ -2099,7 +2174,7 @@ class TransferSSA {
   private ArithExpr createArithVariableWith(
       TransferParam<SymbolicRouteBV> p, String name, ArithExpr e) {
     ArithExpr eSimple = (ArithExpr) e.simplify();
-    if (canInline(eSimple)) {
+    if (_compilingObject || canInline(eSimple)) {
       p.debug(name + "=" + eSimple);
       return eSimple;
     }
@@ -2114,7 +2189,7 @@ class TransferSSA {
 
   private BoolExpr createBoolVariableWith(TransferParam<SymbolicRouteBV> p, String name, BoolExpr e) {
     BoolExpr simpleE = (BoolExpr) e.simplify();
-    if (canInline(simpleE)) {
+    if (_compilingObject || canInline(simpleE)) {
       p.debug(name + "=" + simpleE);
       return simpleE;
     }
@@ -2131,7 +2206,7 @@ class TransferSSA {
       TransferParam<SymbolicRouteBV> p, String name, int size, BitVecExpr e) {
     // BitVecExpr simpleE = (BitVecExpr) e.simplify();
     BitVecExpr simpleE = (BitVecExpr) e;
-    if (canInline(simpleE)) {
+    if (_compilingObject || canInline(simpleE)) {
       p.debug(name + "=" + simpleE);
       return simpleE;
     }
@@ -2249,6 +2324,12 @@ class TransferSSA {
     RouteInterface policyInput =
         new RouteInterface(p.getData(), _enc.getSymbolicPacket().getDstIp());
     _definitionPhase = TransferEncoding.Phase.POLICY;
+    if (_enc.getEncoder().hasObjectDefinitions()
+        && policyName != null
+        && !RoutingPolicy.isGenerated(policyName)) {
+      requireProgrammableEbgp();
+      return connectObject(policyName, preparedInput, policyInput);
+    }
     TransferResult<BoolExpr, BoolExpr> result = compute(_statements, p, initialResult());
     TransferEncoding nativeEncoding =
         new TransferEncoding(
@@ -2258,180 +2339,127 @@ class TransferSSA {
             _outputBindings,
             _outputValidity,
             result.getReturnValue());
-    if (policyName == null) {
-      return nativeEncoding;
-    }
+    return nativeEncoding;
+  }
+
+  private ConfigurationObjectFunctions.RouteMapApplication objectRouteMap(
+      String name, SymbolicRouteBV input) {
     ConfigurationObjectFunctions objects = _enc.getEncoder().getObjectFunctions();
     ConfigurationObjectFunctions.ObjectId id =
         new ConfigurationObjectFunctions.ObjectId(
-            _conf.getHostname(), ConfigurationObjectFunctions.Kind.ROUTE_MAP, policyName);
-    BoolExpr enabled = objects.getEnabled(id);
-    if (enabled == null) {
-      return nativeEncoding;
-    }
-    requireProgrammableEbgp();
-    return openRouteMap(nativeEncoding, preparedInput, objects, policyName, enabled);
+            _conf.getHostname(), ConfigurationObjectFunctions.Kind.ROUTE_MAP, name);
+    com.microsoft.z3.Context ctx = _enc.getCtx();
+    com.microsoft.z3.Sort[] sorts = {
+      ctx.mkBitVecSort(32),
+      ctx.getIntSort(),
+      ctx.getIntSort(),
+      ctx.getIntSort(),
+      ctx.getIntSort(),
+      input.getCommunitiesBitVec().getSort()
+    };
+    objects.defineNative(
+        id,
+        sorts,
+        objects.routeResultSort(input.getCommunitiesBitVec().getSortSize()),
+        new String[] {
+          "network", "prefixLength", "asPathLength", "med", "localPreference", "communities"
+        },
+        _enc.getEncoder().getConfigurationConstants(),
+        parameters -> {
+          SymbolicRouteBV formal = new SymbolicRouteBV("parameters", Protocol.BGP);
+          formal.setPermitted(ctx.mkTrue());
+          formal.setPrefixLength((ArithExpr) parameters[1]);
+          formal.setMetric((ArithExpr) parameters[2]);
+          formal.setMed((ArithExpr) parameters[3]);
+          formal.setLocalPref((ArithExpr) parameters[4]);
+          formal.setCommunitiesBitVec((BitVecExpr) parameters[5]);
+          TransferSSA compiler =
+              new TransferSSA(
+                  _enc,
+                  _conf,
+                  formal,
+                  formal,
+                  Protocol.BGP,
+                  _conf.getRoutingPolicies().get(name).getStatements(),
+                  0,
+                  _graphEdge,
+                  false,
+                  _commsIndex);
+          compiler._compilingObject = true;
+          compiler._objectDestination = (BitVecExpr) parameters[0];
+          compiler._definitionPhase = TransferEncoding.Phase.POLICY;
+          compiler.compute(
+              compiler._statements,
+              new TransferParam<>(formal, false).enterScope(name),
+              compiler.initialResult());
+          if (!compiler._definitions.isEmpty()) {
+            throw new IllegalArgumentException(
+                "Object implementation produced non-definitional side constraints");
+          }
+          return objects
+              .routeResult(compiler._policyResult)
+              .substitute(_enc.getSymbolicPacket().getDstIp(), parameters[0]);
+        });
+    return objects.routeMap(_conf.getHostname(), name, new RouteInterface(input, destinationIp()));
   }
 
-  private TransferEncoding openRouteMap(
-      TransferEncoding nativeEncoding,
-      SymbolicRouteBV prepared,
-      ConfigurationObjectFunctions objects,
-      String name,
-      BoolExpr enabled) {
+  /** Bind the same object in both modes; only object definitions depend on repair mode. */
+  private TransferEncoding connectObject(
+      String name, SymbolicRouteBV prepared, RouteInterface input) {
     com.microsoft.z3.Context ctx = _enc.getCtx();
-    ConfigurationObjectFunctions.RouteMapApplication application =
-        objects.routeMap(_conf.getHostname(), name, nativeEncoding.getPolicyInput());
-    SymbolicRouteBV opened = new SymbolicRouteBV(prepared);
-    opened.setPermitted(application.getAccepted());
-    opened.setMetric(application.getMetric());
-    opened.setMed(application.getMed());
-    opened.setLocalPref(application.getLocalPref());
-    opened.setCommunitiesBitVec(application.getCommunities());
-    TransferParam<SymbolicRouteBV> openParam =
-        new TransferParam<>(opened, Encoder.ENABLE_DEBUGGING);
-    BoolExpr related =
-        relateVariables(openParam, initialResult().setReturnValue(application.getAccepted()));
-    Map<TransferEncoding.OutputField, BoolExpr> openBindings = _outputBindings;
-    BoolExpr openValidity = _outputValidity;
-    // The existing route domains apply to accepted function results through these bindings.
-    // A result that fails native output validity cannot be accepted by this repair capability.
-    BoolExpr openRelation =
-        ctx.mkAnd(
-            ctx.mkEq(_current.getPermitted(), application.getAccepted()),
-            ctx.mkImplies(
-                application.getAccepted(),
-                ctx.mkAnd(related, ctx.mkGe(application.getMetric(), prepared.getMetric()))));
-    List<TransferEncoding.Definition> definitions = new ArrayList<>();
-    for (TransferEncoding.Definition definition : nativeEncoding.getDefinitions()) {
-      definitions.add(
-          new TransferEncoding.Definition(
-              definition.getPhase(),
-              definition.getPolicyScope(),
-              definition.getPhase() == TransferEncoding.Phase.POLICY
-                  ? ctx.mkImplies(ctx.mkNot(enabled), definition.getConstraint())
-                  : definition.getConstraint()));
+    ConfigurationObjectFunctions objects = _enc.getEncoder().getObjectFunctions();
+    ConfigurationObjectFunctions.RouteMapApplication application = objectRouteMap(name, prepared);
+    SymbolicRouteBV policy = new SymbolicRouteBV(prepared);
+    policy.setPermitted(application.getAccepted());
+    policy.setMetric(application.getMetric());
+    policy.setMed(application.getMed());
+    policy.setLocalPref(application.getLocalPref());
+    policy.setCommunitiesBitVec(application.getCommunities());
+    relateVariables(
+        new TransferParam<>(policy, false),
+        initialResult().setReturnValue(application.getAccepted()));
+    List<BoolExpr> remaining = new ArrayList<>();
+    for (Map.Entry<TransferEncoding.OutputField, BoolExpr> entry : _outputBindings.entrySet()) {
+      switch (entry.getKey()) {
+        case PERMITTED:
+        case METRIC:
+        case MED:
+        case LOCAL_PREFERENCE:
+        case COMMUNITIES:
+          break;
+        default:
+          remaining.add(entry.getValue());
+      }
     }
-    RouteInterface nativeResult = nativeEncoding.getPolicyResult();
-    SymbolicRouteBV selected = new SymbolicRouteBV(prepared);
-    selected.setPermitted(
-        (BoolExpr) selectPolicyValue(enabled, opened.getPermitted(), nativeResult.getPermitted()));
-    selected.setPrefixLength(
-        (ArithExpr)
-            selectPolicyValue(enabled, opened.getPrefixLength(), nativeResult.getPrefixLength()));
-    selected.setAdminDist(
-        (ArithExpr) selectPolicyValue(enabled, opened.getAdminDist(), nativeResult.getAdminDist()));
-    selected.setMetric(
-        (ArithExpr) selectPolicyValue(enabled, opened.getMetric(), nativeResult.getMetric()));
-    selected.setMed((ArithExpr) selectPolicyValue(enabled, opened.getMed(), nativeResult.getMed()));
-    selected.setLocalPref(
-        (ArithExpr) selectPolicyValue(enabled, opened.getLocalPref(), nativeResult.getLocalPref()));
-    selected.setCommunitiesBitVec(
-        (BitVecExpr)
-            selectPolicyValue(
-                enabled, opened.getCommunitiesBitVec(), nativeResult.getCommunities()));
-    Map<TransferEncoding.OutputField, BoolExpr> bindings = new java.util.LinkedHashMap<>();
-    for (Map.Entry<TransferEncoding.OutputField, BoolExpr> entry :
-        nativeEncoding.getOutputBindings().entrySet()) {
-      bindings.put(
-          entry.getKey(),
-          (BoolExpr) ctx.mkITE(enabled, openBindings.get(entry.getKey()), entry.getValue()));
-    }
-    return new TransferEncoding(
-        nativeEncoding.getPolicyInput(),
-        new RouteInterface(selected, _enc.getSymbolicPacket().getDstIp()),
-        definitions,
-        bindings,
-        (BoolExpr) ctx.mkITE(enabled, openValidity, nativeEncoding.getOutputValidity()),
-        (BoolExpr) ctx.mkITE(enabled, openRelation, nativeEncoding.getRelation()));
-  }
-
-  /** Preserve the parser's export wrapper while opening only its source policy call. */
-  private TransferResult<BoolExpr, BoolExpr> openPolicyCall(
-      String name,
-      SymbolicRouteBV input,
-      TransferParam<SymbolicRouteBV> p,
-      TransferResult<BoolExpr, BoolExpr> nativeResult,
-      int definitionStart,
-      ConfigurationObjectFunctions objects,
-      BoolExpr enabled) {
-    com.microsoft.z3.Context ctx = _enc.getCtx();
-    ConfigurationObjectFunctions.RouteMapApplication application =
-        objects.routeMap(
-            _conf.getHostname(),
-            name,
-            new RouteInterface(input, _enc.getSymbolicPacket().getDstIp()));
-    for (int i = definitionStart; i < _definitions.size(); i++) {
-      TransferEncoding.Definition definition = _definitions.get(i);
-      _definitions.set(
-          i,
-          new TransferEncoding.Definition(
-              definition.getPhase(),
-              definition.getPolicyScope(),
-              ctx.mkImplies(ctx.mkNot(enabled), definition.getConstraint())));
-    }
-    recordDefinition(
-        p,
+    BoolExpr enabled =
+        objects.mode(
+            new ConfigurationObjectFunctions.ObjectId(
+                _conf.getHostname(), ConfigurationObjectFunctions.Kind.ROUTE_MAP, name));
+    BoolExpr resultBinding =
+        ctx.mkEq(
+            application.getValue(),
+            objects.routeResult(new RouteInterface(_current, destinationIp())));
+    BoolExpr capability =
         ctx.mkImplies(
-            ctx.mkAnd(enabled, application.getAccepted()),
-            ctx.mkGe(application.getMetric(), input.getMetric())));
-    Map<String, Expr> nativeFields = new java.util.LinkedHashMap<>();
-    // Use the final changed value for each native field, as the caller's SSA merge does.
-    for (MsPair<String, Expr> change : nativeResult.getChangedVariables()) {
-      nativeFields.putIfAbsent(change.getFirst(), change.getSecond());
-    }
-    Map<String, Expr> openFields = new java.util.LinkedHashMap<>();
-    openFields.put("METRIC", application.getMetric());
-    openFields.put("MED", application.getMed());
-    openFields.put("LOCAL-PREF", application.getLocalPref());
-    if (application.getCommunities() != null) {
-      openFields.put("COMMUNITIES", application.getCommunities());
-    }
-    Map<String, Expr> inputFields = new java.util.LinkedHashMap<>();
-    inputFields.put("METRIC", input.getMetric());
-    inputFields.put("MED", input.getMed());
-    inputFields.put("LOCAL-PREF", input.getLocalPref());
-    inputFields.put("COMMUNITIES", input.getCommunitiesBitVec());
-    inputFields.put("PREFIX-LEN", input.getPrefixLength());
-    inputFields.put("ADMIN-DIST", input.getAdminDist());
-    for (String field : nativeFields.keySet()) {
-      if (field.equals("RETURN") || field.equals("FALLTHROUGH")) {
-        continue;
-      }
-      if (!inputFields.containsKey(field)) {
-        throw new IllegalArgumentException("Unsupported opened policy side effect: " + field);
-      }
-      if (!openFields.containsKey(field)) {
-        openFields.put(field, inputFields.get(field));
-      }
-    }
-    TransferResult<BoolExpr, BoolExpr> selected =
-        nativeResult
-            .clearChanged()
-            .setReturnValue(
-                (BoolExpr)
-                    ctx.mkITE(enabled, application.getAccepted(), nativeResult.getReturnValue()))
-            .setFallthroughValue(
-                (BoolExpr) ctx.mkITE(enabled, ctx.mkFalse(), nativeResult.getFallthroughValue()))
-            .setReturnAssignedValue(
-                (BoolExpr) ctx.mkITE(enabled, ctx.mkTrue(), nativeResult.getReturnAssignedValue()));
-    for (Map.Entry<String, Expr> field : openFields.entrySet()) {
-      Expr nativeValue = nativeFields.getOrDefault(field.getKey(), inputFields.get(field.getKey()));
-      Expr value = selectPolicyValue(enabled, field.getValue(), nativeValue);
-      selected = selected.addChangedVariable(field.getKey(), value);
-      updateSingleValue(p, field.getKey(), value);
-    }
-    return selected;
-  }
-
-  private Expr selectPolicyValue(BoolExpr enabled, Expr opened, Expr nativeValue) {
-    if (opened == null && nativeValue == null) {
-      return null;
-    }
-    if (opened == null || nativeValue == null || !opened.getSort().equals(nativeValue.getSort())) {
-      throw new IllegalArgumentException("Native/open policy result schemas differ");
-    }
-    return _enc.getCtx().mkITE(enabled, opened, nativeValue);
+            enabled,
+            ctx.mkAnd(
+                ctx.mkImplies(application.getAccepted(), _outputValidity),
+                ctx.mkImplies(
+                    _current.getPermitted(),
+                    ctx.mkGe(_current.getMetric(), prepared.getMetric()))));
+    BoolExpr relation =
+        ctx.mkAnd(
+            (BoolExpr)
+                ctx.mkITE(_outputValidity, resultBinding, ctx.mkNot(_current.getPermitted())),
+            ctx.mkImplies(_current.getPermitted(), ctx.mkAnd(remaining.toArray(new BoolExpr[0]))),
+            capability);
+    return new TransferEncoding(
+        input,
+        new RouteInterface(policy, destinationIp()),
+        _definitions,
+        _outputBindings,
+        _outputValidity,
+        (BoolExpr) relation.simplify());
   }
 
   private void requireProgrammableEbgp() {

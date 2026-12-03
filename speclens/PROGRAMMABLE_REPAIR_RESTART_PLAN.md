@@ -1,6 +1,6 @@
 # Minesweeper programmable repair restart plan
 
-Date: 2026-12-04. Status: the bounded shared-replacement-function workflow is verified. Independent native object definitions are an identified architectural gap; a quantified-definition prototype has been validated, but Java integration remains pending. Historical acceptance records below describe the earlier implementation.
+Date: 2026-12-04. Status: the bounded native-object-definition implementation is integrated and verified through generated SMT, functional subspecification extraction, and concrete native repair checks. Connection design remains under review for symbolic fidelity and clarity. Historical acceptance records below describe their respective earlier implementations; this is not support for arbitrary routing policy code.
 
 ## Objective
 
@@ -108,6 +108,14 @@ check. Do not wholesale cherry-pick the old repair implementation.
    detachment is a different repair operation, with separately designed choices.
    Moving from legacy per-call flags is an intentional semantic change, not merely
    an equivalent alias elimination.
+8. Connections must preserve Minesweeper's symbolic representation. Supply existing
+   symbolic route fields and expressions, retain native activation and protocol
+   processing, and bind results to existing outputs. Do not enumerate concrete
+   prefixes, specialize to test values, duplicate transfer semantics, or add aliases
+   merely to resemble module ports. Review every added expression for necessity,
+   ownership, and readability, even if it is technically symbolic. A conversion at
+   the interface needs a semantic reason and a proof over its legal symbolic domain.
+   Sharing an object must not merge distinct sessions' input expressions or state.
 
 ## First milestone: define interfaces from the native implementation
 
@@ -521,7 +529,7 @@ schema and concrete 01 declaration. The original case inputs remain unchanged.
 ### Architecture correction: define native objects before connecting them
 
 The user clarified that object modularization includes the known configuration
-implementation, not only a shared replacement function. The existing compiler keeps
+implementation, not only a shared replacement function. The preceding compiler kept
 native per-call branches and therefore does not meet that stronger object boundary.
 The earlier completed checks remain evidence for replacement semantics, not evidence
 that native object implementation was compiled once independently of its calls.
@@ -538,5 +546,55 @@ inconclusive. Finite instances are not a universal definition, as demonstrated b
 uncalled-input counterexample. See OBJECT_FUNCTION_INTERFACES.md for results and
 `smts/object_definition_probe_0004` for reproducible formulas and reports.
 
-This is a design prototype only; there is no claim of completed Java integration
-or general support for quantified functional subspecification extraction.
+That experiment was a design prototype; the following milestone records Java
+integration. General quantified functional subspecification extraction remains
+unsupported.
+
+### Native object definitions: integrated bounded milestone
+
+Each reachable device-local source object now has one parameterized native body,
+compiled through the existing TransferSSA semantics. Selected objects have the
+binding `!Enabled => forall inputs. Function(inputs) = nativeBody(inputs)`;
+unselected dependencies have an unconditional definition. Connections use the
+same function in both modes. No prefix/in/out/call/invoked scalar aliases are added.
+Protocol preparation, operational availability, and native output fields remain
+owned by the connection. Generated export wrappers retain native evaluation.
+
+Schema 2 exports record definitions and compiler-owned configuration constants.
+Before functional extraction, the adapter validates total acyclic definitions,
+fixes object modes, substitutes closed bodies, and checks a total interpretation
+witness for each removed definition. Open functions remain symbolic. The existing
+finite-application extraction then receives a quantifier-free formula. Arbitrary
+quantifiers, recursive definitions, and captured connection state are rejected.
+Ordinary verification remains native; the repair export API enables object modules,
+while `exportNative` / driver `nativeBaseline: true` explicitly select the baseline.
+
+Validation: 46 focused Java tests, 24 Python tests, independent generated-SMT
+interface checks, 12 functional-subspec scenarios, and all nine preserved cases.
+All nine closed-mode differences are UNSAT after definition elimination. Six cases
+have validated candidates and independently reparsed native configuration repairs;
+the three equal-input shared-object conflicts remain UNSAT with one faulty and two
+protected connections diagnosed. Outputs are local under
+`smts/native_object_modules_0003`; the focused 01 comparisons are under
+`smts/native_object_import_review_0001`. Generated outputs are not committed.
+
+This milestone supports the tested eBGP observation family, not arbitrary native
+policies. Nested source route-map calls and caller-dependent context/default state
+are rejected; the interface does not model every native policy operation. A selected
+community-list's empty-set restriction belongs to the object even if an opened
+parent no longer consumes it. The finite community abstraction is unchanged.
+
+Lessons and next review boundary:
+
+- Native equivalence alone did not establish independent native object definitions;
+  validate the architectural boundary as well as observable network behavior.
+- Check Java behavior and emitted SMT separately. Solver timeout is inconclusive;
+  adapter rejection is a support boundary, not a semantic counterexample.
+- Compare closed networks after explicit definitional elimination. A raw XOR with
+  extra universally constrained functions is not the intended scalar projection.
+- Keep connections symbolic and minimal. The current prefix normalization is an
+  expression over native destination/length, not a fixed-prefix constant; it prevents
+  open functions from distinguishing hosts of one route prefix. Its necessity and
+  placement still need joint review. Do not remove that property merely to shorten
+  printed SMT, or treat ugly solver rewriting as evidence of concrete enumeration.
+- Smaller printed formulas do not establish faster solving; no speedup is claimed.

@@ -17,9 +17,12 @@ import com.microsoft.z3.Sort;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import javax.annotation.Nullable;
 
 /**
@@ -99,7 +102,97 @@ final class ConfigurationObjectFunctions {
   private int _communityWidth;
   private final Map<ObjectId, BoolExpr> _enabled = new LinkedHashMap<>();
 
+  static final class Definition {
+    final Expr[] parameters;
+    final Expr body;
+    final BoolExpr constraint;
+
+    Definition(Expr[] parameters, Expr body, BoolExpr constraint) {
+      this.parameters = parameters.clone();
+      this.body = body;
+      this.constraint = constraint;
+    }
+  }
+
+  private final Map<ObjectId, Definition> _definitions = new LinkedHashMap<>();
+  private final Set<ObjectId> _compiling = new HashSet<>();
+
+  Map<ObjectId, Definition> getDefinitions() {
+    return ImmutableMap.copyOf(_definitions);
+  }
+
+  BoolExpr mode(ObjectId id) {
+    return _enabled.getOrDefault(id, _ctx.mkFalse());
+  }
+
+  /** Compile a native body once. Parameters are bound in the definition, never route aliases. */
+  void defineNative(
+      ObjectId id,
+      Sort[] domain,
+      Sort range,
+      String[] names,
+      Set<Expr> configurationConstants,
+      Function<Expr[], Expr> compiler) {
+    if (_definitions.containsKey(id)) {
+      return;
+    }
+    checkArgument(_compiling.add(id), "Recursive object definition: %s", id.getFunctionName());
+    try {
+      Expr[] parameters = new Expr[domain.length];
+      for (int i = 0; i < domain.length; i++) {
+        parameters[i] = _ctx.mkConst(names[i], domain[i]);
+      }
+      FuncDecl function = declare(id, parameters, range);
+      Expr body = compiler.apply(parameters).simplify();
+      checkArgument(
+          body.getSort().equals(range), "Wrong native result sort: %s", id.getFunctionName());
+      Set<Expr> allowed = new HashSet<>(configurationConstants);
+      allowed.addAll(Arrays.asList(parameters));
+      checkClosedBody(body, allowed, new HashSet<>());
+      BoolExpr equation = _ctx.mkEq(function.apply(parameters), body);
+      BoolExpr definition = _ctx.mkForall(parameters, equation, 1, null, null, null, null);
+      if (_enabled.containsKey(id)) {
+        definition = _ctx.mkImplies(_ctx.mkNot(mode(id)), definition);
+      }
+      _definitions.put(id, new Definition(parameters, body, definition));
+    } finally {
+      _compiling.remove(id);
+    }
+  }
+
+  private void checkClosedBody(Expr expression, Set<Expr> allowed, Set<Expr> seen) {
+    if (!seen.add(expression)) {
+      return;
+    }
+    if (expression.isConst()
+        && !expression.isNumeral()
+        && !expression.equals(_ctx.mkTrue())
+        && !expression.equals(_ctx.mkFalse())
+        && !allowed.contains(expression)) {
+      checkArgument(
+          _routeResult != null && expression.equals(_routeResult.getConstructors()[0].apply()),
+          "Object body captures non-parameter state: %s",
+          expression);
+    }
+    for (Expr child : expression.getArgs()) {
+      checkClosedBody(child, allowed, seen);
+    }
+  }
+
+  Sort routeResultSort(int communityWidth) {
+    return resultSort(communityWidth);
+  }
+
+  Expr routeResult(RouteInterface route) {
+    DatatypeSort sort = resultSort(route.getCommunities().getSortSize());
+    return _ctx.mkITE(
+        route.getPermitted(),
+        sort.getConstructors()[1].apply(attributes(route)),
+        sort.getConstructors()[0].apply());
+  }
+
   BoolExpr request(ObjectId id) {
+    checkArgument(!_definitions.containsKey(id), "Select repair modes before defining objects");
     return _enabled.computeIfAbsent(
         id,
         key ->

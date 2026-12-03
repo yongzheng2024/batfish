@@ -73,7 +73,14 @@ public final class RepairCaseEncoder {
       HeaderQuestion question = new HeaderQuestion();
       question.setFullEncoding(true);
       question.setDstIps(prefixes);
-      ProgrammableRepair.export(graph, question, ImmutableSet.of(), targets, Paths.get(args[2]));
+      if (request.path("nativeBaseline").asBoolean(false)) {
+        if (!targets.isEmpty()) {
+          throw new IllegalArgumentException("A native baseline cannot have repair targets");
+        }
+        ProgrammableRepair.exportNative(graph, question, ImmutableSet.of(), Paths.get(args[2]));
+      } else {
+        ProgrammableRepair.export(graph, question, ImmutableSet.of(), targets, Paths.get(args[2]));
+      }
       Map<String, String> sourceHashes = new LinkedHashMap<>();
       files.forEach(
           (name, bytes) ->

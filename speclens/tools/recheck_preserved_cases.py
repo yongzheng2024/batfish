@@ -75,6 +75,8 @@ def make_query(problem, specification, routes):
                 guarantees.append(problem.expression(row['data']) == control)
     candidates = {}
     for name, function in problem.functions.items():
+        if name not in problem.repair_modes(True):
+            continue
         if function.range() == z3.BoolSort():
             if problem.objects[name]['kind'] == 'community_list':
                 literals = {literal for row in routes['rows'] for literal in row['input']['communities']}
@@ -86,7 +88,7 @@ def make_query(problem, specification, routes):
         else:
             body = '(' + str(function.range().constructor(1).name()) + ' argument2 argument3 100' + (' argument5' if function.arity() == 6 else '') + ')'
         candidates[name] = body
-    return {'modes': {name: True for name in problem.objects}, 'environment': environment.sexpr(),
+    return {'modes': problem.repair_modes(True), 'environment': environment.sexpr(),
             'guarantee': z3.And(*guarantees).sexpr(),
             'environment_variables': sorted(v.sexpr() for v in scalars(environment)),
             'candidates': candidates}, requirements
@@ -95,7 +97,7 @@ def make_query(problem, specification, routes):
 def compile_case(driver, configs, prefixes, targets, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     request = output.parent / (output.name + '_request.json')
-    request.write_text(json.dumps({'prefixes': prefixes, 'targets': targets}, indent=2) + '\n')
+    request.write_text(json.dumps({'prefixes': prefixes, 'targets': targets, 'nativeBaseline': not targets}, indent=2) + '\n')
     environment = os.environ.copy()
     environment['SMT_DIRECTORY_PREFIX'] = str(output.parent / (output.name + '_scratch'))
     with (output.parent / (output.name + '_compile.log')).open('w') as log:
@@ -111,7 +113,7 @@ def check_case(source, output, driver):
     target = {'device': 'r0', 'kind': kind, 'name': specification['object']}
     native = compile_case(driver, source / 'configs', specification['prefixes'], [], output / 'native')
     problem = compile_case(driver, source / 'configs', specification['prefixes'], [target], output / 'programmable')
-    closed = problem.modes({'modes': {name: False for name in problem.objects}})
+    closed = problem.modes({'modes': problem.repair_modes(False)})
     if solve(z3.Xor(native.base, closed)) != z3.unsat:
         raise AssertionError('Closed native equivalence failed for ' + source.name)
     query, requirements = make_query(problem, specification, routes)

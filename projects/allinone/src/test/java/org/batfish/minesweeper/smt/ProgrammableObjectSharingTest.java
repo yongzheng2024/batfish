@@ -116,7 +116,7 @@ public final class ProgrammableObjectSharingTest {
       }
       encoder.computeEncoding();
       Context ctx = encoder.getCtx();
-      Solver solver = ctx.mkSolver();
+      Solver solver = ConfigurationObjectEncodingTest.objectSolver(ctx);
       solver.add(encoder.getSolver().getAssertions());
       solver.add(modes.toArray(new BoolExpr[0]));
       List<ModuleInvocation> imports = new ArrayList<>();
@@ -152,7 +152,9 @@ public final class ProgrammableObjectSharingTest {
         }
       }
       assertEquals(differentDevices ? 2 : 3, imports.size());
-      assertEquals(differentDevices ? 2 : 1, encoder.getObjectFunctions().getDeclarations().size());
+      assertEquals(
+          encoder.getObjectFunctions().getDeclarations().size(),
+          encoder.getObjectFunctions().getDefinitions().size());
       assertEquals(differentDevices ? 2 : 1, encoder.getObjectFunctions().getModes().size());
       assertEquals(Status.SATISFIABLE, solver.check());
       for (int i = 0; i < imports.size(); i++) {
@@ -169,7 +171,7 @@ public final class ProgrammableObjectSharingTest {
         for (Map.Entry<String, byte[]> entry : configurations.entrySet()) {
           Files.write(output.resolve(entry.getKey()), entry.getValue());
         }
-        Solver network = ctx.mkSolver();
+        Solver network = ConfigurationObjectEncodingTest.objectSolver(ctx);
         network.add(encoder.getSolver().getAssertions());
         Files.write(
             output.resolve("network.smt2"),
@@ -179,7 +181,7 @@ public final class ProgrammableObjectSharingTest {
             org.batfish.common.util.BatfishObjectMapper.writePrettyStringRuntimeError(
                     ProgrammableRepair.manifest(encoder, graph))
                 .getBytes(StandardCharsets.UTF_8));
-        Solver exporter = ctx.mkSolver();
+        Solver exporter = ConfigurationObjectEncodingTest.objectSolver(ctx);
         exporter.add(solver.getAssertions());
         Files.write(
             output.resolve("query.smt2"),
