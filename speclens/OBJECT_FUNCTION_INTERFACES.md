@@ -181,3 +181,24 @@ isolation, and a single export increment. Artifacts are local under
 `smts/object_function_route_maps_0001`; they are not source fixtures or committed
 outputs. Functional subspec extraction and concrete candidate realization are the
 next separate gates.
+
+## Public export and semantic metadata
+
+`ProgrammableRepair.export(graph, question, destinations, targets, directory)`
+creates a standalone full-encoding problem. Each `Target` explicitly names a
+device, object kind (`prefix_list`, `community_list`, `route_map`), and source
+configuration name. It writes `network.smt2` and schema-versioned `interface.json`
+to a new output directory; it refuses to replace an existing artifact. The native
+encoder still requires its normal writable `SMT_DIRECTORY_PREFIX` environment.
+
+The manifest contains function schemas, object modes, the exact graph community
+dictionary, and each connection's device/interface/direction, converted entry
+policy, activation expression, native input, prepared input, policy result,
+output, and actual function applications. Cisco wrapper entry names and source
+function identities are distinct metadata fields. The converted Graph does not
+provide vendor source lines, so `sourceLocation` is explicitly null. Consumers
+must not infer a source line or object identity from SMT variable suffixes.
+
+The public API and re-parsed closed export pass a real-configuration Java test;
+there are now 35 focused tests. Modes and requirements remain explicit query
+inputs: exporting an open object is not itself a verified repair.

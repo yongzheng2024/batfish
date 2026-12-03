@@ -1461,7 +1461,7 @@ public class Encoder {
     return _question.getFullModel();
   }
 
-  private Map<String, EncoderSlice> getSlices() {
+  Map<String, EncoderSlice> getSlices() {
     return _slices;
   }
 

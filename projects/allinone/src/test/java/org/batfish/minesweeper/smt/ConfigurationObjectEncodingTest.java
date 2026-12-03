@@ -346,6 +346,11 @@ public final class ConfigurationObjectEncodingTest {
         }
         assertEquals(1, encoder.getObjectFunctions().getModes().size());
         assertEquals(1, encoder.getObjectFunctions().getDeclarations().size());
+        save(
+            fixture,
+            "semantic_interface.json",
+            org.batfish.common.util.BatfishObjectMapper.writePrettyStringRuntimeError(
+                ProgrammableRepair.manifest(encoder, graph)));
         save(fixture, "modified_encoding.smt2", smt(ctx, base));
         save(fixture, "closed_encoding.smt2", smt(ctx, base, ctx.mkNot(enabled)));
         save(
@@ -621,6 +626,44 @@ public final class ConfigurationObjectEncodingTest {
         encoder._smtWriter.close();
         encoder.getCtx().close();
       }
+    }
+  }
+
+  @Test
+  public void testPublicRepairExport() throws Exception {
+    Batfish batfish =
+        BatfishTestUtils.getBatfishFromTestrigText(
+            TestrigText.builder()
+                .setConfigurationBytes(
+                    ImmutableMap.of("r0.cfg", config("route_map").getBytes(StandardCharsets.UTF_8)))
+                .build(),
+            _temp);
+    Graph graph = new Graph(batfish, batfish.getSnapshot());
+    HeaderQuestion question = new HeaderQuestion();
+    question.setFullEncoding(true);
+    question.setDstIps(ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
+    Path output = _temp.newFolder("repair-export").toPath();
+    java.util.List<ProgrammableRepair.Target> targets =
+        java.util.Collections.singletonList(
+            new ProgrammableRepair.Target("r0", "route_map", "IMPORT"));
+    ProgrammableRepair.export(graph, question, ImmutableSet.of(), targets, output);
+    String encoding =
+        new String(Files.readAllBytes(output.resolve("network.smt2")), StandardCharsets.UTF_8);
+    String metadata =
+        new String(Files.readAllBytes(output.resolve("interface.json")), StandardCharsets.UTF_8);
+    org.junit.Assert.assertTrue(metadata.contains("Function_r0_route_map_IMPORT"));
+    org.junit.Assert.assertTrue(metadata.contains("preparedInput"));
+    try (Context ctx = new Context()) {
+      Solver check = ctx.mkSolver();
+      check.add(ctx.parseSMTLIB2String(encoding, null, null, null, null));
+      check.add(ctx.mkNot(ctx.mkBoolConst("Enabled_r0_route_map_IMPORT")));
+      assertEquals(Status.SATISFIABLE, check.check());
+    }
+    try {
+      ProgrammableRepair.export(graph, question, ImmutableSet.of(), targets, output);
+      org.junit.Assert.fail("Export must preserve an existing artifact");
+    } catch (IllegalArgumentException expected) {
+      org.junit.Assert.assertTrue(expected.getMessage().contains("new repair output"));
     }
   }
 }

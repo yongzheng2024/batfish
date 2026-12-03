@@ -415,3 +415,11 @@ cover this increment, including mixed import/export and all parent/child modes.
 The existing cases and full backups remain untouched. UF contract extraction,
 semantic export metadata, and concrete candidate/configuration checks remain to be
 completed; the earlier introductory status paragraphs describe historical stages.
+
+### Semantic export boundary
+
+Route-map integration is committed as `950cb72eaf`. A public standalone export API
+now writes the network formula and structured object/connection metadata, without
+changing ordinary verification defaults. Its parsed-configuration test passes,
+bringing focused Java coverage to 35 tests. The Graph's missing vendor source-line
+information is represented explicitly, rather than guessed from generated names.
