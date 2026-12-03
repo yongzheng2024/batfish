@@ -1,0 +1,48 @@
+{
+  "source": "/home/deza/codes/batfish",
+  "source_commit": "1a7e846df4d28e83231947e02d863e9de00076e1",
+  "source_branch": "specloom",
+  "copy_exclusions": [
+    ".agents",
+    ".aws",
+    ".codex",
+    "__pycache__",
+    "bazel-batfish",
+    "bazel-bin",
+    "bazel-out",
+    "bazel-testlogs"
+  ],
+  "preserved": [
+    "independent .git copy",
+    "untracked speclens/cases",
+    "historical smts outputs",
+    "user-study"
+  ],
+  "user_study_source_sha256": {
+    "user-study/userstudy_task1/configs/customer.cfg": "8e79b70cce7bfcf40a83ecbb4f4a8babc39cd720c22fae3bbfd2f03c06001387",
+    "user-study/userstudy_task1/configs/isp1.cfg": "ed253336d2b3b2671fbaabc909357772f9eda30094ef0a7238b246e6e3fce87b",
+    "user-study/userstudy_task1/configs/isp2.cfg": "142f1f6638b5b87b883c13c3480a0d7c6cb48e14a2b5f74f339653364f9763e2",
+    "user-study/userstudy_task1/configs/r1.cfg": "413a923c5ff4f1fd4356821f6f45f28c205c7e69ac0f6f821e73f14f4ec641fb",
+    "user-study/userstudy_task1/configs/r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+    "user-study/userstudy_task1/configs/r3.cfg": "7a29c99262f71b1bad69827f5d0f282e97257dc932d5363262a39d45f62fe190",
+    "user-study/userstudy_task2/configs/customer.cfg": "8e79b70cce7bfcf40a83ecbb4f4a8babc39cd720c22fae3bbfd2f03c06001387",
+    "user-study/userstudy_task2/configs/isp1.cfg": "ed253336d2b3b2671fbaabc909357772f9eda30094ef0a7238b246e6e3fce87b",
+    "user-study/userstudy_task2/configs/isp2.cfg": "142f1f6638b5b87b883c13c3480a0d7c6cb48e14a2b5f74f339653364f9763e2",
+    "user-study/userstudy_task2/configs/r1.cfg": "413a923c5ff4f1fd4356821f6f45f28c205c7e69ac0f6f821e73f14f4ec641fb",
+    "user-study/userstudy_task2/configs/r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+    "user-study/userstudy_task2/configs/r3.cfg": "7a29c99262f71b1bad69827f5d0f282e97257dc932d5363262a39d45f62fe190",
+    "user-study/userstudy_task3/configs/customer.cfg": "8e79b70cce7bfcf40a83ecbb4f4a8babc39cd720c22fae3bbfd2f03c06001387",
+    "user-study/userstudy_task3/configs/isp1.cfg": "ed253336d2b3b2671fbaabc909357772f9eda30094ef0a7238b246e6e3fce87b",
+    "user-study/userstudy_task3/configs/isp2.cfg": "142f1f6638b5b87b883c13c3480a0d7c6cb48e14a2b5f74f339653364f9763e2",
+    "user-study/userstudy_task3/configs/r1.cfg": "bd7f0cfc62bfcba0cd0cb32fd034be6ef1e4493286f222dcd5837dc48cca1f2c",
+    "user-study/userstudy_task3/configs/r2.cfg": "0b0c2240920c0cb791f2d0e02a5ecd99a1e4c16efb6b92fc23ad95aaab78fab4",
+    "user-study/userstudy_task3/configs/r3.cfg": "52a67e6b5cb17624e6f5fea90be30419df1946a950b20d369239068234a0bfea",
+    "user-study/userstudy_task4/configs/customer.cfg": "8e79b70cce7bfcf40a83ecbb4f4a8babc39cd720c22fae3bbfd2f03c06001387",
+    "user-study/userstudy_task4/configs/isp1.cfg": "ed253336d2b3b2671fbaabc909357772f9eda30094ef0a7238b246e6e3fce87b",
+    "user-study/userstudy_task4/configs/isp2.cfg": "142f1f6638b5b87b883c13c3480a0d7c6cb48e14a2b5f74f339653364f9763e2",
+    "user-study/userstudy_task4/configs/r1.cfg": "bd7f0cfc62bfcba0cd0cb32fd034be6ef1e4493286f222dcd5837dc48cca1f2c",
+    "user-study/userstudy_task4/configs/r2.cfg": "0b0c2240920c0cb791f2d0e02a5ecd99a1e4c16efb6b92fc23ad95aaab78fab4",
+    "user-study/userstudy_task4/configs/r3.cfg": "52a67e6b5cb17624e6f5fea90be30419df1946a950b20d369239068234a0bfea"
+  },
+  "scope": "Initial eBGP concrete-simulation laboratory; no repair algorithm selected."
+}

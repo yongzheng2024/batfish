@@ -1,0 +1,17 @@
+{
+  "evaluation_only": true,
+  "reference": "../reference/configs",
+  "inspiration": "Study provider network statements backed by static Null0 routes",
+  "faults": [
+    {
+      "node": "isp1",
+      "old": "ip route 192.0.2.0 255.255.255.0 Null0\n",
+      "new": "",
+      "reason": "network statement remains but its exact backing route is absent"
+    }
+  ],
+  "expected_faulty_target_failures": [
+    "customer_p"
+  ],
+  "reference_is_one_witness_not_required_patch": true
+}

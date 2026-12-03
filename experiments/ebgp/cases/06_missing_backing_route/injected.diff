@@ -1,0 +1,10 @@
+--- reference/isp1.cfg
++++ faulty/isp1.cfg
+@@ -18,7 +18,6 @@
+   neighbor 192.18.4.2 send-community both
+  exit-address-family
+ !
+-ip route 192.0.2.0 255.255.255.0 Null0
+ ip route 198.51.100.0 255.255.255.0 Null0
+ 
+ !

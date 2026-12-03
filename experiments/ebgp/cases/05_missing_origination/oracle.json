@@ -1,0 +1,17 @@
+{
+  "evaluation_only": true,
+  "reference": "../reference/configs",
+  "inspiration": "Provider origins from all four study tasks",
+  "faults": [
+    {
+      "node": "isp1",
+      "old": "  network 192.0.2.0 mask 255.255.255.0\n",
+      "new": "",
+      "reason": "Missing network origination while backing route remains"
+    }
+  ],
+  "expected_faulty_target_failures": [
+    "customer_p"
+  ],
+  "reference_is_one_witness_not_required_patch": true
+}

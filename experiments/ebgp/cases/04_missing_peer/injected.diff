@@ -1,0 +1,17 @@
+--- reference/r1.cfg
++++ faulty/r1.cfg
+@@ -18,14 +18,9 @@
+ router bgp 100
+  bgp router-id 10.255.0.1
+  no bgp default ipv4-unicast
+- neighbor 192.18.1.2 remote-as 200
+  neighbor 192.18.1.6 remote-as 300
+  neighbor 192.18.4.1 remote-as 400
+  address-family ipv4
+-  neighbor 192.18.1.2 activate
+-  neighbor 192.18.1.2 send-community both
+-  neighbor 192.18.1.2 route-map R1_IN_R2 in
+-  neighbor 192.18.1.2 route-map R1_OUT_R2 out
+   neighbor 192.18.1.6 activate
+   neighbor 192.18.1.6 send-community both
+   neighbor 192.18.1.6 route-map R1_OUT_R3 out

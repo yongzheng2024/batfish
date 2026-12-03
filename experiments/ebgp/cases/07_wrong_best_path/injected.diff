@@ -1,0 +1,11 @@
+--- reference/r3.cfg
++++ faulty/r3.cfg
+@@ -43,7 +43,7 @@
+ ip community-list standard ISP2 permit 500:210
+ route-map R3_IN_R1 permit 10
+  match community P_DIRECT
+- set local-preference 200
++ set local-preference 50
+ route-map R3_IN_R1 permit 20
+  match community Q_DIRECT
+  set local-preference 90

@@ -1,0 +1,17 @@
+{
+  "evaluation_only": true,
+  "reference": "../reference/configs",
+  "inspiration": "Task 1 selection motif, deliberately single-path rather than an ECMP claim",
+  "faults": [
+    {
+      "node": "r3",
+      "old": "match community P_DIRECT\n set local-preference 200",
+      "new": "match community P_DIRECT\n set local-preference 50",
+      "reason": "Wrong winner despite route availability"
+    }
+  ],
+  "expected_faulty_target_failures": [
+    "p_direct"
+  ],
+  "reference_is_one_witness_not_required_patch": true
+}

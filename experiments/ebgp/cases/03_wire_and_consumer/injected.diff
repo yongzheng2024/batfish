@@ -1,0 +1,21 @@
+--- reference/r2.cfg
++++ faulty/r2.cfg
+@@ -27,7 +27,6 @@
+   neighbor 192.18.1.1 route-map R2_IN_R1 in
+   neighbor 192.18.1.1 route-map R2_OUT_R1 out
+   neighbor 192.18.2.2 activate
+-  neighbor 192.18.2.2 send-community both
+   neighbor 192.18.5.1 activate
+   neighbor 192.18.5.1 send-community both
+   neighbor 192.18.5.1 route-map R2_IN_ISP2 in
+--- reference/r3.cfg
++++ faulty/r3.cfg
+@@ -39,7 +39,7 @@
+ ip community-list standard P_DIRECT permit 400:110
+ ip community-list standard Q_DIRECT permit 400:120
+ ip community-list standard P_VIA_R2 permit 100:210
+-ip community-list standard Q_VIA_R2 permit 100:220
++ip community-list standard Q_VIA_R2 permit 100:221
+ ip community-list standard ISP2 permit 500:210
+ route-map R3_IN_R1 permit 10
+  match community P_DIRECT

@@ -1,0 +1,10 @@
+--- reference/r3.cfg
++++ faulty/r3.cfg
+@@ -35,6 +35,7 @@
+   neighbor 192.18.3.2 route-map R3_IN_CUSTOMER in
+  exit-address-family
+ !
++ip prefix-list PRIVATE seq 1 deny 192.168.128.0/24
+ ip prefix-list PRIVATE seq 5 permit 192.168.0.0/16 ge 24 le 32
+ ip community-list standard P_DIRECT permit 400:110
+ ip community-list standard Q_DIRECT permit 400:120

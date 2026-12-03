@@ -1,0 +1,37 @@
+--- reference/r1.cfg
++++ faulty/r1.cfg
+@@ -18,14 +18,9 @@
+ router bgp 100
+  bgp router-id 10.255.0.1
+  no bgp default ipv4-unicast
+- neighbor 192.18.1.2 remote-as 200
+  neighbor 192.18.1.6 remote-as 300
+  neighbor 192.18.4.1 remote-as 400
+  address-family ipv4
+-  neighbor 192.18.1.2 activate
+-  neighbor 192.18.1.2 send-community both
+-  neighbor 192.18.1.2 route-map R1_IN_R2 in
+-  neighbor 192.18.1.2 route-map R1_OUT_R2 out
+   neighbor 192.18.1.6 activate
+   neighbor 192.18.1.6 send-community both
+   neighbor 192.18.1.6 route-map R1_OUT_R3 out
+--- reference/r3.cfg
++++ faulty/r3.cfg
+@@ -35,6 +35,7 @@
+   neighbor 192.18.3.2 route-map R3_IN_CUSTOMER in
+  exit-address-family
+ !
++ip prefix-list PRIVATE seq 1 deny 192.168.128.0/24
+ ip prefix-list PRIVATE seq 5 permit 192.168.0.0/16 ge 24 le 32
+ ip community-list standard P_DIRECT permit 400:110
+ ip community-list standard Q_DIRECT permit 400:120
+--- reference/isp1.cfg
++++ faulty/isp1.cfg
+@@ -12,7 +12,6 @@
+  no bgp default ipv4-unicast
+  neighbor 192.18.4.2 remote-as 100
+  address-family ipv4
+-  network 192.0.2.0 mask 255.255.255.0
+   network 198.51.100.0 mask 255.255.255.0
+   neighbor 192.18.4.2 activate
+   neighbor 192.18.4.2 send-community both

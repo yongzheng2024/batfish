@@ -1,0 +1,18 @@
+{
+  "evaluation_only": true,
+  "reference": "../reference/configs",
+  "inspiration": "Six-device topology: physical adjacency is present but one peer definition is absent",
+  "faults": [
+    {
+      "node": "r1",
+      "old": " neighbor 192.18.1.2 remote-as 200\n",
+      "new": "",
+      "reason": "Missing eBGP peer declaration; all address-family lines removed together"
+    }
+  ],
+  "expected_faulty_target_failures": [
+    "r1_r2_session",
+    "r2_p_direct"
+  ],
+  "reference_is_one_witness_not_required_patch": true
+}

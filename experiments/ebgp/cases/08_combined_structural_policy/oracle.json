@@ -1,0 +1,31 @@
+{
+  "evaluation_only": true,
+  "reference": "../reference/configs",
+  "inspiration": "Combined absence, origination and shared-filter faults; alternate paths remain",
+  "faults": [
+    {
+      "node": "r1",
+      "old": " neighbor 192.18.1.2 remote-as 200\n",
+      "new": "",
+      "reason": "Missing eBGP peer declaration; all address-family lines removed together"
+    },
+    {
+      "node": "isp1",
+      "old": "  network 192.0.2.0 mask 255.255.255.0\n",
+      "new": "",
+      "reason": "Missing network origination while backing route remains"
+    },
+    {
+      "node": "r3",
+      "old": "ip prefix-list PRIVATE seq 5",
+      "new": "ip prefix-list PRIVATE seq 1 deny 192.168.128.0/24\nip prefix-list PRIVATE seq 5",
+      "reason": "First-match deny makes shared predicate false at import and both export attachments"
+    }
+  ],
+  "expected_faulty_target_failures": [
+    "r1_r2_session",
+    "customer_p",
+    "private_filtered_r3"
+  ],
+  "reference_is_one_witness_not_required_patch": true
+}

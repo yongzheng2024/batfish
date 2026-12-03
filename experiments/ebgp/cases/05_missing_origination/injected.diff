@@ -1,0 +1,10 @@
+--- reference/isp1.cfg
++++ faulty/isp1.cfg
+@@ -12,7 +12,6 @@
+  no bgp default ipv4-unicast
+  neighbor 192.18.4.2 remote-as 100
+  address-family ipv4
+-  network 192.0.2.0 mask 255.255.255.0
+   network 198.51.100.0 mask 255.255.255.0
+   neighbor 192.18.4.2 activate
+   neighbor 192.18.4.2 send-community both

@@ -1,0 +1,23 @@
+{
+  "evaluation_only": true,
+  "reference": "../reference/configs",
+  "inspiration": "Tasks 1/3: community propagation and independent downstream mismatch",
+  "faults": [
+    {
+      "node": "r2",
+      "old": "  neighbor 192.18.2.2 send-community both\n",
+      "new": "",
+      "reason": "Wire removes communities needed by downstream matching"
+    },
+    {
+      "node": "r3",
+      "old": "Q_VIA_R2 permit 100:220",
+      "new": "Q_VIA_R2 permit 100:221",
+      "reason": "Independent shared boundary mismatch"
+    }
+  ],
+  "expected_faulty_target_failures": [
+    "q_via_r2"
+  ],
+  "reference_is_one_witness_not_required_patch": true
+}

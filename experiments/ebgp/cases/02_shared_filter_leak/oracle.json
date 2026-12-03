@@ -1,0 +1,18 @@
+{
+  "evaluation_only": true,
+  "reference": "../reference/configs",
+  "inspiration": "Tasks 2/4: ordered prefix list, shared predicate, negative intent",
+  "faults": [
+    {
+      "node": "r3",
+      "old": "ip prefix-list PRIVATE seq 5",
+      "new": "ip prefix-list PRIVATE seq 1 deny 192.168.128.0/24\nip prefix-list PRIVATE seq 5",
+      "reason": "First-match deny makes shared predicate false at import and both export attachments"
+    }
+  ],
+  "expected_faulty_target_failures": [
+    "private_filtered_r3",
+    "private_filtered_r2"
+  ],
+  "reference_is_one_witness_not_required_patch": true
+}

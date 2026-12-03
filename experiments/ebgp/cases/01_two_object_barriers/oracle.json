@@ -1,0 +1,23 @@
+{
+  "evaluation_only": true,
+  "reference": "../reference/configs",
+  "inspiration": "Tasks 1/3: tag producers and consumers across devices",
+  "faults": [
+    {
+      "node": "r1",
+      "old": " set community 400:110 additive\n",
+      "new": " set community 400:111 additive\n",
+      "reason": "Wrong producer tag breaks downstream consumers"
+    },
+    {
+      "node": "r3",
+      "old": "P_DIRECT permit 400:110",
+      "new": "P_DIRECT permit 400:112",
+      "reason": "Independent consumer mismatch; restoring producer alone cannot restore direct-path intent"
+    }
+  ],
+  "expected_faulty_target_failures": [
+    "p_direct"
+  ],
+  "reference_is_one_witness_not_required_patch": true
+}

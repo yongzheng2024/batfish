@@ -1,0 +1,2 @@
+# Unified diffs legitimately encode an empty context line as one space.
+cases/**/injected.diff -whitespace

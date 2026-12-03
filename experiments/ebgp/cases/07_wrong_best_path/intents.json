@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "targets": [
+    {
+      "id": "p_direct",
+      "node": "r3",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "192.0.2.0/24",
+      "next_hop": "192.18.1.5"
+    }
+  ],
+  "protect": [
+    {
+      "id": "q_via_r2",
+      "node": "r3",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "198.51.100.0/24",
+      "next_hop": "192.18.2.1"
+    },
+    {
+      "id": "customer_q",
+      "node": "customer",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "198.51.100.0/24"
+    },
+    {
+      "id": "customer_s",
+      "node": "customer",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "203.0.113.0/24"
+    },
+    {
+      "id": "no_transit_p",
+      "node": "isp2",
+      "kind": "main_rib",
+      "present": false,
+      "prefix": "192.0.2.0/24"
+    },
+    {
+      "id": "no_private_129",
+      "node": "r1",
+      "kind": "main_rib",
+      "present": false,
+      "prefix": "192.168.129.0/24"
+    }
+  ],
+  "semantics": "Exact-prefix main-RIB presence/absence and selected next-hop sets; session adjacency. Not packet reachability.",
+  "environment": "All six modeled devices; no external route injection; interfaces up; one concrete scenario."
+}

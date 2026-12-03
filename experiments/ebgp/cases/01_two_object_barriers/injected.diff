@@ -1,0 +1,22 @@
+--- reference/r1.cfg
++++ faulty/r1.cfg
+@@ -42,7 +42,7 @@
+ ip community-list standard Q_FROM_ISP1 permit 400:120
+ route-map R1_IN_ISP1 permit 10
+  match ip address prefix-list P
+- set community 400:110 additive
++ set community 400:111 additive
+ route-map R1_IN_ISP1 permit 20
+  match ip address prefix-list Q
+  set community 400:120 additive
+--- reference/r3.cfg
++++ faulty/r3.cfg
+@@ -36,7 +36,7 @@
+  exit-address-family
+ !
+ ip prefix-list PRIVATE seq 5 permit 192.168.0.0/16 ge 24 le 32
+-ip community-list standard P_DIRECT permit 400:110
++ip community-list standard P_DIRECT permit 400:112
+ ip community-list standard Q_DIRECT permit 400:120
+ ip community-list standard P_VIA_R2 permit 100:210
+ ip community-list standard Q_VIA_R2 permit 100:220
