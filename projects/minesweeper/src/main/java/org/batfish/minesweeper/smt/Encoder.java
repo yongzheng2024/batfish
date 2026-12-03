@@ -308,6 +308,14 @@ public class Encoder {
 
   private Graph _graph;
 
+  // Full encoding retains a community coordinate even when configuration analysis has none.
+  // In that case the single OTHER bucket means existence of any community, not a fake literal.
+  private final ImmutableMap<CommunityVar, Integer> _communityIndex;
+
+  ImmutableMap<CommunityVar, Integer> getCommunityIndex() {
+    return _communityIndex;
+  }
+
   private Context _ctx;
   @Nullable private ConfigurationObjectFunctions _objectFunctions;
   private boolean _encodingStarted;
@@ -458,6 +466,10 @@ public class Encoder {
       @Nullable Map<String, Expr> vars,
       int id) {
     _graph = graph;
+    _communityIndex =
+        q.getFullEncoding() && graph.getAllCommunitiesIndex().isEmpty()
+            ? ImmutableMap.of(CommunityVar.other(".*"), 0)
+            : graph.getAllCommunitiesIndex();
     _previousEncoder = enc;
     _modelIgp = true;
     _encodingId = id;
@@ -1009,7 +1021,7 @@ public class Encoder {
               throw new BatfishException("Expected BitVecNum for communities, got: " + commsExpr);
             }
             ImmutableSet<CommunityVar> commsVars =
-                SymbolicRouteBV.communitiesVars((BitVecNum) commsExpr, _graph.getAllCommunitiesIndex());
+                SymbolicRouteBV.communitiesVars((BitVecNum) commsExpr, getCommunityIndex());
             for (CommunityVar cvar : commsVars) {
               if (displayCommunity(cvar)) {
                 String s = cvar.getRegex();
@@ -1118,7 +1130,7 @@ public class Encoder {
     // }
 
     // NOTE: modified disable community value if possible (BoolExpr -> BitVecExpr communities)
-    ImmutableMap<CommunityVar, Integer> commsIndex = _graph.getAllCommunitiesIndex();
+    ImmutableMap<CommunityVar, Integer> commsIndex = getCommunityIndex();
     for (Map.Entry<LogicalEdge, SymbolicRouteBV> entry : map.entrySet()) {
       SymbolicRouteBV record = entry.getValue();
       BitVecExpr comms = record.getCommunitiesBitVec();
@@ -1537,7 +1549,7 @@ public class Encoder {
     _bgpPeersWriter.close();
 
     // write all communities and related indexes (exclude other community type now)
-    ImmutableMap<CommunityVar, Integer> allCommsIndex = _graph.getAllCommunitiesIndex();
+    ImmutableMap<CommunityVar, Integer> allCommsIndex = getCommunityIndex();
     _commIndexesWriter.println(allCommsIndex.size());
     for (Map.Entry<CommunityVar, Integer> entry : allCommsIndex.entrySet()) {
       CommunityVar comm = entry.getKey();
@@ -1650,8 +1662,8 @@ public class Encoder {
       Encoder enc, CommunityVar cvar, String configVarPrefix) {
     Community community = cvar.getLiteralValue();
     BitVecExpr communityValue = null;
-    Integer commIndex = enc.getGraph().getAllCommunitiesIndex().get(cvar);
-    Integer commsWdith = enc.getGraph().getAllCommunitiesIndex().size();
+    Integer commIndex = enc.getCommunityIndex().get(cvar);
+    Integer commsWdith = enc.getCommunityIndex().size();
     if (null != commIndex) {
       communityValue = enc.getCtx().mkBV(BigInteger.ONE.shiftLeft(commIndex).toString(), commsWdith);
     } else {
@@ -1703,7 +1715,7 @@ public class Encoder {
 
           communityList.initSmtVariable(
               _ctx, _solver, configVarPrefix,
-              _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
+              _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
         }
       }
 
@@ -1873,7 +1885,7 @@ public class Encoder {
             SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         ac.initSmtVariable(
             _ctx, _solver, configVarPrefixUpdated + "add_community_", true,
-            _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
+            _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
 
         // support static analysis for more exact community subspecs
         if (communitySetExpr instanceof LiteralCommunitySet) {
@@ -1919,7 +1931,7 @@ public class Encoder {
             SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         sc.initSmtVariable(
             _ctx, _solver, configVarPrefixUpdated + "set_community_", true,
-            _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
+            _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
         // support static analysis for more exact community subspecs
         if (communitySetExpr instanceof LiteralCommunitySet) {
           LiteralCommunitySet lcs = (LiteralCommunitySet) communitySetExpr;
@@ -1964,7 +1976,7 @@ public class Encoder {
             SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         dc.initSmtVariable(
             _ctx, _solver, configVarPrefixUpdated + "delete_community_", false,
-            _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
+            _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
 
       } else if (stmt instanceof PrependAsPath) {
         PrependAsPath pap = (PrependAsPath) stmt;
@@ -2153,7 +2165,7 @@ public class Encoder {
       configVarPrefix = SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
       mcs.initSmtVariable(
           _ctx, _solver, configVarPrefix + "match_community_list_",
-          _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
+          _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
 
     } else if (expr instanceof BooleanExprs.StaticBooleanExpr) {
       BooleanExprs.StaticBooleanExpr b = (BooleanExprs.StaticBooleanExpr) expr;

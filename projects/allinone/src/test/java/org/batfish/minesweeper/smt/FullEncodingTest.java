@@ -163,6 +163,40 @@ public final class FullEncodingTest {
   }
 
   @Test
+  public void testFullEncodingRetainsUnmentionedCommunitiesThroughBestRoute() throws IOException {
+    Graph graph = graph();
+    assertTrue(graph.getAllCommunitiesIndex().isEmpty());
+    Encoder e = encode(graph, true);
+    try {
+      // The encoder schema is local; ordinary graph/configuration analysis is unchanged.
+      assertTrue(graph.getAllCommunitiesIndex().isEmpty());
+      assertEquals(1, e.getCommunityIndex().size());
+      assertEquals(
+          org.batfish.minesweeper.CommunityVar.other(".*"),
+          e.getCommunityIndex().keySet().iterator().next());
+      supplyRoutes(e);
+      Context ctx = e.getCtx();
+      SymbolicRouteBV best = e.getMainSlice().getSymbolicDecisions().getBestNeighbor().get("r0");
+      assertNotNull(best.getCommunitiesBitVec());
+      for (int value : new int[] {0, 1}) {
+        Solver check = ctx.mkSolver();
+        check.add(e.getSolver().getAssertions());
+        for (Map.Entry<LogicalEdge, SymbolicRouteBV> entry :
+            e.getMainSlice().getLogicalGraph().getEnvironmentVars().entrySet()) {
+          assertNotNull(entry.getValue().getCommunitiesBitVec());
+          int inputValue = entry.getKey().getEdge().getRouter().equals("r1") ? value : 0;
+          check.add(ctx.mkEq(entry.getValue().getCommunitiesBitVec(), ctx.mkBV(inputValue, 1)));
+        }
+        assertEquals(Status.SATISFIABLE, check.check());
+        check.add(ctx.mkNot(ctx.mkEq(best.getCommunitiesBitVec(), ctx.mkBV(value, 1))));
+        assertEquals(Status.UNSATISFIABLE, check.check());
+      }
+    } finally {
+      e.getCtx().close();
+    }
+  }
+
+  @Test
   public void testRetainsRecordsWithoutOpeningNativeBehavior() throws IOException {
     for (boolean fullEncoding : new boolean[] {false, true}) {
       Encoder e = encode(graph(), fullEncoding);
@@ -176,11 +210,15 @@ public final class FullEncodingTest {
         assertTrue(opts.getKeepMed());
         assertEquals(!fullEncoding, opts.getSliceCanKeepSingleExportVar().get("r0", Protocol.BGP));
         if (fullEncoding) {
+          assertNotNull(overall.getCommunitiesBitVec());
+          assertNotNull(bgp.getCommunitiesBitVec());
           assertNotNull(overall.getLocalPref());
           assertNotNull(bgp.getAdminDist());
           assertNotSame(overall, bgp);
           assertTrue(opts.getSliceCanCombineImportExportVars().get("r0", Protocol.BGP).isEmpty());
         } else {
+          assertNull(overall.getCommunitiesBitVec());
+          assertNull(bgp.getCommunitiesBitVec());
           assertNull(overall.getLocalPref());
           assertSame(overall, bgp);
           assertFalse(opts.getSliceCanCombineImportExportVars().get("r0", Protocol.BGP).isEmpty());

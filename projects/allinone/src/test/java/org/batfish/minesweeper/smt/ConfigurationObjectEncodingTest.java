@@ -378,7 +378,7 @@ public final class ConfigurationObjectEncodingTest {
               ctx.mkEq(call.getOutput().getLocalPref(), ctx.mkInt(200)));
           assertEquals(Status.SATISFIABLE, check.check());
           check.pop();
-          if (kind.equals("route_map_communities")) {
+          if (kind.equals("route_map_communities") || kind.equals("route_map")) {
             check.push();
             check.add(
                 enabled,

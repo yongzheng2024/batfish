@@ -73,7 +73,7 @@ public final class SymbolicRouteBV extends SymbolicRouteBase
       boolean usesBgp) {
     _communitiesBitVec = null;
     if (usesBgp) {
-      _width = slice.getGraph().getAllCommunitiesIndex().size();
+      _width = slice.getEncoder().getCommunityIndex().size();
       if (0 != _width) {
         _communitiesBitVec = ctx.mkBVConst(name + "_community", _width);
       } else {

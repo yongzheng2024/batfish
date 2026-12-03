@@ -26,8 +26,8 @@ def query_for(problem, scenario):
         facts.append(z3.Or(*[z3.Extract(31, 8, inputs['destinationIp']) == z3.BitVecVal(p, 24)
                             for p in (PREFIXES if scenario == 'multi' else PREFIXES[:1])]))
         if 'communities' in inputs:
-            bit = next(c['bit'] for c in problem.metadata['communityDictionary'] if c['literal'] == '65000:100')
-            facts.append(inputs['communities'] == (1 << bit))
+            bit = next((c['bit'] for c in problem.metadata['communityDictionary'] if c['literal'] == '65000:100'), None)
+            facts.append(inputs['communities'] == (0 if bit is None else 1 << bit))
         required = z3.Not(output['accepted']) if scenario in ('shared', 'devices') and index > 0 else z3.And(
             output['accepted'], output['prefixLength'] == 24, output['asPathLength'] == 1,
             output['med'] == 0, output['localPreference'] == 100)

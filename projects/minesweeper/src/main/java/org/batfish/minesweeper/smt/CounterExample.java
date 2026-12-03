@@ -209,7 +209,7 @@ class CounterExample {
               throw new BatfishException("Expected BitVecNum for communities, got: " + commsExpr);
             }
             ImmutableSet<CommunityVar> commsVars =
-                SymbolicRouteBV.communitiesVars((BitVecNum) commsExpr, enc.getGraph().getAllCommunitiesIndex());
+                SymbolicRouteBV.communitiesVars((BitVecNum) commsExpr, enc.getCommunityIndex());
             for (CommunityVar cvar : commsVars) {
               if (cvar.getType() == Type.EXACT && cvar.getLiteralValue() != null) {
                 communities.add(cvar.getLiteralValue());

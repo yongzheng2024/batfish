@@ -131,6 +131,10 @@ public final class ProgrammableObjectSharingTest {
             ctx.mkEq(input.getPrefixLength(), ctx.mkInt(24)),
             ctx.mkEq(input.getMetric(), ctx.mkInt(1)),
             ctx.mkEq(input.getMed(), ctx.mkInt(0)));
+        if (!kind.equals("community_list")) {
+          solver.add(
+              ctx.mkEq(input.getCommunities(), ctx.mkBV(0, input.getCommunities().getSortSize())));
+        }
         if (kind.equals("community_list")) {
           int bit =
               graph.getAllCommunitiesIndex().entrySet().stream()

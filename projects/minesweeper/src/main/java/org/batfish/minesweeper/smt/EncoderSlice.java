@@ -1342,7 +1342,7 @@ class EncoderSlice {
     // NOTE: modified the community equality check (BoolExpr -> BitVecExpr communities)
     BitVecExpr bestComms = best.getCommunitiesBitVec();
     BitVecExpr varsComms = vars.getCommunitiesBitVec();
-    int width = getGraph().getAllCommunitiesIndex().size();
+    int width = _encoder.getCommunityIndex().size();
     if (null != bestComms && null == varsComms) {
       return SymbolicRouteBV.communitiesEmpty(_encoder.getCtx(), bestComms, width);
     } else if (null == bestComms && null != varsComms) {
@@ -2199,7 +2199,7 @@ class EncoderSlice {
 
           TransferSSA f = new TransferSSA(
               this, conf, varsOther, vars, proto, statements, cost, ge, false,
-              _logicalGraph.getGraph().getAllCommunitiesIndex());
+              _encoder.getCommunityIndex());
           TransferEncoding encoding = f.computeEncoding(false, pol == null ? null : pol.getName());
           addTransferDefinitions(encoding);
           importFunction = encoding.getRelation();
@@ -2356,7 +2356,7 @@ class EncoderSlice {
 
         TransferSSA f = new TransferSSA(
             this, conf, varsOther, vars, proto, statements, cost, ge, true,
-            _logicalGraph.getGraph().getAllCommunitiesIndex());
+            _encoder.getCommunityIndex());
         TransferEncoding encoding = f.computeEncoding(isEbgp, pol == null ? null : pol.getName());
         addTransferDefinitions(encoding);
         acc = encoding.getRelation();
@@ -2373,7 +2373,7 @@ class EncoderSlice {
           assert overallBest != null;
           f = new TransferSSA(
               this, conf, overallBest, ospfRedistribVars, proto, statements, cost, ge, true,
-              _logicalGraph.getGraph().getAllCommunitiesIndex());
+              _encoder.getCommunityIndex());
           BoolExpr acc2 = f.compute();
           add(acc2);
           BoolExpr usable2 =
@@ -2419,7 +2419,7 @@ class EncoderSlice {
             // NOTE: modified the empty community encoding (BoolExpr -> BitVecExpr communities)
             BoolExpr comms =
                 SymbolicRouteBV.communitiesEmpty(
-                    _encoder.getCtx(), vars.getCommunitiesBitVec(), getGraph().getAllCommunitiesIndex().size());
+                    _encoder.getCtx(), vars.getCommunitiesBitVec(), _encoder.getCommunityIndex().size());
             BoolExpr values =
                 mkAnd(per, lp, ad, met, med, len, type, area, internal, igpMet, comms);
 
@@ -2607,7 +2607,7 @@ class EncoderSlice {
       if (vars.getCommunitiesBitVec() != null) {
         add(mkImplies(notPermitted,
             SymbolicRouteBV.communitiesEmpty(
-                _encoder.getCtx(), vars.getCommunitiesBitVec(), getGraph().getAllCommunitiesIndex().size())));
+                _encoder.getCtx(), vars.getCommunitiesBitVec(), _encoder.getCommunityIndex().size())));
       }
     }
   }

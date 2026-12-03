@@ -3,7 +3,7 @@ package org.batfish.minesweeper.smt;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
-import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -227,13 +227,14 @@ public final class ConfigurationObjectFunctionsTest {
   public void testRejectedResultsDoNotCompareNativePayloads() {
     try (Context ctx = new Context()) {
       ConfigurationObjectFunctions functions = new ConfigurationObjectFunctions(ctx);
-      RouteInterface input = route(ctx, "native_input", 0);
-      RouteInterface first = route(ctx, "native_first", 0);
-      RouteInterface second = route(ctx, "native_second", 0);
+      RouteInterface input = route(ctx, "native_input", 1);
+      RouteInterface first = route(ctx, "native_first", 1);
+      RouteInterface second = route(ctx, "native_second", 1);
       ConfigurationObjectFunctions.RouteMapApplication call =
           functions.routeMap("r0", "IMPORT", input);
-      assertEquals(5, call.getValue().getNumArgs());
-      assertNull(call.getCommunities());
+      assertEquals(6, call.getValue().getNumArgs());
+      assertNotNull(call.getCommunities());
+      assertEquals("Result_route", call.getValue().getSort().toString());
       check(
           ctx,
           Status.SATISFIABLE,
@@ -252,6 +253,22 @@ public final class ConfigurationObjectFunctionsTest {
       ConfigurationObjectFunctions.RouteMapApplication other =
           functions.routeMap("r1", "IMPORT", input);
       check(ctx, Status.SATISFIABLE, call.getAccepted(), ctx.mkNot(other.getAccepted()));
+    }
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void testMissingCommunityFieldIsRejected() {
+    try (Context ctx = new Context()) {
+      new ConfigurationObjectFunctions(ctx).routeMap("r0", "IMPORT", route(ctx, "input", 0));
+    }
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void testDifferentCommunitySchemasCannotShareResultType() {
+    try (Context ctx = new Context()) {
+      ConfigurationObjectFunctions functions = new ConfigurationObjectFunctions(ctx);
+      functions.routeMap("r0", "IMPORT", route(ctx, "first", 1));
+      functions.routeMap("r1", "IMPORT", route(ctx, "second", 2));
     }
   }
 

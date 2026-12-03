@@ -177,7 +177,7 @@ public final class ProgrammableRepair {
     }
     result.put("objects", objects);
     List<Object> communities = new ArrayList<>();
-    for (Map.Entry<CommunityVar, Integer> entry : graph.getAllCommunitiesIndex().entrySet()) {
+    for (Map.Entry<CommunityVar, Integer> entry : encoder.getCommunityIndex().entrySet()) {
       Map<String, Object> community = new LinkedHashMap<>();
       community.put("bit", entry.getValue());
       community.put("type", entry.getKey().getType().toString());
@@ -190,6 +190,11 @@ public final class ProgrammableRepair {
       communities.add(community);
     }
     result.put("communityDictionary", communities);
+    result.put(
+        "communityAbstraction",
+        graph.getAllCommunitiesIndex().isEmpty() && !encoder.getCommunityIndex().isEmpty()
+            ? "One OTHER .* bit: empty set versus existence of any community; no literal identity"
+            : "Configuration-derived EXACT/OTHER community dictionary");
     List<Object> connections = new ArrayList<>();
     Set<FuncDecl> functions = new LinkedHashSet<>(registry.getDeclarations().values());
     for (Map.Entry<String, EncoderSlice> slice : encoder.getSlices().entrySet()) {

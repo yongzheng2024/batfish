@@ -1165,7 +1165,7 @@ public class PropertyChecker {
                 // NOTE: modified unset communities checking (BoolExpr -> BitVecExpr communities)
                 BoolExpr unsetComms =
                     SymbolicRouteBV.communitiesEmpty(
-                        ctx, ctx.mkBVXOR(vars1Comms, vars2Comms), graph.getAllCommunitiesIndex().size());
+                        ctx, ctx.mkBVXOR(vars1Comms, vars2Comms), vars1Comms.getSortSize());
 
                 envRecords.add(vars1);
                 BoolExpr equalVars = slice1.equal(conf1, proto1, vars1, vars2, lge1, true);

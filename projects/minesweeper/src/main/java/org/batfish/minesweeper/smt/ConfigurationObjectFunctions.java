@@ -3,7 +3,6 @@ package org.batfish.minesweeper.smt;
 import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
 
-import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BitVecExpr;
@@ -96,7 +95,8 @@ final class ConfigurationObjectFunctions {
 
   private final Context _ctx;
   private final Map<ObjectId, FuncDecl> _functions = new LinkedHashMap<>();
-  private final Map<Integer, DatatypeSort> _results = new LinkedHashMap<>();
+  private DatatypeSort _routeResult;
+  private int _communityWidth;
   private final Map<ObjectId, BoolExpr> _enabled = new LinkedHashMap<>();
 
   BoolExpr request(ObjectId id) {
@@ -207,46 +207,41 @@ final class ConfigurationObjectFunctions {
   }
 
   private static Expr[] attributes(RouteInterface route) {
-    List<Expr> fields =
-        new ArrayList<>(
-            ImmutableList.of(
-                integer(route.getMetric(), "AS-path length"),
-                integer(route.getMed(), "MED"),
-                integer(route.getLocalPref(), "local preference")));
-    if (route.getCommunities() != null) {
-      fields.add(route.getCommunities());
-    }
-    return fields.toArray(new Expr[0]);
+    checkArgument(route.getCommunities() != null, "A route-map requires the full community field");
+    return new Expr[] {
+      integer(route.getMetric(), "AS-path length"),
+      integer(route.getMed(), "MED"),
+      integer(route.getLocalPref(), "local preference"),
+      route.getCommunities()
+    };
   }
 
   private DatatypeSort resultSort(int communityWidth) {
-    return _results.computeIfAbsent(
-        communityWidth,
-        width -> {
-          String name = "PolicyResult_" + (width == 0 ? "no_communities" : "communities_" + width);
-          List<String> fields =
-              new ArrayList<>(
-                  ImmutableList.of(
-                      name + "_asPathLength", name + "_med", name + "_localPreference"));
-          List<Sort> sorts =
-              new ArrayList<>(
-                  ImmutableList.of(_ctx.getIntSort(), _ctx.getIntSort(), _ctx.getIntSort()));
-          if (width != 0) {
-            fields.add(name + "_communities");
-            sorts.add(_ctx.mkBitVecSort(width));
-          }
-          Constructor reject =
-              _ctx.mkConstructor(
-                  name + "_reject", name + "_isReject", new String[0], new Sort[0], new int[0]);
-          Constructor accept =
-              _ctx.mkConstructor(
-                  name + "_accept",
-                  name + "_isAccept",
-                  fields.toArray(new String[0]),
-                  sorts.toArray(new Sort[0]),
-                  new int[sorts.size()]);
-          return _ctx.mkDatatypeSort(name, new Constructor[] {reject, accept});
-        });
+    checkArgument(communityWidth > 0, "A route-map requires a nonempty community schema");
+    if (_routeResult != null) {
+      checkArgument(
+          _communityWidth == communityWidth,
+          "All route-map objects in one context must share the community schema");
+      return _routeResult;
+    }
+    _communityWidth = communityWidth;
+    Constructor reject =
+        _ctx.mkConstructor(
+            "Reject_route", "isReject_route", new String[0], new Sort[0], new int[0]);
+    Constructor accept =
+        _ctx.mkConstructor(
+            "Accept_route",
+            "isAccept_route",
+            new String[] {"asPathLength", "med", "localPreference", "communities"},
+            new Sort[] {
+              _ctx.getIntSort(),
+              _ctx.getIntSort(),
+              _ctx.getIntSort(),
+              _ctx.mkBitVecSort(communityWidth)
+            },
+            new int[4]);
+    _routeResult = _ctx.mkDatatypeSort("Result_route", new Constructor[] {reject, accept});
+    return _routeResult;
   }
 
   RouteMapApplication routeMap(String device, String name, RouteInterface preparedInput) {
@@ -255,8 +250,7 @@ final class ConfigurationObjectFunctions {
     inputs.add(canonicalPrefix(preparedInput.getDestinationIp(), preparedInput.getPrefixLength()));
     inputs.add(preparedInput.getPrefixLength());
     inputs.addAll(Arrays.asList(fields));
-    int width =
-        preparedInput.getCommunities() == null ? 0 : preparedInput.getCommunities().getSortSize();
+    int width = preparedInput.getCommunities().getSortSize();
     DatatypeSort result = resultSort(width);
     FuncDecl function =
         declare(new ObjectId(device, Kind.ROUTE_MAP, name), inputs.toArray(new Expr[0]), result);
@@ -295,9 +289,8 @@ final class ConfigurationObjectFunctions {
       return (ArithExpr) _sort.getAccessors()[1][2].apply(_value);
     }
 
-    @Nullable
     BitVecExpr getCommunities() {
-      return _communityWidth == 0 ? null : (BitVecExpr) _sort.getAccessors()[1][3].apply(_value);
+      return (BitVecExpr) _sort.getAccessors()[1][3].apply(_value);
     }
 
     /**

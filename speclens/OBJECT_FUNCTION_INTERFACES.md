@@ -39,18 +39,20 @@ legal rule/route-length pair; /0 and /32 are also checked explicitly. Native
 ordered-list semantics are supplied by the caller in closed mode.
 
 **Community-list:** `(currentCommunities BVw) -> Bool`. Pass the current SSA set,
-including earlier community updates. All calls in a problem must use the native
-dictionary's width and meaning. A missing dictionary/BitVec is explicitly rejected
-for this interface rather than replaced with a new variable or a zero-width sort.
-The empty-set legality constraint belongs to the later open-mode integration.
+including earlier community updates. All calls in a problem use the encoder's community dictionary and width.
+Full encoding retains a native community field even when the configuration-derived
+dictionary is empty; see the full-encoding extension below. An incomplete expression
+view with no community field is rejected. Empty-set legality is enforced by the
+open-mode integration.
 
 **Route-map:** the current bounded eBGP observation family is network, length,
-AS-path length (`metric`), MED, local preference, and communities when present.
+AS-path length (`metric`), MED, local preference, and communities (always present).
 `routeMap` receives `TransferEncoding.getPolicyInput()` after protocol preparation.
-Its result is a datatype with `Reject` and `Accept(metric, med, localPreference,
-communities)` constructors. When native communities are absent, that coordinate
-is omitted from both the input and result schema; no empty-set assumption is
-invented. Mixed schemas for one object are rejected.
+Its result is the datatype `Result_route`, with `Reject_route` and
+`Accept_route(asPathLength, med, localPreference, communities)` constructors.
+The width belongs to the community field's BitVec sort, not the datatype name.
+All route-map objects in one registry share this result schema; differing widths
+are rejected rather than creating similarly named result variants.
 
 `bindNativeResult` connects the application to
 `TransferEncoding.getPolicyResult()`, guarded by an existing activation/native-mode
@@ -194,7 +196,7 @@ Each export needs freshly parsed configuration ASTs: native initialization store
 context-owned SMT expressions in them. A new Graph wrapping previously encoded
 ASTs is insufficient.
 
-The manifest contains function schemas, object modes, the exact graph community
+The manifest contains function schemas, object modes, the encoder community
 dictionary, and each connection's device/interface/direction, converted entry
 policy, activation expression, native input, prepared input, policy result,
 output, and actual function applications. Cisco wrapper entry names and source
@@ -256,9 +258,9 @@ RIB contents or an unlimited environment domain.
 Cisco `continue` is explicitly unsupported by the native baseline's CallStatement
 handling. A separate policy-IR test prepends SetCommunity to a parsed policy and
 proves that the predicate function observes the updated SSA value. That test does
-not claim vendor `continue` support. Empty community dictionaries, non-eBGP calls,
-unsupported native statements and arbitrary vendor synthesis remain outside the
-initial supported boundary.
+not claim vendor `continue` support. Non-eBGP calls, unsupported native statements and arbitrary vendor synthesis
+remain outside the supported boundary. Empty configuration-derived dictionaries
+now use the full-encoding abstraction documented below.
 
 
 ## Concrete configuration verification and reproduction
@@ -336,3 +338,49 @@ checks passed 41 Java tests, 16 Python tests, 12 generated-network scenarios, al
 nine original cases, and native re-verification of six original-case repairs plus
 three additional fixture repairs. These results apply to the explicit supplied
 domains; they do not infer a RIB or prove unrestricted vendor-policy synthesis.
+
+
+## Full encoding: retain communities even without configuration references
+
+The original `fullEncoding` extension retained numeric BGP fields but still dropped
+communities when the graph dictionary was empty. This omission is now fixed in the
+native encoding, not patched with repair-only aliases. An encoder owns the dictionary
+used for route allocation, masks, zero/default bindings, output decoding and metadata.
+When `fullEncoding=true` and the graph dictionary is empty, its schema contains one
+`OTHER` entry with regex `.*`: bit 0 records whether the route has any community.
+`#b0` denotes an empty set; `#b1` denotes a nonempty set whose literals are not
+individually modeled. No concrete community such as `0:0` or `65000:100` is inserted.
+Existing nonempty dictionaries retain their original abstraction and bit ordering.
+The Graph is not mutated, and ordinary optimized encoding retains its prior behavior.
+
+This is a finite abstraction, not a representation of every literal or set cardinality.
+To distinguish particular values, include them in the tracked dictionary before
+encoding. A repair request requiring previously untracked literal identity needs an
+explicit dictionary extension and recompilation; the OTHER bit does not supply that
+identity. `interface.json` records both `communityDictionary` and `communityAbstraction`.
+The legacy literal-only community-index text file is not a replacement for that schema.
+
+In the regenerated 01 case, the declaration is now:
+
+```smt2
+(declare-datatypes ((Result_route 0))
+  (((Reject_route)
+    (Accept_route (asPathLength Int) (med Int)
+                  (localPreference Int) (communities (_ BitVec 1))))))
+(declare-fun Function_r0_route_map_IMPORT
+  ((_ BitVec 32) Int Int Int Int (_ BitVec 1)) Result_route)
+```
+
+The route-map always receives communities and can return modified communities.
+Closing it restores the native policy's handling of the field. Native tests prove
+that both empty/nonempty inputs remain feasible and propagate through best-route
+selection even without any community configuration; open-mode tests allow changing
+an empty input to a nonempty output. Shared-input fixtures explicitly align this
+new observation, so the shared-conflict checks still compare identical inputs.
+
+The extension passes 44 focused Java checks, the 16 Python semantic tests, independent
+SMT checks, and all 12 generated-network contract scenarios. All nine original cases
+were regenerated, with closed-mode equivalence and six concrete native repairs
+verified again. Updated artifacts are under `smts/programmable_repair_communities_0001`;
+`preserved_cases/01_route_map` contains the new native/programmed formulas and
+`subspec/functional_subspec.smt2`. Earlier output directories are historical snapshots.

@@ -143,10 +143,11 @@ dictionary and width in the schema; never infer set meaning from bit positions
 alone. Preserve the current abstraction and empty-set legality. Do not introduce
 new communities or independently choose a bit ordering for each call.
 
-`SymbolicRouteBV` leaves the community field absent when the dictionary is empty.
-Handle that case explicitly: no zero-width bit-vector and no invented symbolic
-community record. Decide whether the supported interface uses a singleton empty
-set representation or explicitly excludes this case before declaring its sort.
+Full encoding must retain communities even when the configuration-derived
+dictionary is empty. The completed extension uses one encoder-local OTHER `.*`
+bucket in that case, representing empty versus nonempty sets without inventing
+literal identity. All encoding paths and metadata use that schema. Nonempty graph
+dictionaries keep their existing interpretation; ordinary optimized mode is unchanged.
 
 ### Route-map
 
@@ -169,17 +170,17 @@ provisional until the dependency and result-representation checks below pass.
 ```smt2
 (define-sort CommunitySet () (_ BitVec 2))
 (declare-datatypes ()
-  ((PolicyResult
-     (reject)
-     (accept (result_asPathLength Int)
-             (result_med Int)
-             (result_localPreference Int)
-             (result_communities CommunitySet)))))
+  ((Result_route
+     (Reject_route)
+     (Accept_route (asPathLength Int)
+                   (med Int)
+                   (localPreference Int)
+                   (communities CommunitySet)))))
 
 (declare-fun |Function_r0_prefix_list_PL| ((_ BitVec 32) Int) Bool)
 (declare-fun |Function_r0_community_list_CL| (CommunitySet) Bool)
 (declare-fun |Function_r0_route_map_IMPORT|
-  ((_ BitVec 32) Int Int Int Int CommunitySet) PolicyResult)
+  ((_ BitVec 32) Int Int Int Int CommunitySet) Result_route)
 ; Route-map argument order: network address, prefix length, AS-path length,
 ; MED, local preference, current communities.
 ```
@@ -430,8 +431,9 @@ The functional boundary and determinism are the result, not a performance claim.
 
 Support remains bounded: full standalone eBGP encoding, explicit modes and supplied
 RIB/environment assumptions, a fixed community dictionary, and the documented
-route-map observation/result family. Empty community dictionaries for community
-objects and unsupported native statements are rejected. Cisco `continue` lowers
+route-map observation/result family. Empty configuration-derived community
+dictionaries are now retained through the full-encoding OTHER abstraction;
+unsupported native statements are rejected. Cisco `continue` lowers
 to a native-unsupported CallStatement; the current-community update check uses a
 supported policy-IR mutation and is labeled accordingly. Configuration realization
 uses checked example templates, not arbitrary vendor policy synthesis. Every
@@ -496,3 +498,21 @@ connection; different devices remain independent. Multi-prefix candidate checks
 use one implementation for the complete supplied domain. A separate native
 configuration realization gate follows; arbitrary vendor policy synthesis is not
 claimed. See OBJECT_FUNCTION_INTERFACES.md for the support boundary and evidence.
+
+
+### Follow-up: full community fields and readable route results
+
+The user identified the omitted community coordinate in the original full-encoding
+extension. This has been corrected at native route allocation, with consistent
+encoder-local dictionaries across masks, bindings, exports and decoding. Route-map
+functions always include communities and return `Result_route`, with `Reject_route`
+and `Accept_route` constructors; names no longer encode presence or width.
+
+The empty-dictionary case represents empty/nonempty sets with one OTHER `.*` bit,
+not an invented literal or an unconstrained duplicate variable. It does not encode
+untracked literal identities. Validation passed 44 focused Java checks, 16 Python
+tests, 12 generated-network scenarios and all nine preserved cases, including six
+native configuration repairs. Current artifacts are in
+`smts/programmable_repair_communities_0001`; earlier counts and measurements above
+refer to the preceding implementation. See OBJECT_FUNCTION_INTERFACES.md for the
+schema and concrete 01 declaration. The original case inputs remain unchanged.
