@@ -1,0 +1,141 @@
+{
+  "schema": "device-policy-boundary-v1",
+  "device": "n001",
+  "config_sha256": "1f16d171d8e72001c70c9547bdd89938e03365e9b26c08539a012a97361f7b80",
+  "scope": "Device-owned policy transducer; selection/session/path state are outside this artifact",
+  "assumptions": [
+    "Supported IOS actions only",
+    "Original input and preprocessed output supplied separately",
+    "Same local configuration fingerprint",
+    "Rows cover an input projection proved sufficient by the supported policy syntax"
+  ],
+  "reuse_rule": "Changed upstream guards and unread fields may reuse a row; unseen projected input requires evaluation; local config changes create a new boundary",
+  "cells": {
+    "[\"n001\",\"community-list\",\"CHOOSE\",[\"65000:7\"]]": {
+      "device": "n001",
+      "kind": "community-list",
+      "name": "CHOOSE",
+      "input": [
+        "65000:7"
+      ],
+      "native": true
+    },
+    "[\"n001\",\"community-list\",\"CHOOSE\",[\"65000:8\"]]": {
+      "device": "n001",
+      "kind": "community-list",
+      "name": "CHOOSE",
+      "input": [
+        "65000:8"
+      ],
+      "native": false
+    }
+  },
+  "guard_keys": [
+    "[\"n001\",\"community-list\",\"CHOOSE\",[\"65000:7\"]]",
+    "[\"n001\",\"community-list\",\"CHOOSE\",[\"65000:8\"]]"
+  ],
+  "guards": [
+    null,
+    null,
+    [
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      1,
+      0
+    ],
+    [
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      1,
+      0
+    ]
+  ],
+  "relations": [
+    {
+      "policy": "BRANCH",
+      "read_fields": [
+        "original.communities",
+        "output.communities",
+        "output.metric"
+      ],
+      "input_projection": {
+        "original.communities": [
+          "65000:7"
+        ],
+        "output.communities": [
+          "65000:7"
+        ],
+        "output.metric": 0
+      },
+      "accepted": [
+        {
+          "attributes": {
+            "communities": [
+              "65000:7"
+            ],
+            "local_preference": 250,
+            "metric": 0
+          },
+          "guard": 2
+        },
+        {
+          "attributes": {
+            "communities": [
+              "65000:7"
+            ],
+            "local_preference": 50,
+            "metric": 0
+          },
+          "guard": 3
+        }
+      ]
+    },
+    {
+      "policy": "BRANCH",
+      "read_fields": [
+        "original.communities",
+        "output.communities",
+        "output.metric"
+      ],
+      "input_projection": {
+        "original.communities": [
+          "65000:8"
+        ],
+        "output.communities": [
+          "65000:8"
+        ],
+        "output.metric": 0
+      },
+      "accepted": [
+        {
+          "attributes": {
+            "communities": [
+              "65000:8"
+            ],
+            "local_preference": 250,
+            "metric": 0
+          },
+          "guard": 4
+        },
+        {
+          "attributes": {
+            "communities": [
+              "65000:8"
+            ],
+            "local_preference": 50,
+            "metric": 0
+          },
+          "guard": 5
+        }
+      ]
+    }
+  ]
+}

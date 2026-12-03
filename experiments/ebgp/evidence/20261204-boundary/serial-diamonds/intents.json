@@ -1,0 +1,1542 @@
+{
+  "targets": [
+    {
+      "id": "s0_p0",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.9"
+    },
+    {
+      "id": "s0_p2",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.9"
+    },
+    {
+      "id": "s0_p4",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.9"
+    },
+    {
+      "id": "s0_p6",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.9"
+    },
+    {
+      "id": "s0_p8",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.9"
+    },
+    {
+      "id": "s0_p10",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.9"
+    },
+    {
+      "id": "s0_p12",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.9"
+    },
+    {
+      "id": "s0_p14",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.9"
+    },
+    {
+      "id": "s1_p0",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.25"
+    },
+    {
+      "id": "s1_p2",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.25"
+    },
+    {
+      "id": "s1_p4",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.25"
+    },
+    {
+      "id": "s1_p6",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.25"
+    },
+    {
+      "id": "s1_p8",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.25"
+    },
+    {
+      "id": "s1_p10",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.25"
+    },
+    {
+      "id": "s1_p12",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.25"
+    },
+    {
+      "id": "s1_p14",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.25"
+    },
+    {
+      "id": "s2_p0",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.41"
+    },
+    {
+      "id": "s2_p2",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.41"
+    },
+    {
+      "id": "s2_p4",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.41"
+    },
+    {
+      "id": "s2_p6",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.41"
+    },
+    {
+      "id": "s2_p8",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.41"
+    },
+    {
+      "id": "s2_p10",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.41"
+    },
+    {
+      "id": "s2_p12",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.41"
+    },
+    {
+      "id": "s2_p14",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.41"
+    },
+    {
+      "id": "s3_p0",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.57"
+    },
+    {
+      "id": "s3_p2",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.57"
+    },
+    {
+      "id": "s3_p4",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.57"
+    },
+    {
+      "id": "s3_p6",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.57"
+    },
+    {
+      "id": "s3_p8",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.57"
+    },
+    {
+      "id": "s3_p10",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.57"
+    },
+    {
+      "id": "s3_p12",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.57"
+    },
+    {
+      "id": "s3_p14",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.57"
+    },
+    {
+      "id": "s4_p0",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.73"
+    },
+    {
+      "id": "s4_p2",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.73"
+    },
+    {
+      "id": "s4_p4",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.73"
+    },
+    {
+      "id": "s4_p6",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.73"
+    },
+    {
+      "id": "s4_p8",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.73"
+    },
+    {
+      "id": "s4_p10",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.73"
+    },
+    {
+      "id": "s4_p12",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.73"
+    },
+    {
+      "id": "s4_p14",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.73"
+    },
+    {
+      "id": "s5_p0",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.89"
+    },
+    {
+      "id": "s5_p2",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.89"
+    },
+    {
+      "id": "s5_p4",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.89"
+    },
+    {
+      "id": "s5_p6",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.89"
+    },
+    {
+      "id": "s5_p8",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.89"
+    },
+    {
+      "id": "s5_p10",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.89"
+    },
+    {
+      "id": "s5_p12",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.89"
+    },
+    {
+      "id": "s5_p14",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.89"
+    },
+    {
+      "id": "s6_p0",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.105"
+    },
+    {
+      "id": "s6_p2",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.105"
+    },
+    {
+      "id": "s6_p4",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.105"
+    },
+    {
+      "id": "s6_p6",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.105"
+    },
+    {
+      "id": "s6_p8",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.105"
+    },
+    {
+      "id": "s6_p10",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.105"
+    },
+    {
+      "id": "s6_p12",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.105"
+    },
+    {
+      "id": "s6_p14",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.105"
+    },
+    {
+      "id": "s7_p0",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.121"
+    },
+    {
+      "id": "s7_p2",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.121"
+    },
+    {
+      "id": "s7_p4",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.121"
+    },
+    {
+      "id": "s7_p6",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.121"
+    },
+    {
+      "id": "s7_p8",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.121"
+    },
+    {
+      "id": "s7_p10",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.121"
+    },
+    {
+      "id": "s7_p12",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.121"
+    },
+    {
+      "id": "s7_p14",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.121"
+    },
+    {
+      "id": "s8_p0",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.137"
+    },
+    {
+      "id": "s8_p2",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.137"
+    },
+    {
+      "id": "s8_p4",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.137"
+    },
+    {
+      "id": "s8_p6",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.137"
+    },
+    {
+      "id": "s8_p8",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.137"
+    },
+    {
+      "id": "s8_p10",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.137"
+    },
+    {
+      "id": "s8_p12",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.137"
+    },
+    {
+      "id": "s8_p14",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.137"
+    },
+    {
+      "id": "s9_p0",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.153"
+    },
+    {
+      "id": "s9_p2",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.153"
+    },
+    {
+      "id": "s9_p4",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.153"
+    },
+    {
+      "id": "s9_p6",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.153"
+    },
+    {
+      "id": "s9_p8",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.153"
+    },
+    {
+      "id": "s9_p10",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.153"
+    },
+    {
+      "id": "s9_p12",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.153"
+    },
+    {
+      "id": "s9_p14",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.153"
+    },
+    {
+      "id": "s10_p0",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.169"
+    },
+    {
+      "id": "s10_p2",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.169"
+    },
+    {
+      "id": "s10_p4",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.169"
+    },
+    {
+      "id": "s10_p6",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.169"
+    },
+    {
+      "id": "s10_p8",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.169"
+    },
+    {
+      "id": "s10_p10",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.169"
+    },
+    {
+      "id": "s10_p12",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.169"
+    },
+    {
+      "id": "s10_p14",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.169"
+    },
+    {
+      "id": "s11_p0",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.0.0/24",
+      "next_hop": "10.80.0.185"
+    },
+    {
+      "id": "s11_p2",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.2.0/24",
+      "next_hop": "10.80.0.185"
+    },
+    {
+      "id": "s11_p4",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.4.0/24",
+      "next_hop": "10.80.0.185"
+    },
+    {
+      "id": "s11_p6",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.6.0/24",
+      "next_hop": "10.80.0.185"
+    },
+    {
+      "id": "s11_p8",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.8.0/24",
+      "next_hop": "10.80.0.185"
+    },
+    {
+      "id": "s11_p10",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.10.0/24",
+      "next_hop": "10.80.0.185"
+    },
+    {
+      "id": "s11_p12",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.12.0/24",
+      "next_hop": "10.80.0.185"
+    },
+    {
+      "id": "s11_p14",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.14.0/24",
+      "next_hop": "10.80.0.185"
+    }
+  ],
+  "protect": [
+    {
+      "id": "s0_p1",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.13"
+    },
+    {
+      "id": "s0_p3",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.13"
+    },
+    {
+      "id": "s0_p5",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.13"
+    },
+    {
+      "id": "s0_p7",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.13"
+    },
+    {
+      "id": "s0_p9",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.13"
+    },
+    {
+      "id": "s0_p11",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.13"
+    },
+    {
+      "id": "s0_p13",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.13"
+    },
+    {
+      "id": "s0_p15",
+      "node": "n003",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.13"
+    },
+    {
+      "id": "s1_p1",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.29"
+    },
+    {
+      "id": "s1_p3",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.29"
+    },
+    {
+      "id": "s1_p5",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.29"
+    },
+    {
+      "id": "s1_p7",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.29"
+    },
+    {
+      "id": "s1_p9",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.29"
+    },
+    {
+      "id": "s1_p11",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.29"
+    },
+    {
+      "id": "s1_p13",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.29"
+    },
+    {
+      "id": "s1_p15",
+      "node": "n006",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.29"
+    },
+    {
+      "id": "s2_p1",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.45"
+    },
+    {
+      "id": "s2_p3",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.45"
+    },
+    {
+      "id": "s2_p5",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.45"
+    },
+    {
+      "id": "s2_p7",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.45"
+    },
+    {
+      "id": "s2_p9",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.45"
+    },
+    {
+      "id": "s2_p11",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.45"
+    },
+    {
+      "id": "s2_p13",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.45"
+    },
+    {
+      "id": "s2_p15",
+      "node": "n009",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.45"
+    },
+    {
+      "id": "s3_p1",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.61"
+    },
+    {
+      "id": "s3_p3",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.61"
+    },
+    {
+      "id": "s3_p5",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.61"
+    },
+    {
+      "id": "s3_p7",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.61"
+    },
+    {
+      "id": "s3_p9",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.61"
+    },
+    {
+      "id": "s3_p11",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.61"
+    },
+    {
+      "id": "s3_p13",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.61"
+    },
+    {
+      "id": "s3_p15",
+      "node": "n012",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.61"
+    },
+    {
+      "id": "s4_p1",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.77"
+    },
+    {
+      "id": "s4_p3",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.77"
+    },
+    {
+      "id": "s4_p5",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.77"
+    },
+    {
+      "id": "s4_p7",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.77"
+    },
+    {
+      "id": "s4_p9",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.77"
+    },
+    {
+      "id": "s4_p11",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.77"
+    },
+    {
+      "id": "s4_p13",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.77"
+    },
+    {
+      "id": "s4_p15",
+      "node": "n015",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.77"
+    },
+    {
+      "id": "s5_p1",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.93"
+    },
+    {
+      "id": "s5_p3",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.93"
+    },
+    {
+      "id": "s5_p5",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.93"
+    },
+    {
+      "id": "s5_p7",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.93"
+    },
+    {
+      "id": "s5_p9",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.93"
+    },
+    {
+      "id": "s5_p11",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.93"
+    },
+    {
+      "id": "s5_p13",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.93"
+    },
+    {
+      "id": "s5_p15",
+      "node": "n018",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.93"
+    },
+    {
+      "id": "s6_p1",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.109"
+    },
+    {
+      "id": "s6_p3",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.109"
+    },
+    {
+      "id": "s6_p5",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.109"
+    },
+    {
+      "id": "s6_p7",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.109"
+    },
+    {
+      "id": "s6_p9",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.109"
+    },
+    {
+      "id": "s6_p11",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.109"
+    },
+    {
+      "id": "s6_p13",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.109"
+    },
+    {
+      "id": "s6_p15",
+      "node": "n021",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.109"
+    },
+    {
+      "id": "s7_p1",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.125"
+    },
+    {
+      "id": "s7_p3",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.125"
+    },
+    {
+      "id": "s7_p5",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.125"
+    },
+    {
+      "id": "s7_p7",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.125"
+    },
+    {
+      "id": "s7_p9",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.125"
+    },
+    {
+      "id": "s7_p11",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.125"
+    },
+    {
+      "id": "s7_p13",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.125"
+    },
+    {
+      "id": "s7_p15",
+      "node": "n024",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.125"
+    },
+    {
+      "id": "s8_p1",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.141"
+    },
+    {
+      "id": "s8_p3",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.141"
+    },
+    {
+      "id": "s8_p5",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.141"
+    },
+    {
+      "id": "s8_p7",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.141"
+    },
+    {
+      "id": "s8_p9",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.141"
+    },
+    {
+      "id": "s8_p11",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.141"
+    },
+    {
+      "id": "s8_p13",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.141"
+    },
+    {
+      "id": "s8_p15",
+      "node": "n027",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.141"
+    },
+    {
+      "id": "s9_p1",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.157"
+    },
+    {
+      "id": "s9_p3",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.157"
+    },
+    {
+      "id": "s9_p5",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.157"
+    },
+    {
+      "id": "s9_p7",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.157"
+    },
+    {
+      "id": "s9_p9",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.157"
+    },
+    {
+      "id": "s9_p11",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.157"
+    },
+    {
+      "id": "s9_p13",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.157"
+    },
+    {
+      "id": "s9_p15",
+      "node": "n030",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.157"
+    },
+    {
+      "id": "s10_p1",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.173"
+    },
+    {
+      "id": "s10_p3",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.173"
+    },
+    {
+      "id": "s10_p5",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.173"
+    },
+    {
+      "id": "s10_p7",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.173"
+    },
+    {
+      "id": "s10_p9",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.173"
+    },
+    {
+      "id": "s10_p11",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.173"
+    },
+    {
+      "id": "s10_p13",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.173"
+    },
+    {
+      "id": "s10_p15",
+      "node": "n033",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.173"
+    },
+    {
+      "id": "s11_p1",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.1.0/24",
+      "next_hop": "10.80.0.189"
+    },
+    {
+      "id": "s11_p3",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.3.0/24",
+      "next_hop": "10.80.0.189"
+    },
+    {
+      "id": "s11_p5",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.5.0/24",
+      "next_hop": "10.80.0.189"
+    },
+    {
+      "id": "s11_p7",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.7.0/24",
+      "next_hop": "10.80.0.189"
+    },
+    {
+      "id": "s11_p9",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.9.0/24",
+      "next_hop": "10.80.0.189"
+    },
+    {
+      "id": "s11_p11",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.11.0/24",
+      "next_hop": "10.80.0.189"
+    },
+    {
+      "id": "s11_p13",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.13.0/24",
+      "next_hop": "10.80.0.189"
+    },
+    {
+      "id": "s11_p15",
+      "node": "n036",
+      "kind": "main_rib",
+      "present": true,
+      "prefix": "172.20.15.0/24",
+      "next_hop": "10.80.0.189"
+    }
+  ]
+}

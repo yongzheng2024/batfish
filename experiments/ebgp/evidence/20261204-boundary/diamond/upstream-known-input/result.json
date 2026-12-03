@@ -1,0 +1,46 @@
+{
+  "family": "diamond",
+  "stage": "upstream-known-input",
+  "status": "WARM_EQUALS_COLD_AND_NATIVE",
+  "devices": 5,
+  "reused_devices": [
+    "n001",
+    "n002",
+    "n003",
+    "n004"
+  ],
+  "local_relation_evaluations": {
+    "n000": 16,
+    "n001": 0,
+    "n002": 0,
+    "n003": 0,
+    "n004": 0
+  },
+  "warm_policy_evaluations": 16,
+  "cold_policy_evaluations": 18,
+  "warm_symbolic_seconds": 0.020849428008659743,
+  "cold_symbolic_seconds": 0.02002711499517318,
+  "original_intents_passed": false,
+  "changed_selected_route_devices": [
+    "n001",
+    "n002",
+    "n003",
+    "n004"
+  ],
+  "message_transfers": 224,
+  "store": {
+    "modules": 6,
+    "module_hits": 4,
+    "module_misses": 6,
+    "relation_evaluations": 35,
+    "relation_hits": 93
+  },
+  "source_hashes": {
+    "message_flow.py": "3e4fe3930c154fd7cb349ddaa0c335904ce473c3db6603232729e320c7595e76",
+    "device_boundary.py": "eb63608f9266a73209b2601479ac7490c395553bf1b526ee9ec7e44ae3460cda",
+    "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+    "message_paths.py": "4f306b7205a38d266679f6221c7cadc7233cedbd0d26885cc16d1ba80ec4a9a6",
+    "message_repair.py": "c64dc143792e8ad60bcd49a4d812ffd8afafe617d96e160143a40687363740d8",
+    "predicate_flow.py": "5b5513ec34355a2151d913967a06370b4c2e398bd946c25ee5b58453015541e4"
+  }
+}

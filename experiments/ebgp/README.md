@@ -6,6 +6,8 @@
 
 最新进展：[对象重选与多路径消息实验](MESSAGE_FLOW.md)。增加组件内回退、相关 community/LP/MED 分支、条件选路与撤销，以及避免完整路径枚举的 AS-path 投影；默认 EXACT_PATH 等优历史依赖仍明确拒绝。
 
+[设备边界复用](DEVICE_BOUNDARY.md) 已开始验证更换上游时的局部关系复用、按需扩充和版本失效；policy 语义复用不代表网络保证或全网增量计算已经实现。
+
 ## 范围和输入
 
 六设备案例借鉴 `user-study` 的拓扑、community producer/consumer、共享过滤与选路问题，重新规范化为直接相连的 eBGP、IPv4、default VRF、单路径。原文件哈希保存在 `baseline.json`；这些案例不是原 user-study 的逐字复制。

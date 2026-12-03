@@ -1,0 +1,75 @@
+{
+  "scope": "Derived exact-prefix slice, not full snapshot",
+  "main_ribs": {
+    "n000/default": [
+      {
+        "prefix": "172.20.0.0/24",
+        "protocol": "STATIC",
+        "next_hop_ip": "AUTO/NONE(-1l)",
+        "next_hop_interface": "null_interface",
+        "admin": 1,
+        "metric": 0
+      }
+    ],
+    "n001/default": [
+      {
+        "prefix": "172.20.0.0/24",
+        "protocol": "BGP",
+        "next_hop_ip": "10.80.0.1",
+        "next_hop_interface": "dynamic",
+        "admin": 20,
+        "metric": 0,
+        "as_path": "[64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:8"
+        ]
+      }
+    ],
+    "n002/default": [
+      {
+        "prefix": "172.20.0.0/24",
+        "protocol": "BGP",
+        "next_hop_ip": "10.80.0.5",
+        "next_hop_interface": "dynamic",
+        "admin": 20,
+        "metric": 0,
+        "as_path": "[64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:8"
+        ]
+      }
+    ],
+    "n003/default": [
+      {
+        "prefix": "172.20.0.0/24",
+        "protocol": "BGP",
+        "next_hop_ip": "10.80.0.13",
+        "next_hop_interface": "dynamic",
+        "admin": 20,
+        "metric": 20,
+        "as_path": "[64514, 64512]",
+        "local_preference": 150,
+        "communities": [
+          "65000:30"
+        ]
+      }
+    ],
+    "n004/default": [
+      {
+        "prefix": "172.20.0.0/24",
+        "protocol": "BGP",
+        "next_hop_ip": "10.80.0.17",
+        "next_hop_interface": "dynamic",
+        "admin": 20,
+        "metric": 0,
+        "as_path": "[64515, 64514, 64512]",
+        "local_preference": 100,
+        "communities": [
+          "65000:30"
+        ]
+      }
+    ]
+  }
+}

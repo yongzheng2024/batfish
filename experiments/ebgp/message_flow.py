@@ -8,7 +8,7 @@ No complete-path enumeration, target RIB, or SMT/CHC backend is used.
 """
 import argparse
 from collections import defaultdict, deque
-from dataclasses import dataclass, replace, asdict
+from dataclasses import dataclass, asdict
 import difflib
 import hashlib
 import ipaddress
@@ -18,6 +18,7 @@ import re
 import time
 
 from generate import write_configs, write_json
+from device_boundary import BoundaryStore
 from message_guards import Guards, WorkLimit
 from message_paths import Paths, PathMessage
 from message_repair import negotiate
@@ -26,7 +27,7 @@ from run import simulate, evaluate
 from runtime import LAB, classpath
 
 SOURCE_HASHES = {name: hashlib.sha256((Path(__file__).parent/name).read_bytes()).hexdigest()
-                 for name in ['message_flow.py', 'message_guards.py', 'message_paths.py', 'message_repair.py', 'predicate_flow.py']}
+                 for name in ['message_flow.py', 'device_boundary.py', 'message_guards.py', 'message_paths.py', 'message_repair.py', 'predicate_flow.py']}
 
 
 def parse_extended(text):
@@ -89,10 +90,13 @@ class RouteShape:
 
 
 class MessageFlow(Flow):
-    def __init__(self, configs, *, guard_limit=200000, variant_limit=2048, message_limit=1000000):
+    def __init__(self, configs, *, guard_limit=200000, variant_limit=2048, message_limit=1000000, boundary_store=None):
         super().__init__(configs, require_tree=False, parser=parse_extended)
         self.terms = Guards(guard_limit)
         self.paths = Paths(self.terms)
+        self.boundary_store = boundary_store if boundary_store is not None else BoundaryStore()
+        self.boundaries = {node: self.boundary_store.get(router, guard_limit) for node, router in self.routers.items()}
+        self.instantiated_guards = {}
         self.variant_limit, self.message_limit = variant_limit, message_limit
         self.selected, self.received = {}, {}
         self.updates = self.withdrawals = self.max_variants = self.message_changes = 0
@@ -104,41 +108,12 @@ class MessageFlow(Flow):
 
     def policy_variants(self, node, name, prefix, original, output=None):
         output = original if output is None else output
-        if name is None: return {output: 1}
-        router, guards = self.routers[node], self.terms
-        require(name in router.policies, 'Undefined route-map: '+name)
-        clauses = router.policies[name]
-        reads_prefix = any(kind == 'ip address prefix-list' for c in clauses.values() for kind, _ in c['matches'])
-        key = node, name, prefix if reads_prefix else None, original, output
-        if key in self.policy_cache: return self.policy_cache[key]
-        self.policy_evaluations += 1
-        remaining, outcomes = 1, {}
-        for _, clause in sorted(clauses.items()):
-            match = 1
-            for kind, obj in clause['matches']:
-                if kind == 'community':
-                    condition = self.cell(node, obj, original.communities)
-                else:
-                    require(obj in router.prefixes, 'Undefined prefix-list: '+obj)
-                    network = ipaddress.IPv4Network(prefix)
-                    condition = int(next((permit for _, permit, net, lo, hi in sorted(router.prefixes[obj])
-                                          if network.subnet_of(net) and lo <= network.prefixlen <= hi), False))
-                match = guards.combine('and', match, condition)
-            hit = guards.combine('and', remaining, match)
-            if clause['permit'] and hit:
-                attributes = output
-                if clause['set']:
-                    tags, additive = clause['set']
-                    attributes = replace(attributes, communities=output.communities | tags if additive else tags)
-                if 'local-preference' in clause:
-                    attributes = replace(attributes, local_preference=clause['local-preference'])
-                if 'metric' in clause:
-                    attributes = replace(attributes, metric=clause['metric'])
-                outcomes[attributes] = guards.combine('or', outcomes.get(attributes, 0), hit)
-            remaining = guards.combine('and', remaining, guards.negate(match))
-            if not remaining: break
-        self.policy_cache[key] = outcomes
-        return outcomes
+        boundary = self.boundaries[node]
+        before = boundary.evaluations
+        local = boundary.evaluate(name, prefix, original, output)
+        self.policy_evaluations += boundary.evaluations-before
+        return {attributes: boundary.instantiate(guard, self.terms, self.cells, self.instantiated_guards)
+                for attributes, guard in local.items()}
 
     def select(self, candidates, node):
         guards, selected, available = self.terms, {}, 1
@@ -297,6 +272,8 @@ def run(args):
                   intents_sha256=hashlib.sha256(args.intents.read_bytes()).hexdigest(), limits=options,
                   search_budget=getattr(args, 'search_budget', 20000),
                   model_check_node_prefix_pairs=len(flow.routes))
+    report['boundaries'] = flow.boundary_store.stats()
+    write_json(args.output/'device-policy-boundaries.json', {node: boundary.artifact() for node, boundary in flow.boundaries.items()})
     write_json(args.output/'model.json', dict(cells=flow.cells, guard_keys=flow.terms.keys,
                guards=flow.terms.nodes, obligations=rows,
                selected=[dict(node=n, prefix=p, variants=[dict(route=route_record(route), message=asdict(message)) for route, message in variants.items()])

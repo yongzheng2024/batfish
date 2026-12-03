@@ -1,0 +1,62 @@
+[
+  {
+    "family": "diamond",
+    "stage": "baseline",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/diamond/baseline/native/snapshot.json",
+    "snapshot_sha256": "0e6fa4473a0db75da437460b2343691d3ae8ceaa3806a774a0c33364e847ed84"
+  },
+  {
+    "family": "diamond",
+    "stage": "upstream-known-input",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/diamond/upstream-known-input/native/snapshot.json",
+    "snapshot_sha256": "f7214dde7a2415b5a49851df5dc4f5493c9cc30d9b6204aa7a1258a14fc7e510"
+  },
+  {
+    "family": "diamond",
+    "stage": "upstream-new-input",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/diamond/upstream-new-input/native/snapshot.json",
+    "snapshot_sha256": "03f9f9c726a9a45796260ed99e1e52a17ac675a87b779e82c9a14e19ee816bf0"
+  },
+  {
+    "family": "diamond",
+    "stage": "local-policy-change",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/diamond/local-policy-change/native/snapshot.json",
+    "snapshot_sha256": "42bda2830b8206a8f5a5770054fe17c1e1df68592ab1a51e2a62120083b6c12e"
+  },
+  {
+    "family": "diamond",
+    "stage": "restore",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/diamond/restore/native/snapshot.json",
+    "snapshot_sha256": "802704437b60ad4af5a796cecab1f70468bd399c817e67bebbd0f5c494938bd9"
+  },
+  {
+    "family": "serial-diamonds",
+    "stage": "baseline",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/serial-diamonds/baseline/native/snapshot.json",
+    "snapshot_sha256": "dd9a338ae10e6954fccdbaf58f727ede8dac85194d89ffcfd4d9e515755e69a2"
+  },
+  {
+    "family": "serial-diamonds",
+    "stage": "upstream-known-input",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/serial-diamonds/upstream-known-input/native/snapshot.json",
+    "snapshot_sha256": "2902e40f62656897b2ec50a0fdae96aedf8f217db16d6ba344605fd47ae60abf"
+  },
+  {
+    "family": "serial-diamonds",
+    "stage": "upstream-new-input",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/serial-diamonds/upstream-new-input/native/snapshot.json",
+    "snapshot_sha256": "5087e12e519be3c3623493a36f4af3273bc89507c9c54fa79b76ec895f4b3cf0"
+  },
+  {
+    "family": "serial-diamonds",
+    "stage": "local-policy-change",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/serial-diamonds/local-policy-change/native/snapshot.json",
+    "snapshot_sha256": "20ad282ce8af822f07c2b03b71ef794ffd477edb5dbd44ca94af7bb8fc09ad67"
+  },
+  {
+    "family": "serial-diamonds",
+    "stage": "restore",
+    "snapshot_path": "experiments/ebgp/runs/boundary-reuse-final/serial-diamonds/restore/native/snapshot.json",
+    "snapshot_sha256": "b622493bbdfd59628cd0948f47b4d41e270c29f7cc5041a6f2b7b847c6bffe0a"
+  }
+]

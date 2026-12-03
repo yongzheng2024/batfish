@@ -1,5 +1,7 @@
 # 消息仿真、对象重选与相关属性分支
 
+后续已开始 [设备局部策略边界复用实验](DEVICE_BOUNDARY.md)，明确区分局部语义复用与网络保证更新。
+
 这是 [predicate-flow](PREDICATE_FLOW.md) 的下一步：解决其已知贪心陷阱，允许现有 eBGP 拓扑中多个候选路径，并让 community、local-preference、MED 的分支保持相关。固定 peer、单一 origin 和现有 backing，仍不创建缺失结构。
 
 入口是 `message_flow.py`。只读当前配置和 intents，不读参考配置、注入位置、目标 RIB 或人工中间合同。网络语义来自消息迭代；修复协调是显式、有预算的领域搜索，不是“完全不搜索”。没有 SMT/CHC/SAT 后端，也不先建立一份全网目标方程再求解。

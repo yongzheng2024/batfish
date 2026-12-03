@@ -1,0 +1,14 @@
+{
+  "status": "PASSED",
+  "known_projection_replayed": [
+    {
+      "communities": [
+        "65000:7"
+      ],
+      "local_preference": 250,
+      "metric": 0
+    }
+  ],
+  "unseen_projection_reported_cache_miss": true,
+  "new_projection_extended": true
+}

@@ -1,0 +1,4 @@
+{
+  "status": "OUTSIDE_MODEL",
+  "reason": "Native EXACT_PATH equal-preference choice depends on incumbent/arrival order; outside current scheduler-independent boundary"
+}
