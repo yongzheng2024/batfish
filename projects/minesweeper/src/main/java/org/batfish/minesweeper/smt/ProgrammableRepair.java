@@ -187,7 +187,7 @@ public final class ProgrammableRepair {
       object.put("range", function.getRange().toString());
       List<String> fields = new ArrayList<>();
       if (id.getKind() != ConfigurationObjectFunctions.Kind.COMMUNITY_LIST) {
-        fields.add("networkAddress");
+        fields.add("destinationIp");
         fields.add("prefixLength");
       }
       if (id.getKind() == ConfigurationObjectFunctions.Kind.ROUTE_MAP) {

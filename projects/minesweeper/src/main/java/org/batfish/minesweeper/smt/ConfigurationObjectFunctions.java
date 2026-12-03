@@ -266,20 +266,16 @@ final class ConfigurationObjectFunctions {
     return function;
   }
 
-  /** Caller retains native 0 <= length <= 32 constraints; no fresh prefix variable. */
-  BitVecExpr canonicalPrefix(BitVecExpr destination, ArithExpr length) {
+  /** Borrow the native matching coordinates; do not construct another prefix representation. */
+  private Expr[] prefixInputs(BitVecExpr destination, ArithExpr length) {
     checkArgument(
         destination.getSortSize() == 32 && length instanceof IntExpr,
         "Expected an IPv4 destination and integer prefix length");
-    return _ctx.mkBVAND(
-        destination,
-        _ctx.mkBVSHL(
-            _ctx.mkBV(-1, 32),
-            _ctx.mkBVSub(_ctx.mkBV(32, 32), _ctx.mkInt2BV(32, (IntExpr) length))));
+    return new Expr[] {destination, length};
   }
 
   BoolExpr prefixList(String device, String name, BitVecExpr destination, ArithExpr length) {
-    Expr[] inputs = {canonicalPrefix(destination, length), length};
+    Expr[] inputs = prefixInputs(destination, length);
     return (BoolExpr)
         declare(new ObjectId(device, Kind.PREFIX_LIST, name), inputs, _ctx.getBoolSort())
             .apply(inputs);
@@ -341,8 +337,9 @@ final class ConfigurationObjectFunctions {
   RouteMapApplication routeMap(String device, String name, RouteInterface preparedInput) {
     Expr[] fields = attributes(preparedInput);
     List<Expr> inputs = new ArrayList<>();
-    inputs.add(canonicalPrefix(preparedInput.getDestinationIp(), preparedInput.getPrefixLength()));
-    inputs.add(preparedInput.getPrefixLength());
+    inputs.addAll(
+        Arrays.asList(
+            prefixInputs(preparedInput.getDestinationIp(), preparedInput.getPrefixLength())));
     inputs.addAll(Arrays.asList(fields));
     int width = preparedInput.getCommunities().getSortSize();
     DatatypeSort result = resultSort(width);

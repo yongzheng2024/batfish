@@ -1,6 +1,6 @@
 # Minesweeper programmable repair restart plan
 
-Date: 2026-12-04. Status: the bounded native-object-definition implementation is integrated and verified through generated SMT, functional subspecification extraction, and concrete native repair checks. The symbolic connection review retains shared functions and removes newly introduced intermediate simplification. Historical acceptance records below describe their respective earlier implementations; this is not support for arbitrary routing policy code.
+Date: 2026-12-04. Status: the bounded native-object-definition implementation is integrated. The current interface follows the manual 01 experiment and directly connects native destination/route coordinates, without prefix normalization or newly introduced intermediate simplification. Historical acceptance records below describe their respective earlier implementations; this is not support for arbitrary routing policy code.
 
 ## Objective
 
@@ -126,8 +126,8 @@ check. Do not wholesale cherry-pick the old repair implementation.
 
 ### Prefix-list
 
-Intended semantics: `Prefix -> Bool`, where a prefix contains a network address
-and length. The proposed flattened SMT signature is:
+Current semantics: `(native destination IP, current prefix length) -> Bool`, using
+Minesweeper's existing matching coordinates. The flattened SMT signature is:
 
 ```smt2
 (declare-fun |Function_r0_prefix_list_PL| ((_ BitVec 32) Int) Bool)
@@ -135,10 +135,12 @@ and length. The proposed flattened SMT signature is:
 
 `TransferSSA.matchFilterList` calls `EncoderSlice.isRelevantFor`, which currently
 reads the symbolic destination address and the route's current prefix length.
-The caller should supply the canonical network address as an expression derived
-from those values, plus the current length. Prove this normalization preserves
-native matching over legal inputs, including /0, /32, and ge/le boundaries. Do
-not assume a fixed /24 mask or specialize the function to the current fixture.
+The caller supplies those existing expressions directly. The earlier canonical
+network-address conversion is superseded by the native-coordinate interface after
+the manual 01 experiment. Keep configured rule masks inside native matching; do not
+add a connection-level mask or specialize inputs to a fixed prefix. An open function
+can now distinguish destinations within one prefix, so this is an abstraction change,
+not open-mode equivalence with the earlier normalized-address interface.
 
 Preserve ordered permit/deny and implicit-deny behavior in closed mode. In open
 mode the function application itself is the predicate result; no second
@@ -682,3 +684,82 @@ fragments as reproductions, but use the corrected excerpts for module review and
 the full `network.smt2` for verification. Keep this distinction explicit: a module's
 configuration parameters are not free repair choices merely because their bindings
 live outside its function-definition assertion.
+
+### Native-coordinate modules after the manual 01 experiment
+
+The manually edited 01 SMT demonstrated direct native destination input, closed
+native equivalence, subspec extraction and candidate validity. The two-host test
+also demonstrated that open behavior is broader than the earlier normalized-prefix
+model. Following the user's decision, the Java interfaces now pass the existing
+destination and current prefix length directly for route-map and prefix-list.
+Community-list continues to receive the current SSA community expression. Formal
+parameters and manifest argument labels use `destinationIp`; connection-only prefix
+mask construction is removed. Native policy match masks remain in the object body.
+
+Protocol preparation still belongs to the transfer: for example, import local
+preference 100 is the native prepared expression, not a new interface default.
+Prefix length, administrative distance, availability and failures retain their
+native constraints. No new scalar aliases or `simplify()` calls are introduced.
+
+The current direct-input signature is an abstraction of native evaluation context,
+not a claim that every total UF interpretation can be written as a prefix-list or
+route-map. One candidate must satisfy the whole supplied symbolic environment;
+native configuration realization and independent verification remain required.
+The existing concrete realizations are bounded templates, not a general UF-to-policy
+synthesizer. Equal full inputs on one device still require equal results; device
+identity is part of object identity, not an input that lets sessions disagree.
+
+Validation passed: 47 focused Java tests, 25 Python tests, independent generated-SMT
+checks, 12 functional-subspec scenarios, and all nine preserved cases. All nine
+closed/native differences are UNSAT; six concrete configuration repairs pass native
+verification and the three shared equal-input conflicts remain UNSAT. Java-generated
+01 matches the manually edited direct-input 01 in both modes (XOR UNSAT). Audits
+confirm unchanged scalar inventories and direct destination expressions at exported
+connections; original case files remain unchanged (165 files).
+
+Current review root: `smts/native_transfer_modules_0001`. `preserved_cases/<case>`
+contains raw Java-native/programmable networks and computed subspecifications;
+`review/<case>` contains corrected object excerpts with configuration bindings and
+native/current plus previous/current diffs. The previous/current open semantics are
+intentionally different; do not label that textual diff an equivalence result.
+
+### High-level module/symbolic review and FPGA analogy
+
+The design separates three concerns: a native object definition describes behavior;
+a connection supplies existing symbolic expressions and binds native outputs; an
+object-owned repair mode releases the native definition while preserving one shared
+interpretation. All allowed signal valuations remain symbolic until assumptions or
+requirements constrain them. Width checking, identity/provenance, activation, and
+protocol preparation are explicit boundary obligations.
+
+This separation has a useful RTL analogy. Yosys represents module ports as wires
+with direction/width properties, and cell ports connect to wires or constants.
+Our function arguments correspond to those existing signals; an SMT alias is not
+needed merely to draw a port. This is an architectural analogy, not a hardware
+implementation of the encoding. See the primary
+[Yosys RTLIL description](https://yosyshq.readthedocs.io/projects/yosys/en/latest/yosys_internals/formats/rtlil_rep.html).
+
+Definition, instance, and physical resource are distinct. Multiple RTL instances
+can use the same module definition with different connections. A shared SMT function
+means the same deterministic interpretation at every application; it does not imply
+one physical unit, resource arbitration, latency, or a single solver expansion.
+Our bounded objects are pure functions; clocks, registers and history would require
+an explicit state/transition interface rather than adding them implicitly.
+
+Keep the first object/connection representation reviewable and treat solving
+preprocessing as a separate derived view. Vivado distinguishes elaborated RTL from
+technology mapping, and Yosys can later flatten cells into their implementations.
+This supports our separation of source modules from closed-definition substitution,
+but does not prove that SMT quantifiers are efficient. Sources:
+[AMD UG892 RTL elaboration](https://docs.amd.com/r/2023.2-English/ug892-vivado-design-flows-overview/Opening-an-Elaborated-RTL-Design)
+and [Yosys hierarchy passes](https://yosyshq.readthedocs.io/projects/yosys/en/docs-preview-ci/cmd/index_passes_hierarchy.html).
+
+Finally, `Enabled_object` is a repair-model choice, not an RTL clock-enable or route
+availability signal. Releasing its definition is not equivalent to giving each
+connection independent arbitrary outputs: functional consistency must survive.
+The relevant analogy is a common chosen implementation used at all references.
+Like hardware equivalence checking, our validation compares native and reconstructed
+behavior over symbolic inputs; here it uses the Java-generated SMT and total native
+definition witnesses. [Yosys EQY](https://yosyshq.readthedocs.io/projects/eqy/en/latest/)
+documents the separate hardware equivalence-checking role. No FPGA synthesis run or
+hardware performance result is claimed for this work.

@@ -39,12 +39,12 @@ are local expression sharing, not extra declared route state.
 
 ## Signatures and native mapping
 
-**Prefix-list:** `(network BV32, prefixLength Int) -> Bool`. The input address is
-`destination & mask(prefixLength)`, built as an expression. The length is the
-current route length at the match site. The caller retains the native domain
-`0 <= prefixLength <= 32`. A symbolic proof covers canonicalization for every
-legal rule/route-length pair; /0 and /32 are also checked explicitly. Native
-ordered-list semantics are compiled once into the object's native body.
+**Prefix-list:** `(destinationIp BV32, prefixLength Int) -> Bool`. Both arguments
+are borrowed directly from native matching context: the packet destination and
+the current route length at the match site. The caller retains the native domain
+`0 <= prefixLength <= 32`. Connections do not construct another address by masking
+the packet destination. Native rule masks and ordered permit/deny semantics remain
+inside the object's body, compiled through the existing matcher.
 
 **Community-list:** `(currentCommunities BVw) -> Bool`. Pass the current SSA set,
 including earlier community updates. All calls in a problem use the encoder's community dictionary and width.
@@ -53,7 +53,7 @@ dictionary is empty; see the full-encoding extension below. An incomplete expres
 view with no community field is rejected. Empty-set legality is enforced by the
 open-mode integration.
 
-**Route-map:** the current bounded eBGP observation family is network, length,
+**Route-map:** the current bounded eBGP observation family is destination IP, length,
 AS-path length (`metric`), MED, local preference, and communities (always present).
 `routeMap` receives `TransferEncoding.getPolicyInput()` after protocol preparation.
 Its result is the datatype `Result_route`, with `Reject_route` and
@@ -79,9 +79,13 @@ Connections must reuse native symbolic inputs and expressions, not enumerate
 concrete prefixes or create duplicate port variables. Keep current SSA community
 updates and protocol preparation in their original evaluation order. Additional
 interface expressions require a semantic reason and symbolic-domain validation.
-The canonical-prefix expression prevents different packet destinations inside one
-route prefix from producing different repair behavior. The connection review retains
-that symbolic conversion and removes newly added whole-expression simplification.
+The current interface directly observes the native destination. Earlier snapshots
+canonicalized it with the route length; that conversion has been removed following
+the manual 01 experiment and user instruction. Consequently an open function can
+distinguish hosts within one route prefix. This intentionally broadens the unknown
+behavior space; it is not open-mode equivalence with the earlier interface. Candidate
+checks must cover all supplied destination addresses, and concrete configuration
+realization remains a separate gate. Native closed-mode equivalence is still required.
 The first object definition and connection are exported without additional
 `simplify()` calls. Existing native TransferSSA local simplification is retained by
 user instruction; preprocessing for extraction/proofs remains a separate view.
@@ -95,7 +99,7 @@ distance, availability, and failures are connection state, not new policy inputs
 ## Two validation layers
 
 `ConfigurationObjectFunctionsTest` checks declaration sharing, device isolation,
-canonical prefixes, current-community inputs, absent fields, schema rejection,
+direct native coordinates, current-community inputs, absent fields, schema rejection,
 accepted/rejected results, activation guards, scalar-variable inventory, existing
 solver tactics, and SMT serialization. `FullEncodingTest` additionally binds a
 real `TransferSSA` result with nested policy SSA definitions and verifies the
@@ -551,3 +555,20 @@ An independent contract check builds expected object outcomes from supplied rout
 rows and requirements, rather than projecting the network again. Its XOR with the
 generated functional subspecification is UNSAT for all nine cases. These reference
 contracts and the checks are saved in the same `independent_review` directory.
+
+### Current direct-input compiler validation
+
+Following the manual 01 SMT experiment, route-map and prefix-list now receive native
+destination/length expressions directly. Their manifest argument label is
+`destinationIp`, replacing `networkAddress`; signatures retain the same sorts.
+Community-list retains the existing current-community input. This changes the
+observable domain of open functions; older normalized-prefix artifacts keep their
+original meaning and are not interchangeable under an arbitrary fixed UF.
+
+The current run under `smts/native_transfer_modules_0001` passes 47 Java tests,
+25 Python tests, independent generated-SMT checks, 12 contract scenarios and all nine
+preserved cases, including six native configuration repairs. Closed-mode equivalence
+holds for every case; generated 01 also matches the manually edited direct-input
+formula in both modes. `review/<case>` contains raw diffs and object/connection
+excerpts including configuration bindings. The restart plan records the high-level
+module/symbolic rationale and the limits of the FPGA analogy.

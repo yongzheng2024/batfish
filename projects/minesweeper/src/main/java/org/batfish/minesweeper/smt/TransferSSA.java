@@ -388,7 +388,7 @@ class TransferSSA {
           id,
           new com.microsoft.z3.Sort[] {_enc.getCtx().mkBitVecSort(32), _enc.getCtx().getIntSort()},
           _enc.getCtx().getBoolSort(),
-          new String[] {"network", "prefixLength"},
+          new String[] {"destinationIp", "prefixLength"},
           _enc.getEncoder().getConfigurationConstants(),
           parameters -> {
             SymbolicRouteBV formal = new SymbolicRouteBV("parameters", Protocol.BGP);
@@ -2362,7 +2362,7 @@ class TransferSSA {
         sorts,
         objects.routeResultSort(input.getCommunitiesBitVec().getSortSize()),
         new String[] {
-          "network", "prefixLength", "asPathLength", "med", "localPreference", "communities"
+          "destinationIp", "prefixLength", "asPathLength", "med", "localPreference", "communities"
         },
         _enc.getEncoder().getConfigurationConstants(),
         parameters -> {

@@ -121,48 +121,43 @@ public final class ConfigurationObjectFunctionsTest {
       ConfigurationObjectFunctions functions = new ConfigurationObjectFunctions(ctx);
       BitVecExpr prefix = ctx.mkBV(0xcb007100L, 32);
       BoolExpr first = functions.prefixList("r0", "PL_IN", prefix, ctx.mkInt(24));
-      BoolExpr same = functions.prefixList("r0", "PL_IN", ctx.mkBV(0xcb0071ffL, 32), ctx.mkInt(24));
+      BoolExpr same = functions.prefixList("r0", "PL_IN", prefix, ctx.mkInt(24));
+      BoolExpr otherHost =
+          functions.prefixList("r0", "PL_IN", ctx.mkBV(0xcb0071ffL, 32), ctx.mkInt(24));
       BoolExpr otherLength = functions.prefixList("r0", "PL_IN", prefix, ctx.mkInt(25));
       BoolExpr otherDevice = functions.prefixList("r1", "PL_IN", prefix, ctx.mkInt(24));
       assertEquals("Function_r0_prefix_list_PL_IN", first.getFuncDecl().getName().toString());
       assertEquals(first.getFuncDecl(), same.getFuncDecl());
       assertEquals(2, functions.getDeclarations().size());
       check(ctx, Status.UNSATISFIABLE, first, ctx.mkNot(same));
+      // Native destination is observable: open functions may distinguish hosts of one prefix.
+      check(ctx, Status.SATISFIABLE, first, ctx.mkNot(otherHost));
       check(ctx, Status.SATISFIABLE, first, ctx.mkNot(otherLength), ctx.mkNot(otherDevice));
     }
   }
 
   @Test
-  public void testCanonicalPrefixPreservesNativeRangeMatching() {
+  public void testPrefixAndRouteMapBorrowNativeCoordinates() {
     try (Context ctx = new Context()) {
       ConfigurationObjectFunctions functions = new ConfigurationObjectFunctions(ctx);
       BitVecExpr query = ctx.mkBVConst("destination", 32);
-      BitVecExpr rule = ctx.mkBVConst("rule_network", 32);
       IntExpr routeLength = ctx.mkIntConst("route_length");
-      IntExpr ruleLength = ctx.mkIntConst("rule_length");
-      // Native ge/le matching implies rule length <= route length <= 32.
-      BoolExpr legal =
-          ctx.mkAnd(
-              ctx.mkGe(ruleLength, ctx.mkInt(0)),
-              ctx.mkLe(ruleLength, routeLength),
-              ctx.mkLe(routeLength, ctx.mkInt(32)));
-      BoolExpr nativeMatch =
-          ctx.mkEq(
-              functions.canonicalPrefix(query, ruleLength),
-              functions.canonicalPrefix(rule, ruleLength));
-      BoolExpr moduleMatch =
-          ctx.mkEq(
-              functions.canonicalPrefix(functions.canonicalPrefix(query, routeLength), ruleLength),
-              functions.canonicalPrefix(rule, ruleLength));
-      check(ctx, Status.UNSATISFIABLE, legal, ctx.mkXor(nativeMatch, moduleMatch));
-      check(
-          ctx,
-          Status.UNSATISFIABLE,
-          ctx.mkNot(ctx.mkEq(functions.canonicalPrefix(query, ctx.mkInt(0)), ctx.mkBV(0, 32))));
-      check(
-          ctx,
-          Status.UNSATISFIABLE,
-          ctx.mkNot(ctx.mkEq(functions.canonicalPrefix(query, ctx.mkInt(32)), query)));
+      BoolExpr predicate = functions.prefixList("r0", "MATCH", query, routeLength);
+      assertEquals(query, predicate.getArgs()[0]);
+      assertEquals(routeLength, predicate.getArgs()[1]);
+      assertEquals(constants(query, routeLength), constants(predicate));
+      RouteInterface input = route(ctx, "native", 1);
+      Expr result = functions.routeMap("r0", "IMPORT", input).getValue();
+      Expr[] expected = {
+        input.getDestinationIp(),
+        input.getPrefixLength(),
+        input.getMetric(),
+        input.getMed(),
+        input.getLocalPref(),
+        input.getCommunities()
+      };
+      org.junit.Assert.assertArrayEquals(expected, result.getArgs());
+      assertEquals(constants(expected), constants(result));
     }
   }
 
