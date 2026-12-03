@@ -37,11 +37,7 @@ import org.batfish.datamodel.SubRange;
 import org.batfish.datamodel.acl.MatchHeaderSpace;
 import org.batfish.datamodel.questions.smt.BgpDecisionVariable;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
-import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
-import org.batfish.datamodel.routing_policy.expr.MatchPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.MatchProtocol;
-import org.batfish.datamodel.routing_policy.expr.NamedCommunitySet;
-import org.batfish.datamodel.routing_policy.expr.NamedPrefixSet;
 import org.batfish.datamodel.routing_policy.statement.If;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements;
@@ -87,26 +83,6 @@ class EncoderSlice {
   private List<SymbolicRouteBV> _allSymbolicRoutes;
 
   private final List<ModuleInvocation> _moduleInvocations = new ArrayList<>();
-  private final Map<String, Map<String, ProgrammablePrefixSet>> _programmablePrefixSets =
-      new java.util.LinkedHashMap<>();
-  private final Map<String, Map<String, ProgrammableCommunitySet>> _programmableCommunitySets =
-      new java.util.LinkedHashMap<>();
-  private final Map<String, ProgrammableReference> _prefixListReferences =
-      new java.util.LinkedHashMap<>();
-  private final Map<String, Map<String, ProgrammablePrefixSet>> _freshPrefixSets =
-      new java.util.LinkedHashMap<>();
-  private final Map<String, ProgrammableReference> _communityListReferences =
-      new java.util.LinkedHashMap<>();
-  private final Map<String, Map<String, ProgrammableCommunitySet>> _freshCommunitySets =
-      new java.util.LinkedHashMap<>();
-  private final Map<String, ProgrammableReference> _routingPolicyReferences =
-      new java.util.LinkedHashMap<>();
-  private final Map<String, ProgrammableRoutingPolicy> _freshRoutingPolicies =
-      new java.util.LinkedHashMap<>();
-  @Nullable private GraphEdge _programmableEdge;
-  @Nullable private ModuleInvocation.Direction _programmableDirection;
-  private final boolean _fullRepair;
-  private boolean _encodingStarted;
 
   private Map<String, SymbolicRouteBV> _ospfRedistributed;
 
@@ -128,7 +104,6 @@ class EncoderSlice {
   EncoderSlice(Encoder enc, HeaderSpace h, Graph graph, String sliceName) {
     _encoder = enc;
     _sliceName = sliceName;
-    _fullRepair = enc.getQuestion().getFullRepair();
     _headerSpace = h;
     _allSymbolicRoutes = new ArrayList<>();
     _optimizations = new Optimizations(this);
@@ -758,12 +733,7 @@ class EncoderSlice {
                     String name =
                         String.format(
                             "%d_%s%s_%s_%s_%s",
-                            _encoder.getId(),
-                            _sliceName,
-                            router,
-                            proto.name(),
-                            "SINGLE-EXPORT",
-                            "");
+                            _encoder.getId(), _sliceName, router, proto.name(), "SINGLE-EXPORT", "");
                     ev1 =
                         new SymbolicRouteBV(
                             this, name, router, proto, _optimizations, null, e.isAbstract());
@@ -968,12 +938,7 @@ class EncoderSlice {
                     String name =
                         String.format(
                             "%d_%s%s_%s_%s_%s",
-                            _encoder.getId(),
-                            _sliceName,
-                            router,
-                            proto.name(),
-                            "EXPORT",
-                            ifaceName);
+                            _encoder.getId(), _sliceName, router, proto.name(), "EXPORT", ifaceName);
                     SymbolicRouteBV vars =
                         new SymbolicRouteBV(
                             this, name, router, proto, _optimizations, null, ge.isAbstract());
@@ -2235,18 +2200,8 @@ class EncoderSlice {
           TransferSSA f = new TransferSSA(
               this, conf, varsOther, vars, proto, statements, cost, ge, false,
               _logicalGraph.getGraph().getAllCommunitiesIndex());
-          TransferEncoding encoding;
-          ProgrammableTransfer programmable = null;
-          if (proto.isBgp() && isProgrammableCall(ge, ModuleInvocation.Direction.IMPORT)) {
-            programmable = f.computeProgrammableImport();
-            encoding = programmable.getNativeEncoding();
-            for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
-              add(programmable.guardDefinition(getCtx(), definition));
-            }
-          } else {
-            encoding = f.computeEncoding(false);
-            addTransferDefinitions(encoding);
-          }
+          TransferEncoding encoding = f.computeEncoding(false);
+          addTransferDefinitions(encoding);
           importFunction = encoding.getRelation();
 
           // IF
@@ -2262,7 +2217,7 @@ class EncoderSlice {
           BoolExpr acc =
               guardTransfer(
                   proto, ge, ModuleInvocation.Direction.IMPORT, pol,
-                  varsOther, vars, usable, encoding, programmable);
+                  varsOther, vars, usable, encoding);
 
           if (Encoder.ENABLE_DEBUGGING) {
             System.out.println("IMPORT FUNCTION: " + router + " " + varsOther.getName());
@@ -2402,18 +2357,8 @@ class EncoderSlice {
         TransferSSA f = new TransferSSA(
             this, conf, varsOther, vars, proto, statements, cost, ge, true,
             _logicalGraph.getGraph().getAllCommunitiesIndex());
-        TransferEncoding encoding;
-        ProgrammableTransfer programmable = null;
-        if (proto.isBgp() && isProgrammableCall(ge, ModuleInvocation.Direction.EXPORT)) {
-          programmable = f.computeProgrammableExport();
-          encoding = programmable.getNativeEncoding();
-          for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
-            add(programmable.guardDefinition(getCtx(), definition));
-          }
-        } else {
-          encoding = f.computeEncoding(isEbgp);
-          addTransferDefinitions(encoding);
-        }
+        TransferEncoding encoding = f.computeEncoding(isEbgp);
+        addTransferDefinitions(encoding);
         acc = encoding.getRelation();
 
         BoolExpr usable =
@@ -2443,7 +2388,7 @@ class EncoderSlice {
           acc =
               guardTransfer(
                   proto, ge, ModuleInvocation.Direction.EXPORT, pol,
-                  varsOther, vars, usable, encoding, programmable);
+                  varsOther, vars, usable, encoding);
         }
 
         for (Prefix p : originations) {
@@ -2700,49 +2645,9 @@ class EncoderSlice {
    * relevant constraints.
    */
   void computeEncoding() {
-    _encodingStarted = true;
     addBoundConstraints();
     addCommunityConstraints();
     addTransferFunction();
-    List<ProgrammableReference> references = new ArrayList<>(_prefixListReferences.values());
-    references.addAll(_communityListReferences.values());
-    references.addAll(_routingPolicyReferences.values());
-    for (ProgrammableReference reference : references) {
-      if (reference.getCalls() == 0) {
-        throw new IllegalStateException(
-            "Configured reference was not evaluated: " + reference.getChoice());
-      }
-    }
-    for (ProgrammablePrefixSet object : getFreshPrefixSets()) {
-      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
-        add(constraint);
-      }
-    }
-    for (ProgrammablePrefixSet object : getProgrammablePrefixSets()) {
-      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
-        add(constraint);
-      }
-    }
-    for (ProgrammableCommunitySet object : getFreshCommunitySets()) {
-      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
-        add(constraint);
-      }
-    }
-    for (ProgrammableCommunitySet object : getProgrammableCommunitySets()) {
-      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
-        add(constraint);
-      }
-    }
-    for (ProgrammableRoutingPolicy object : _freshRoutingPolicies.values()) {
-      for (BoolExpr constraint : object.consistencyConstraints(getCtx())) {
-        add(constraint);
-      }
-    }
-    if (_programmableEdge != null
-        && _moduleInvocations.stream().noneMatch(call -> call.getProgrammable() != null)) {
-      throw new IllegalStateException(
-          "Selected " + _programmableDirection + " has no encoded transfer: " + _programmableEdge);
-    }
     addHistoryConstraints();
 
     addBestPerProtocolConstraints();
@@ -2778,8 +2683,7 @@ class EncoderSlice {
       SymbolicRouteBV input,
       SymbolicRouteBV output,
       BoolExpr invoked,
-      TransferEncoding encoding,
-      @Nullable ProgrammableTransfer programmable) {
+      TransferEncoding encoding) {
     if (!proto.isBgp() || getGraph().peerType(edge) != Graph.BgpSendType.TO_EBGP) {
       return mkIf(invoked, encoding.getRelation(), mkNot(output.getPermitted()));
     }
@@ -2791,17 +2695,8 @@ class EncoderSlice {
             new RouteInterface(input, _symbolicPacket.getDstIp()),
             new RouteInterface(output, _symbolicPacket.getDstIp()),
             invoked,
-            encoding,
-            programmable);
+            encoding);
     _moduleInvocations.add(invocation);
-    ProgrammableReference reference = getRoutingPolicyReference(edge, direction);
-    if (reference != null && reference.hasFresh()) {
-      String fresh = reference.getCandidates().get(reference.getCandidates().size() - 1);
-      _freshRoutingPolicies.get(edge.getRouter() + ":" + fresh).addCall(invocation);
-    }
-    for (BoolExpr constraint : invocation.getSideConstraints(getCtx())) {
-      add(constraint);
-    }
     return invocation.guard(getCtx());
   }
 
@@ -2813,365 +2708,6 @@ class EncoderSlice {
 
   List<ModuleInvocation> getModuleInvocations() {
     return ImmutableList.copyOf(_moduleInvocations);
-  }
-
-  /**
-   * Expose one eBGP call's symbolic switch before encoding. The switch is left free for the
-   * caller to constrain; this does not certify an arbitrary open policy against the network
-   * specification. Other references to the same policy remain native. Full encoding is required to
-   * keep boundaries.
-   */
-  void openImport(String router, String interfaceName) {
-    openTransfer(router, interfaceName, ModuleInvocation.Direction.IMPORT);
-  }
-
-  void openExport(String router, String interfaceName) {
-    openTransfer(router, interfaceName, ModuleInvocation.Direction.EXPORT);
-  }
-
-  /** Construction-time repair option shared by current and future programmable block encoders. */
-  boolean getFullRepair() {
-    return _fullRepair;
-  }
-
-  /** Internal reference label only; the native default body is compiled at the original call. */
-  static final String DEFAULT_ROUTING_POLICY = "~NATIVE_DEFAULT~";
-
-  private static String policyReferenceKey(
-      String router, String interfaceName, ModuleInvocation.Direction direction) {
-    return router + ":" + direction + ":" + interfaceName;
-  }
-
-  /**
-   * Register one neighbor import/export reference, preserving its named or default native body.
-   * Existing alternatives use their native policy bodies; the last candidate is one router-scoped
-   * shared NEW object. Candidate discovery, nested policy-reference rewriting and peer-group
-   * source-location recovery are not inferred.
-   */
-  void addRoutingPolicyReference(
-      String router,
-      String interfaceName,
-      ModuleInvocation.Direction direction,
-      List<String> alternatives,
-      String freshName) {
-    Configuration owner = referenceOwner(router);
-    List<GraphEdge> edges = new ArrayList<>();
-    for (GraphEdge edge : getGraph().getEdgeMap().get(router)) {
-      if (edge.getStart().getName().equals(interfaceName)
-          && getGraph().peerType(edge) == Graph.BgpSendType.TO_EBGP) {
-        edges.add(edge);
-      }
-    }
-    if (edges.size() != 1) {
-      throw new IllegalArgumentException("Expected one eBGP parent reference: " + interfaceName);
-    }
-    GraphEdge edge = edges.get(0);
-    RoutingPolicy policy =
-        direction == ModuleInvocation.Direction.IMPORT
-            ? getGraph().findImportRoutingPolicy(router, Protocol.BGP, edge)
-            : getGraph().findExportRoutingPolicy(router, Protocol.BGP, edge);
-    if (owner.getRoutingPolicies().containsKey(DEFAULT_ROUTING_POLICY)
-        || alternatives.contains(DEFAULT_ROUTING_POLICY)
-        || freshName.equals(DEFAULT_ROUTING_POLICY)) {
-      throw new IllegalArgumentException(
-          "Reserved routing-policy candidate: " + DEFAULT_ROUTING_POLICY);
-    }
-    String key = policyReferenceKey(router, interfaceName, direction);
-    if (_routingPolicyReferences.containsKey(key)) {
-      throw new IllegalArgumentException("Routing policy reference already registered: " + key);
-    }
-    if (freshName.isEmpty() || owner.getRoutingPolicies().containsKey(freshName)) {
-      throw new IllegalArgumentException("Routing policy name is not fresh: " + freshName);
-    }
-    List<String> candidates = new ArrayList<>();
-    candidates.add(policy == null ? DEFAULT_ROUTING_POLICY : policy.getName());
-    candidates.addAll(alternatives);
-    for (String name : alternatives) {
-      if (!owner.getRoutingPolicies().containsKey(name)) {
-        throw new IllegalArgumentException("Unknown routing policy candidate: " + name);
-      }
-    }
-    candidates.add(freshName);
-    ProgrammableReference reference =
-        new ProgrammableReference(
-            _encoder,
-            _encoder.getId()
-                + "_Reference_"
-                + router
-                + "_"
-                + direction
-                + "_"
-                + interfaceName
-                + "_RoutingPolicy_programmable",
-            candidates,
-            true);
-    _routingPolicyReferences.put(key, reference);
-    _freshRoutingPolicies.computeIfAbsent(
-        router + ":" + freshName, ignored -> new ProgrammableRoutingPolicy());
-    for (BoolExpr constraint : reference.constraints(getCtx())) {
-      add(constraint);
-    }
-  }
-
-  @Nullable
-  ProgrammableReference getRoutingPolicyReference(
-      GraphEdge edge, ModuleInvocation.Direction direction) {
-    return _routingPolicyReferences.get(
-        policyReferenceKey(edge.getRouter(), edge.getStart().getName(), direction));
-  }
-
-  List<ProgrammableReference> getRoutingPolicyReferences() {
-    return ImmutableList.copyOf(_routingPolicyReferences.values());
-  }
-
-  List<ProgrammableRoutingPolicy> getFreshRoutingPolicies() {
-    return ImmutableList.copyOf(_freshRoutingPolicies.values());
-  }
-
-  /**
-   * Supply bounded candidates before encoding. The source location, not an expanded transfer, owns
-   * the choice. Candidate discovery and fresh-object realization are higher-layer tasks.
-   */
-  void addPrefixListReference(
-      String router, MatchPrefixSet source, List<String> alternatives, @Nullable String freshName) {
-    if (!(source.getPrefixSet() instanceof NamedPrefixSet)) {
-      throw new IllegalArgumentException("Expected a named prefix-list source");
-    }
-    registerPredicateReference(
-        router,
-        source.getConfigVarPrefix(),
-        ((NamedPrefixSet) source.getPrefixSet()).getName(),
-        alternatives,
-        freshName,
-        referenceOwner(router).getRouteFilterLists().keySet(),
-        _prefixListReferences);
-  }
-
-  void addCommunityListReference(
-      String router,
-      MatchCommunitySet source,
-      List<String> alternatives,
-      @Nullable String freshName) {
-    if (!(source.getExpr() instanceof NamedCommunitySet)) {
-      throw new IllegalArgumentException("Expected a named community-list source");
-    }
-    registerPredicateReference(
-        router,
-        source.getConfigVarPrefix(),
-        ((NamedCommunitySet) source.getExpr()).getName(),
-        alternatives,
-        freshName,
-        referenceOwner(router).getCommunityLists().keySet(),
-        _communityListReferences);
-  }
-
-  private Configuration referenceOwner(String router) {
-    if (_encodingStarted || !_fullRepair || !isMainSlice()) {
-      throw new IllegalStateException("Reference candidates require full repair before encoding");
-    }
-    Configuration owner = getGraph().getConfigurations().get(router);
-    if (owner == null) {
-      throw new IllegalArgumentException("Unknown reference owner: " + router);
-    }
-    return owner;
-  }
-
-  private void registerPredicateReference(
-      String router,
-      @Nullable String location,
-      String original,
-      List<String> alternatives,
-      @Nullable String freshName,
-      Set<String> existing,
-      Map<String, ProgrammableReference> references) {
-    if (location == null || !location.startsWith("Config_" + router + "_RoutingPolicy_")) {
-      throw new IllegalArgumentException("Expected an initialized predicate source on " + router);
-    }
-    if (references.containsKey(location)) {
-      throw new IllegalArgumentException("Reference candidates already supplied: " + location);
-    }
-    List<String> candidates = new ArrayList<>();
-    candidates.add(original);
-    candidates.addAll(alternatives);
-    for (String name : candidates) {
-      if (!existing.contains(name)) {
-        throw new IllegalArgumentException("Unknown predicate candidate: " + name);
-      }
-    }
-    if (freshName != null) {
-      if (freshName.isEmpty() || existing.contains(freshName)) {
-        throw new IllegalArgumentException("Predicate name is not fresh: " + freshName);
-      }
-      candidates.add(freshName);
-    }
-    ProgrammableReference reference =
-        new ProgrammableReference(
-            _encoder,
-            _encoder.getId() + "_Reference_" + location + "programmable",
-            candidates,
-            freshName != null);
-    references.put(location, reference);
-    for (BoolExpr constraint : reference.constraints(getCtx())) {
-      add(constraint);
-    }
-  }
-
-  @Nullable
-  ProgrammableReference getCommunityListReference(MatchCommunitySet source) {
-    return _communityListReferences.get(source.getConfigVarPrefix());
-  }
-
-  List<ProgrammableReference> getCommunityListReferences() {
-    return ImmutableList.copyOf(_communityListReferences.values());
-  }
-
-  ProgrammableCommunitySet getFreshCommunitySet(String router, String name) {
-    if (!_fullRepair
-        || !isMainSlice()
-        || getGraph().getConfigurations().get(router).getCommunityLists().containsKey(name)) {
-      throw new IllegalArgumentException("Expected a fresh community-list slot in full repair");
-    }
-    return _freshCommunitySets
-        .computeIfAbsent(router, key -> new java.util.LinkedHashMap<>())
-        .computeIfAbsent(
-            name,
-            key ->
-                new ProgrammableCommunitySet(
-                    _encoder,
-                    _encoder.getId()
-                        + "_"
-                        + router
-                        + "_FreshCommunityList_"
-                        + name
-                        + "_programmable",
-                    true));
-  }
-
-  List<ProgrammableCommunitySet> getFreshCommunitySets() {
-    List<ProgrammableCommunitySet> objects = new ArrayList<>();
-    for (Map<String, ProgrammableCommunitySet> router : _freshCommunitySets.values()) {
-      objects.addAll(router.values());
-    }
-    return ImmutableList.copyOf(objects);
-  }
-
-  @Nullable
-  ProgrammableReference getPrefixListReference(MatchPrefixSet source) {
-    return _prefixListReferences.get(source.getConfigVarPrefix());
-  }
-
-  List<ProgrammableReference> getPrefixListReferences() {
-    return ImmutableList.copyOf(_prefixListReferences.values());
-  }
-
-  ProgrammablePrefixSet getFreshPrefixSet(String router, String name) {
-    if (!_fullRepair
-        || !isMainSlice()
-        || getGraph().getConfigurations().get(router).getRouteFilterLists().containsKey(name)) {
-      throw new IllegalArgumentException("Expected a fresh prefix-list slot in full repair");
-    }
-    return _freshPrefixSets
-        .computeIfAbsent(router, key -> new java.util.LinkedHashMap<>())
-        .computeIfAbsent(
-            name,
-            key ->
-                new ProgrammablePrefixSet(
-                    _encoder,
-                    _encoder.getId() + "_" + router + "_FreshPrefixList_" + name + "_programmable",
-                    true));
-  }
-
-  List<ProgrammablePrefixSet> getFreshPrefixSets() {
-    List<ProgrammablePrefixSet> objects = new ArrayList<>();
-    for (Map<String, ProgrammablePrefixSet> router : _freshPrefixSets.values()) {
-      objects.addAll(router.values());
-    }
-    return ImmutableList.copyOf(objects);
-  }
-
-  ProgrammablePrefixSet getProgrammablePrefixSet(String router, String name) {
-    if (!_fullRepair || !isMainSlice()) {
-      throw new IllegalStateException(
-          "Programmable prefix-list requires full repair on the main slice");
-    }
-    return _programmablePrefixSets
-        .computeIfAbsent(router, key -> new java.util.LinkedHashMap<>())
-        .computeIfAbsent(
-            name,
-            key ->
-                new ProgrammablePrefixSet(
-                    _encoder,
-                    _encoder.getId() + "_" + router + "_PrefixList_" + name + "_programmable"));
-  }
-
-  List<ProgrammablePrefixSet> getProgrammablePrefixSets() {
-    List<ProgrammablePrefixSet> objects = new ArrayList<>();
-    for (Map<String, ProgrammablePrefixSet> router : _programmablePrefixSets.values()) {
-      objects.addAll(router.values());
-    }
-    return ImmutableList.copyOf(objects);
-  }
-
-  ProgrammableCommunitySet getProgrammableCommunitySet(String router, String name) {
-    if (!_fullRepair || !isMainSlice()) {
-      throw new IllegalStateException(
-          "Programmable community-list requires full repair on the main slice");
-    }
-    return _programmableCommunitySets
-        .computeIfAbsent(router, key -> new java.util.LinkedHashMap<>())
-        .computeIfAbsent(
-            name,
-            key ->
-                new ProgrammableCommunitySet(
-                    _encoder,
-                    _encoder.getId() + "_" + router + "_CommunityList_" + name + "_programmable"));
-  }
-
-  List<ProgrammableCommunitySet> getProgrammableCommunitySets() {
-    List<ProgrammableCommunitySet> objects = new ArrayList<>();
-    for (Map<String, ProgrammableCommunitySet> router : _programmableCommunitySets.values()) {
-      objects.addAll(router.values());
-    }
-    return ImmutableList.copyOf(objects);
-  }
-
-  private boolean isProgrammableCall(GraphEdge edge, ModuleInvocation.Direction direction) {
-    return includesProgrammablePolicy(edge)
-        || (direction == _programmableDirection && edge.equals(_programmableEdge));
-  }
-
-  boolean includesProgrammablePolicy(GraphEdge edge) {
-    return _fullRepair && isMainSlice() && isEbgpEdge(edge);
-  }
-
-  private boolean isEbgpEdge(GraphEdge edge) {
-    BgpActivePeerConfig peer = getGraph().getEbgpNeighbors().get(edge);
-    return peer != null
-        && peer.getLocalAs() != null
-        && !peer.getRemoteAsns().equals(org.batfish.datamodel.LongSpace.of(peer.getLocalAs()))
-        && getGraph().peerType(edge) == Graph.BgpSendType.TO_EBGP;
-  }
-
-  private void openTransfer(
-      String router, String interfaceName, ModuleInvocation.Direction direction) {
-    if (_encodingStarted || _programmableEdge != null || _fullRepair) {
-      throw new IllegalStateException(
-          "Select one call before encoding, or use full repair to include all supported blocks");
-    }
-    if (!isMainSlice() || !_optimizations.getFullEncoding()) {
-      throw new IllegalArgumentException(
-          "Programmable transfer requires the main slice and full encoding");
-    }
-    List<GraphEdge> matches =
-        getGraph().getEdgeMap().getOrDefault(router, Collections.emptyList()).stream()
-            .filter(edge -> edge.getStart().getName().equals(interfaceName) && isEbgpEdge(edge))
-            .collect(java.util.stream.Collectors.toList());
-    if (matches.size() != 1) {
-      throw new IllegalArgumentException(
-          "Expected one eBGP edge at " + router + ":" + interfaceName);
-    }
-    _programmableEdge = matches.get(0);
-    _programmableDirection = direction;
   }
 
   Graph getGraph() {

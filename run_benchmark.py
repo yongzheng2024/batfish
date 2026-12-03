@@ -93,7 +93,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         usage=(
             "%(prog)s [--subspec | --noscope | --fullsym | --all] [-c] "
             "[--property INDEX] [--benchmark NAME] [--threads THREADS] "
-            "[--timeout DURATION] [--internet2] [--full-encoding] [--full-repair] [-v] "
+            "[--timeout DURATION] [--internet2] [--full-encoding] [-v] "
             "work_directory [-h]"
         ),
         description=(
@@ -172,14 +172,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="retain route attributes and separate BGP records normally removed by encoding optimizations",
     )
     parser.add_argument(
-        "--full-repair",
-        action="store_true",
-        help=(
-            "include all implemented programmable repair blocks; implies --full-encoding, "
-            "with repair switches disabled for initial verification"
-        ),
-    )
-    parser.add_argument(
         "--internet2",
         action="store_true",
         help="enable Internet2 consistency refinement",
@@ -202,8 +194,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="show this help message and exit",
     )
     options = parser.parse_args(argv)
-    if options.full_repair:
-        options.full_encoding = True
     if not (
         options.subspec
         or options.noscope
@@ -262,11 +252,6 @@ def _report_run_options(options: argparse.Namespace) -> None:
     print(f"[!] Note: Workflow: {_workflow_name(options)}")
     if options.full_encoding:
         print("[!] Note: Full encoding: true")
-    if options.full_repair:
-        print(
-            "[!] Note: Full repair encoding: true "
-            "(programmable switches disabled for verification)"
-        )
     print(
         "[!] Note: Community subspec extension: "
         f"{str(options.community).lower()}"
@@ -405,7 +390,6 @@ def generate_property(
     output_root: Path,
     verbose: bool,
     full_encoding: bool = False,
-    full_repair: bool = False,
 ) -> tuple[Path | None, CommandResult]:
     relative_work_directory = work_directory.relative_to(ROOT_DIRECTORY)
     command = (
@@ -420,8 +404,7 @@ def generate_property(
         f"--test_env=SMT_WORK_DIRECTORY={relative_work_directory}",
         f"--test_env=SMT_DIRECTORY_PREFIX={output_root}",
         f"--test_env=SMT_PROPERTY_INDEX={property_index}",
-        f"--test_env=SMT_FULL_ENCODING={str(full_encoding or full_repair).lower()}",
-        f"--test_env=SMT_FULL_REPAIR={str(full_repair).lower()}",
+        f"--test_env=SMT_FULL_ENCODING={str(full_encoding).lower()}",
     )
     description = (
         f"Running: Property {property_index:02d} "
@@ -551,7 +534,6 @@ def run_pipeline(options: argparse.Namespace) -> bool:
             output_root=output_root,
             verbose=options.verbose,
             full_encoding=options.full_encoding,
-            full_repair=options.full_repair,
         )
         if output_directory is None:
             report_failure(

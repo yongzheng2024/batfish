@@ -332,7 +332,7 @@ class RouterLocalEncodingBuilder:
         return indexed
 
     def _index_supporting_dependencies(self, line: str) -> bool:
-        """Index unowned configuration, programmable, failure, and SSA support."""
+        """Index unowned Config, failure, and SSA support assertions."""
         variables = extract_smt_symbolic_variables(line)
         indexed = False
         config_vars = [
@@ -347,12 +347,6 @@ class RouterLocalEncodingBuilder:
         for variable in config_vars:
             self.state.config_dependencies[variable].add(line)
             indexed = True
-        # Standalone object switches have no BGP_IMPORT/BGP_EXPORT ownership token.
-        # Keep their constraints with every slice that actually references them.
-        for variable in variables:
-            if "_programmable_" in variable:
-                self.state.programmable_dependencies[variable].add(line)
-                indexed = True
         for variable in failed_vars:
             self.state.failure_dependencies[variable].add(line)
             indexed = True
@@ -467,7 +461,6 @@ class RouterLocalEncodingBuilder:
         dependency_indexes = (
             self.state.route_dependencies,
             self.state.config_dependencies,
-            self.state.programmable_dependencies,
             self.state.failure_dependencies,
             self.state.ssa_dependencies,
         )

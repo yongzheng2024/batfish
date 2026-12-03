@@ -2,10 +2,8 @@ package org.batfish.minesweeper.smt;
 
 import static java.util.Objects.requireNonNull;
 
-import com.google.common.collect.ImmutableList;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
-import java.util.List;
 import javax.annotation.Nullable;
 import org.batfish.minesweeper.GraphEdge;
 
@@ -34,7 +32,6 @@ final class ModuleInvocation {
   private final RouteInterface _output;
   private final BoolExpr _invoked;
   private final TransferEncoding _encoding;
-  @Nullable private final ProgrammableTransfer _programmable;
 
   ModuleInvocation(
       GraphEdge edge,
@@ -44,18 +41,6 @@ final class ModuleInvocation {
       RouteInterface output,
       BoolExpr invoked,
       TransferEncoding encoding) {
-    this(edge, direction, policyName, input, output, invoked, encoding, null);
-  }
-
-  ModuleInvocation(
-      GraphEdge edge,
-      Direction direction,
-      @Nullable String policyName,
-      RouteInterface input,
-      RouteInterface output,
-      BoolExpr invoked,
-      TransferEncoding encoding,
-      @Nullable ProgrammableTransfer programmable) {
     _edge = requireNonNull(edge);
     _direction = requireNonNull(direction);
     _policyName = policyName;
@@ -63,7 +48,6 @@ final class ModuleInvocation {
     _output = requireNonNull(output);
     _invoked = requireNonNull(invoked);
     _encoding = requireNonNull(encoding);
-    _programmable = programmable;
   }
 
   GraphEdge getEdge() {
@@ -88,11 +72,6 @@ final class ModuleInvocation {
   }
 
   BoolExpr getInvoked() {
-    return _programmable == null ? _invoked : _programmable.getInvoked();
-  }
-
-  /** Native expression defining the invocation coordinate in programmable mode. */
-  BoolExpr getInvocationCondition() {
     return _invoked;
   }
 
@@ -100,24 +79,9 @@ final class ModuleInvocation {
     return _encoding;
   }
 
-  @Nullable
-  ProgrammableTransfer getProgrammable() {
-    return _programmable;
-  }
-
-  /** Invocation definition and symbolic behavior; native route domains remain unchanged. */
-  List<BoolExpr> getSideConstraints(Context ctx) {
-    return _programmable == null
-        ? ImmutableList.of()
-        : _programmable.getSideConstraints(ctx, _invoked);
-  }
-
-  /** Auxiliary definitions and side constraints must also be emitted with their guards. */
+  /** Reproduces the native guard; auxiliary definitions are emitted separately, unconditionally. */
   BoolExpr guard(Context ctx) {
-    BoolExpr nativeCall =
-        (BoolExpr) ctx.mkITE(_invoked, _encoding.getRelation(), ctx.mkNot(_output.getPermitted()));
-    return _programmable == null
-        ? nativeCall
-        : ctx.mkImplies(ctx.mkNot(_programmable.getEnabled()), nativeCall);
+    return (BoolExpr)
+        ctx.mkITE(_invoked, _encoding.getRelation(), ctx.mkNot(_output.getPermitted()));
   }
 }

@@ -714,10 +714,6 @@ class Optimizations {
     return _keepLocalPref;
   }
 
-  boolean getFullEncoding() {
-    return _fullEncoding;
-  }
-
   boolean getKeepAdminDist() {
     return _keepAdminDist;
   }

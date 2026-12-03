@@ -666,13 +666,13 @@ def _render_smt_section(title: str, contents: Sequence[str]) -> str:
     )
 
 
-def _peer_route_assumption_parts(
+def build_peer_route_assumption_constraints(
     router: str,
     peer: str,
     control_variables: Sequence[str],
     route_cases: Sequence[RouteAssumptionCase],
     control_constraints: Sequence[SmtConstraint],
-) -> Tuple[List[str], str]:
+) -> str:
     """Couple each peer route alternative with its boundary decisions."""
     assignments = {}
     equality_pattern = re.compile(
@@ -708,35 +708,7 @@ def _peer_route_assumption_parts(
     expression = case_expressions[0]
     if len(case_expressions) > 1:
         expression = f"(or {' '.join(case_expressions)})"
-    return loop_prevention_comments, expression
-
-
-def build_peer_route_assumption_expression(
-    router: str,
-    peer: str,
-    control_variables: Sequence[str],
-    route_cases: Sequence[RouteAssumptionCase],
-    control_constraints: Sequence[SmtConstraint],
-) -> str:
-    """Return the same coupled peer assumption without an assertion wrapper."""
-    _, expression = _peer_route_assumption_parts(
-        router, peer, control_variables, route_cases, control_constraints
-    )
-    return expression
-
-
-def build_peer_route_assumption_constraints(
-    router: str,
-    peer: str,
-    control_variables: Sequence[str],
-    route_cases: Sequence[RouteAssumptionCase],
-    control_constraints: Sequence[SmtConstraint],
-) -> str:
-    """Render coupled peer assumptions, preserving the single-prefix format."""
-    comments, expression = _peer_route_assumption_parts(
-        router, peer, control_variables, route_cases, control_constraints
-    )
-    blocks = [*comments, f"(assert {expression})"]
+    blocks = [*loop_prevention_comments, f"(assert {expression})"]
     return "\n".join(blocks)
 
 

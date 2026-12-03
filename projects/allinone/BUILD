@@ -233,17 +233,7 @@ junit_tests(
     size = "small",
     srcs = glob(
         ["src/test/java/org/batfish/minesweeper/smt/*.java"],
-        exclude = [
-            "src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java",
-            "src/test/java/org/batfish/minesweeper/smt/ProgrammableTransferTest.java",
-            "src/test/java/org/batfish/minesweeper/smt/ProgrammableExportTest.java",
-            "src/test/java/org/batfish/minesweeper/smt/ProgrammablePrefixSetTest.java",
-            "src/test/java/org/batfish/minesweeper/smt/ProgrammableCommunitySetTest.java",
-            "src/test/java/org/batfish/minesweeper/smt/ProgrammablePrefixReferenceTest.java",
-            "src/test/java/org/batfish/minesweeper/smt/ProgrammableCommunityReferenceTest.java",
-            "src/test/java/org/batfish/minesweeper/smt/ProgrammableRoutingPolicyTest.java",
-            "src/test/java/org/batfish/minesweeper/smt/DefaultRoutingPolicyReferenceTest.java",
-        ],
+        exclude = ["src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java"],
     ),
     tags = ["z3"],
     data = [
@@ -267,17 +257,7 @@ junit_tests(
 junit_tests(
     name = "full_encoding_tests",
     size = "small",
-    srcs = [
-        "src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java",
-        "src/test/java/org/batfish/minesweeper/smt/ProgrammableTransferTest.java",
-        "src/test/java/org/batfish/minesweeper/smt/ProgrammableExportTest.java",
-        "src/test/java/org/batfish/minesweeper/smt/ProgrammablePrefixSetTest.java",
-        "src/test/java/org/batfish/minesweeper/smt/ProgrammableCommunitySetTest.java",
-        "src/test/java/org/batfish/minesweeper/smt/ProgrammablePrefixReferenceTest.java",
-        "src/test/java/org/batfish/minesweeper/smt/ProgrammableCommunityReferenceTest.java",
-        "src/test/java/org/batfish/minesweeper/smt/ProgrammableRoutingPolicyTest.java",
-        "src/test/java/org/batfish/minesweeper/smt/DefaultRoutingPolicyReferenceTest.java",
-    ],
+    srcs = ["src/test/java/org/batfish/minesweeper/smt/FullEncodingTest.java"],
     tags = ["z3"],
     deps = [
         "//projects/batfish",

@@ -1,0 +1,383 @@
+# Minesweeper programmable repair restart plan
+
+Date: 2026-12-04. Status: native baseline restart; object interface implementation is next.
+
+## Objective
+
+Derive functional subspecifications for device-local configuration objects from
+network requirements, then use those subspecifications to construct and validate
+programmable repairs. Modular SMT functions provide the explicit boundary between
+an unknown object's behavior and the existing network encoding. Reducing textual
+SMT duplication is useful, but is not the primary objective or a performance claim.
+
+The intended workflow is:
+
+```text
+network requirements + supplied environment/RIB assumptions
+    -> native network encoding with selected object behavior opened
+    -> functional subspecification, with requirements traced to their connections
+    -> shared behavior feasibility and concrete configuration realization
+    -> repaired configuration and independent network verification
+```
+
+The first design task is the interface of ALL THREE object kinds: route-map,
+prefix-list, and community-list. Derive these interfaces from the implemented
+symbolic semantics before changing Java. Implement and validate them incrementally
+after the interface design is reviewed.
+
+## Preservation and starting point
+
+A complete backup was created at:
+
+`/home/deza/data/batfish-backup-20261204-001336/batfish`
+
+The adjacent `verification.json` records 23,842 regular files, four symbolic links,
+and 629,381,992 regular-file bytes. SHA-256 content and recorded metadata matched;
+the source did not change during copying. Symbolic links were preserved, without
+copying their external targets. This backup precedes this plan document.
+
+Before restart, branch `specloom` was at `e8bd5d8df8`, with uncommitted Java and
+Python changes, build-support files, and untracked experiments. In particular,
+`speclens/cases` is untracked and would not be preserved merely by creating a branch.
+
+Recommended implementation base:
+`8577e5b5cf526a55dba6ea8719e2e00a5bd2379c`.
+
+This commit follows `bd46768424c9e8c00482677af7bc26d785c589f4` and provides
+`RouteInterface`, `ModuleInvocation`, and `TransferEncoding`, including SSA
+constraint ownership. The first later programmable-transfer commit is
+`6d7a0bb1cc`. Use `bd46768424` as the earlier native-semantics comparison point.
+The interfaces in `8577e5b5cf` are a useful starting point. Fresh baseline checks
+passed: two `ModuleInvocationTest` tests and six `FullEncodingTest` tests. They ran
+in the comparison worktree, whose tracked source is identical to the restored
+primary tree. `FullEncodingTest` requires `SMT_DIRECTORY_PREFIX` to point to a
+writable output directory; outputs were placed under `/tmp`. These are focused
+baseline tests, not a proof of the new function interfaces or a full-suite run.
+
+The primary development directory is `/home/deza/codes/batfish`, on `specloom`.
+At the user's request, restore its tracked source tree to `8577e5b5cf` and record
+that state as a NEW commit, preserving branch history. Push validated milestones
+to `origin/specloom`; use explicit staging and exclude generated/intermediate
+files. A second complete pre-reset backup, including the latest plan, is at:
+
+`/home/deza/data/batfish-backup-20261204-003311/batfish`
+
+Retain `speclens/cases` locally with its original content. Archive obsolete
+untracked repair tools, build-generated module manifests, and superseded working
+notes outside the active source tree. Keep generated SMT and experimental outputs
+out of commits. The separately created `batfish-programmable-repair` worktree is
+available for baseline checks; it is not the main development directory.
+
+The preserved case harness depends on later APIs and must be adapted before
+regeneration. Write new outputs separately. Audit later native fixes and local
+changes individually, porting only fixes supported by a reproducer and a semantic
+check. Do not wholesale cherry-pick the old repair implementation.
+
+## Design invariants
+
+1. One object belongs to one device configuration. Its semantic key is
+   `(device identity, object kind, configuration object identity/name)`, qualified
+   by the actual configuration namespace where necessary. Equal names or equal
+   bodies on different devices NEVER make the same repair object. Parser-generated
+   wrappers and source objects need an explicit mapping.
+2. Object, reference, and call are distinct. An object owns behavior. A reference
+   identifies a source attachment. A call supplies expressions and an activation
+   condition. Multiple calls to one object share one function interpretation.
+3. Peer ID, call number, failure state, and repair mode are not policy observations.
+   Do not add them to permit different answers for equal legitimate inputs. Any
+   additional semantic context required by native evaluation must be audited and
+   explicitly supported or rejected.
+4. Do not introduce duplicate `prefix`, `in...`, `out...`, `call...`, or
+   `programmable_invoked` SMT variables. Pass existing expressions directly and
+   bind results to existing SSA/native outputs. Keep activation as an expression.
+   A Java expression view, formal function parameter, or SMT `let` is not a fresh
+   globally declared state variable.
+5. Store provenance and field mappings in structured metadata, not alias variables.
+   Names should identify device, object kind/name, and meaningful native fields.
+   Analysis must not depend on today's suffixes or reconstruct identity by regex.
+   Use the function naming convention `Function_<device>_<object_type>_<config_name>`.
+   Prefer names such as `Function_r0_route_map_IMPORT`, `Function_r0_prefix_list_PL_IN`, and
+   `Function_r0_community_list_CL_CUSTOMER`, matching the configuration vocabulary. Keep
+   source files/lines, attachment locations, and call provenance in metadata.
+   Escape names without collisions; avoid long call histories in function names.
+6. Preserve native routing domains, protocol processing, availability, selection,
+   forwarding, and rejected-record defaults. Remove redundant repair scaffolding,
+   not native semantics or currently disabled repair capabilities.
+7. Object-content repair uses an object-owned mode flag. Opening an object changes
+   its behavior consistently at all references. A per-reference replacement or
+   detachment is a different repair operation, with separately designed choices.
+   Moving from legacy per-call flags is an intentional semantic change, not merely
+   an equivalent alias elimination.
+
+## First milestone: define interfaces from the native implementation
+
+### Prefix-list
+
+Intended semantics: `Prefix -> Bool`, where a prefix contains a network address
+and length. The proposed flattened SMT signature is:
+
+```smt2
+(declare-fun |Function_r0_prefix_list_PL| ((_ BitVec 32) Int) Bool)
+```
+
+`TransferSSA.matchFilterList` calls `EncoderSlice.isRelevantFor`, which currently
+reads the symbolic destination address and the route's current prefix length.
+The caller should supply the canonical network address as an expression derived
+from those values, plus the current length. Prove this normalization preserves
+native matching over legal inputs, including /0, /32, and ge/le boundaries. Do
+not assume a fixed /24 mask or specialize the function to the current fixture.
+
+Preserve ordered permit/deny and implicit-deny behavior in closed mode. In open
+mode the function application itself is the predicate result; no second
+`call_matches` alias is required. Direct use may also eliminate the standalone
+`programmable_matches` variable where it was only naming that same application.
+
+### Community-list
+
+Intended semantics: `CommunitySet -> Bool`. Bind its argument to the CURRENT
+community expression at the match site, including preceding set/add/delete
+operations. Do not use the original incoming set if policy statements changed it.
+
+The SMT argument is the existing graph dictionary's bit-vector sort. Record the
+dictionary and width in the schema; never infer set meaning from bit positions
+alone. Preserve the current abstraction and empty-set legality. Do not introduce
+new communities or independently choose a bit ordering for each call.
+
+`SymbolicRouteBV` leaves the community field absent when the dictionary is empty.
+Handle that case explicitly: no zero-width bit-vector and no invented symbolic
+community record. Decide whether the supported interface uses a singleton empty
+set representation or explicitly excludes this case before declaring its sort.
+
+### Route-map
+
+Intended semantics: `PolicyObservation -> Reject | Accept(PolicyResult)`.
+This must be an actual function returning a result, not a Boolean relation with
+both inputs and outputs supplied as arguments. The latter does not enforce a
+unique output for each input.
+
+For the existing small eBGP cases, the starting observation family is prefix,
+prefix length, AS-path length (`metric`), MED, local preference, and communities.
+The initial repair result is acceptance plus writable AS-path length, MED, local
+preference, and communities. Prefix length and administrative distance remain
+subject to the existing protocol/capability rules. This is a proposed bounded
+repair interface, NOT a complete signature for arbitrary native routing policies.
+
+A concrete two-community-bit illustration of the THREE declarations is below.
+The width is illustrative, not a compiler constant. The route-map declaration is
+provisional until the dependency and result-representation checks below pass.
+
+```smt2
+(define-sort CommunitySet () (_ BitVec 2))
+(declare-datatypes ()
+  ((PolicyResult
+     (reject)
+     (accept (result_asPathLength Int)
+             (result_med Int)
+             (result_localPreference Int)
+             (result_communities CommunitySet)))))
+
+(declare-fun |Function_r0_prefix_list_PL| ((_ BitVec 32) Int) Bool)
+(declare-fun |Function_r0_community_list_CL| (CommunitySet) Bool)
+(declare-fun |Function_r0_route_map_IMPORT|
+  ((_ BitVec 32) Int Int Int Int CommunitySet) PolicyResult)
+; Route-map argument order: network address, prefix length, AS-path length,
+; MED, local preference, current communities.
+```
+
+This uses one result term, not a new output record variable. Datatype selectors
+must only be interpreted on accepted results. Rejected native record fields keep
+their existing defaults; they are not returned route attributes.
+
+Compare this representation with scalar result functions sharing exactly the same
+argument tuple. Scalar functions fit the existing Bool/Int/BitVec extractor more
+closely, but are several declarations implementing one logical object. Decide the
+physical representation using a small round-trip and extraction prototype before
+committing to a Java API; do not silently change the one-object semantics.
+
+### Required implementation audit
+
+Use these concrete boundaries in the baseline and compare with the current code:
+
+- `TransferSSA.preparePolicyInput`: import administrative distance, export metric
+  updates, aggregation, MED/local-preference defaults. These remain in connection
+  adapters, in their existing order. Export's current +1 behavior must not become
+  an additional increment inside the shared route-map function.
+- `TransferSSA.computeEncoding` and outermost policy finalization: snapshot input
+  after preprocessing and policy result BEFORE `relateVariables` output binding.
+  Expressions may refer to policy SSA definitions; retaining just the final
+  relation is insufficient.
+- `TransferEncoding`: preserve definition phases, policy scope, output validity,
+  and conditional bindings. A reusable native body must not capture one peer's
+  concrete variables. Abstract real dependencies or instantiate a verified
+  expression template; do not relabel a call-specific relation as a pure module.
+- `RouteInterface`: borrows expressions without allocation, but is explicitly a
+  partial view. `MatchProtocol` reads protocol history, and native policy evaluation
+  also observes call/default/chain context. Identify every dependency before
+  claiming a universal route-map interface. Support top-level eBGP entry policies
+  first; reject unsupported modular targets explicitly, retaining native behavior.
+- `SymbolicRouteBV` and `SymbolicRoute`: retain optional-field semantics. A missing
+  attribute is not a fresh unconstrained value or an automatic zero.
+- Named predicate evaluation: preserve nested policy semantics and the current SSA
+  value at each use. Predicate calls inside a bypassed whole-policy body must not
+  accidentally constrain the opened route-map function.
+
+Same-device import/export references remain one semantic object. If their inputs
+cannot yet be normalized to the same supported policy boundary, report this as an
+unsupported case rather than silently creating separate objects by direction.
+
+Milestone deliverables: typed signatures, a field-to-native-expression mapping,
+result representation, dependency/support rules, object registry ownership, mode
+semantics, and SMT examples for all three kinds. No production rewrite before
+these are concrete and testable.
+
+## Connections and native/open modes
+
+A connection supplies availability, prepared inputs, the referenced object, and
+conditional output bindings. It owns protocol preprocessing/postprocessing, not
+policy behavior. Use the same object declaration across its supported calls and
+symbolic slices within one solver context. Device identity scopes the declaration;
+it is not an extra argument through which one network-wide function dispatches.
+
+Closed mode constrains the object's relevant applications to native behavior.
+Open mode removes the selected implementation constraints while retaining the
+allowed behavior domain. For route-maps, retain prepend-only metric bounds as an
+explicit repair capability, not a general BGP law. For community predicates,
+retain the current empty-set restriction. Bounds apply at valid, relevant uses;
+a total SMT function does not turn unavailable routes into active calls.
+
+A native route-map may call an independently opened prefix-list or community-list.
+Preserve that composition: closing the parent does not freeze the child's native
+implementation. Opening the whole parent bypasses its original body and associated
+body-only constraints. Design and test every supported parent/child mode combination.
+
+Prefer native expression templates or `define-fun` for known behavior and
+`declare-fun` for unknown behavior. A declaration alone supplies no legality,
+native binding, or guarantee of realizability by vendor configuration syntax.
+
+## Functional subspecification and extraction integration
+
+Keep network requirements and environment assumptions explicit. Never treat one
+SAT model of an unknown function as its functional subspecification.
+
+For retained interface coordinates I and hidden native state H, preserve the
+current conservative pointwise contract:
+
+```text
+C(I) = (exists H. B(I,H)) AND NOT (exists H. B(I,H) AND NOT G(I,H))
+```
+
+The positive projection is an optimization only after its no-bad-completion
+certificate. For one repaired function F over the whole covered external context E,
+the intended requirement additionally includes all-domain feasibility and safety:
+
+```text
+for every covered E:
+    (exists H. B(E,H,F)) AND (for every H. B(E,H,F) implies G(E,H,F))
+```
+
+Do not eliminate F as private state, or independently choose a different function
+for each prefix. Finite-call congruence within one context does not by itself prove
+one implementation works across every context.
+
+The current `util_symbolic_contract.py` rejects nonzero-arity UFs and non-scalar
+sorts. It also rejects call observations/activation depending on repair outputs.
+Consequently, UF support is an explicit adapter milestone, not just removal of the
+validation error. Nested function applications and sequential policy updates need
+a dependency-aware treatment or an explicit initial support restriction.
+
+Prototype lowering the finite applications to scalar result coordinates and
+same-object congruence, reusing native coordinates wherever they represent the
+actual policy result. Any necessary solver-local intermediate is an extraction
+implementation detail, not a new alias layer in the exported network encoding.
+Preserve activation and accepted-result semantics. Prove the correspondence to the
+original UF formula over the supported domain, and reconstruct readable constraints
+on object applications afterward. Test constant propagation, serialization, hidden
+variable elimination, and candidate checks, including datatype results if selected.
+
+Produce two clearly labeled views when needed:
+
+- Per-connection requirements, with provenance, for explaining existing correct and
+  incorrect uses. If sharing is relaxed for diagnosis, explicitly label that view.
+- The actual shared-object contract and realizability result, with function
+  consistency enforced. This result can be `false`.
+
+Case 04 has identical allowed observations but requires acceptance at one peer and
+rejection at two others. Its shared-object result should remain UNSAT. This is useful
+diagnostic evidence, not a reason to add peer identity to the function interface.
+Content repair cannot solve that fixture under this observation model; reference
+repair is a separate later capability.
+
+## Interface sketch checks completed
+
+The illustrative declarations were parsed with Z3 4.15.3. Seven small checks
+passed: declaration parsing; contradictory results for equal inputs of one
+prefix object; independent results for distinct prefix inputs; independence of
+same-named prefix objects on two devices; equal-set community consistency;
+contradictory accept/reject results for one route object at equal inputs; and
+independence of same-named route objects on two devices. These check the proposed
+SMT representation only. Native-binding equivalence, the complete route-map
+signature, datatype lowering, and Java integration remain acceptance gates.
+
+## Implementation sequence and acceptance gates
+
+1. **Interface design first.** Complete the three interfaces and native dependency
+   audit above. Validate same-object determinism, different-device independence,
+   field types, absent fields, and result binding in small SMT examples.
+2. **Establish the restart baseline.** Restore the primary worktree as described
+   above and preserve cases. Build the baseline, run focused tests, and compare native
+   exports with the earlier baseline and retained fixtures under aligned assumptions.
+   Record any intentional native fixes separately from repair additions.
+3. **Introduce object and connection metadata.** Add a device-scoped registry and
+   typed expression views without changing default verification. Use a separate
+   function-declaration registry rather than treating functions as scalar entries
+   in `getAllVariables`. Check SMT export/import and semantic metadata round-trips.
+4. **Implement prefix-list, then community-list.** Use direct native expressions,
+   one object mode, and one predicate function per object. Prove closed-mode native
+   recovery and open-mode legality. Test repeated calls and two devices with
+   identical object names and bodies, requiring independent behavior.
+5. **Implement route-map.** Keep preprocessing, policy evaluation, and output
+   binding distinct. Cover accept, reject, unavailable input, failure guards,
+   attribute updates, nested predicates, and supported import/export connections.
+   Do not port the old `programmable_invoked` variable or duplicate input/output
+   records. Prove closed-mode equivalence with native SSA definitions included.
+6. **Integrate functional subspec extraction.** Validate the UF/result adapter and
+   exact simplification, then exercise single, shared, and multi-prefix requirements.
+   Keep compiler fixtures immutable and put new reports in separate run directories.
+7. **Validate concrete repairs.** Substitute one candidate implementation across all
+   relevant calls and contexts. Check all-domain feasibility, absence of bad
+   completions, and legal configuration realization; then reparse the repaired
+   configuration and verify the original network requirements. Add reference
+   selection/detachment only after its own interface and tests are designed.
+
+Each increment should provide changed Java/Python code, generated native/open SMT,
+semantic metadata, the precise assumptions, and executable checks. For removed
+auxiliaries compare existential projections, not formulas with mismatched free
+variables. For pure representation changes check all mode combinations, including
+currently disabled capabilities. Shared UF consistency is a deliberate strengthening
+relative to the diagnostic case encodings and must be checked separately.
+
+The retained nine cases cover single-use, shared-use, and multi-prefix objects.
+Add multi-device isolation, distinct inputs to one object, inactive calls, nested
+predicate updates, and mixed import/export boundary tests. Existing tests are a
+source of regression scenarios, not a substitute for rerunning them on the restart.
+Unknown/timeout is inconclusive, never a passing equivalence result.
+
+Only after semantic gates pass, measure exported bytes, scalar declarations,
+function declarations/applications, assertions, construction time, solving time,
+and extraction time. Compare equivalent tasks under the same domain and sharing
+semantics. Fewer declarations or one module definition alone does not establish
+faster solving.
+
+## Scope boundaries
+
+The initial work covers the modeled eBGP behaviors and supplied environment/RIB
+assumptions. It does not infer the correct RIB, extend AS-path length into complete
+AS-path semantics, expand the community universe, or synthesize arbitrary vendor
+configuration syntax. These are separately scoped extensions.
+
+This plan preserves useful prior evidence while restarting the repair implementation.
+The tracked code restarts from the native baseline. The next implementation
+milestone is the three-object interface prototype grounded in that encoding.
+For every validated milestone, explicitly stage maintained source/tests/docs,
+commit, and push to `origin/specloom`; do not stage generated SMT, reports, caches,
+or intermediate outputs. Functional repair implementation has not started yet.

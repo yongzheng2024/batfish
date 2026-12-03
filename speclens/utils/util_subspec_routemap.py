@@ -138,15 +138,9 @@ class RoutemapSubspecCalculator:
                 f"Destination IP file not found: {destination_file}"
             )
 
-        prefixes = util_file.load_target_prefixes(self.work_dir)
-        if len(prefixes) != 1:
-            raise ValueError(
-                "Model-derived route-map summaries require exactly one target; "
-                "one satisfaction model does not describe all target regions"
-            )
         constraints = [
             constraint
-            for prefix in prefixes
+            for prefix in util_file.load_data_lines(destination_file)
             if (constraint := prefix_string_to_constraint(prefix))
         ]
         return " AND ".join(constraints) or None
