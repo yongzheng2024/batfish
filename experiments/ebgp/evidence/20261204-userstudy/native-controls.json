@@ -1,0 +1,100 @@
+[
+  {
+    "case": "raw-original",
+    "status": "MATCHED_NATIVE",
+    "node_prefix_pairs": 30,
+    "warm_native_assignment_matches_cold": true,
+    "boundary_cache": {
+      "modules": 6,
+      "module_hits": 0,
+      "module_misses": 6,
+      "relation_evaluations": 23,
+      "relation_hits": 12
+    },
+    "native_process_seconds": 5.550727825000195
+  },
+  {
+    "case": "connected-baseline",
+    "status": "MATCHED_NATIVE",
+    "node_prefix_pairs": 30,
+    "warm_native_assignment_matches_cold": true,
+    "boundary_cache": {
+      "modules": 9,
+      "module_hits": 3,
+      "module_misses": 9,
+      "relation_evaluations": 23,
+      "relation_hits": 47
+    },
+    "native_process_seconds": 5.610257812999862
+  },
+  {
+    "case": "exact-prefix-override",
+    "status": "MATCHED_NATIVE",
+    "node_prefix_pairs": 30,
+    "warm_native_assignment_matches_cold": true,
+    "boundary_cache": {
+      "modules": 10,
+      "module_hits": 8,
+      "module_misses": 10,
+      "relation_evaluations": 28,
+      "relation_hits": 77
+    },
+    "native_process_seconds": 6.2598802719999185
+  },
+  {
+    "case": "import-prepend-withdraws-ecmp",
+    "status": "MATCHED_NATIVE",
+    "node_prefix_pairs": 30,
+    "warm_native_assignment_matches_cold": true,
+    "boundary_cache": {
+      "modules": 11,
+      "module_hits": 13,
+      "module_misses": 11,
+      "relation_evaluations": 33,
+      "relation_hits": 107
+    },
+    "native_process_seconds": 5.896311477999916
+  },
+  {
+    "case": "export-prepend",
+    "status": "MATCHED_NATIVE",
+    "node_prefix_pairs": 30,
+    "warm_native_assignment_matches_cold": true,
+    "boundary_cache": {
+      "modules": 12,
+      "module_hits": 18,
+      "module_misses": 12,
+      "relation_evaluations": 42,
+      "relation_hits": 150
+    },
+    "native_process_seconds": 6.058541498000068
+  },
+  {
+    "case": "export-receiver-as-loop",
+    "status": "MATCHED_NATIVE",
+    "node_prefix_pairs": 30,
+    "warm_native_assignment_matches_cold": true,
+    "boundary_cache": {
+      "modules": 13,
+      "module_hits": 23,
+      "module_misses": 13,
+      "relation_evaluations": 51,
+      "relation_hits": 193
+    },
+    "native_process_seconds": 6.474881289999757
+  },
+  {
+    "case": "additive-community-correlation",
+    "status": "MATCHED_NATIVE",
+    "node_prefix_pairs": 30,
+    "warm_native_assignment_matches_cold": true,
+    "boundary_cache": {
+      "modules": 14,
+      "module_hits": 28,
+      "module_misses": 14,
+      "relation_evaluations": 62,
+      "relation_hits": 221
+    },
+    "native_process_seconds": 5.708475094999812
+  }
+]

@@ -1,0 +1,108 @@
+{
+  "all_passed": true,
+  "intents": [
+    {
+      "id": "property-01",
+      "description": "USER STUDY TASK 1: ECMP Reachability",
+      "role": "protect",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "EXITS_NETWORK": 4,
+        "ACCEPTED": 2,
+        "DELIVERED_TO_SUBNET": 506
+      },
+      "paths": {
+        "r3 -> r1 -> r2 -> isp2": 256,
+        "r3 -> r2 -> isp2": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-02",
+      "description": "USER STUDY TASK 2: Private Prefix Filtering",
+      "role": "protect",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "NO_ROUTE": 256
+      },
+      "paths": {
+        "r3": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-03",
+      "description": "USER STUDY TASK 2: Private Prefix Filtering",
+      "role": "targets",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "NO_ROUTE": 256
+      },
+      "paths": {
+        "r3": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-04",
+      "description": "USER STUDY TASK 3: Customer Reachability",
+      "role": "targets",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "EXITS_NETWORK": 2,
+        "ACCEPTED": 1,
+        "DELIVERED_TO_SUBNET": 253
+      },
+      "paths": {
+        "customer -> r3 -> r2 -> r1 -> isp1": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-05",
+      "description": "USER STUDY TASK 4: No Transit",
+      "role": "protect",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "NO_ROUTE": 256
+      },
+      "paths": {
+        "isp2": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-06",
+      "description": "USER STUDY TASK 4: No Transit",
+      "role": "protect",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "NO_ROUTE": 256
+      },
+      "paths": {
+        "isp2": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-07",
+      "description": "USER STUDY TASK 4: No Transit",
+      "role": "targets",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "NO_ROUTE": 256
+      },
+      "paths": {
+        "isp1": 256
+      },
+      "counterexamples": []
+    }
+  ]
+}

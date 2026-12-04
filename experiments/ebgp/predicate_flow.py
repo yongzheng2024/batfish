@@ -242,7 +242,8 @@ def parse(text):
             clause['set'] = (frozenset(m[1].split()), bool(m[2]))
         else:
             raise OutsideModel('Unscoped IOS statement: '+line)
-    require(router.networks <= router.statics, 'Missing or non-static origin backing outside initial model')
+    connected = {str(address.network) for address in router.interfaces.values()}
+    require(router.networks <= router.statics | connected, 'Missing static/connected origin backing outside model')
     return router
 
 
@@ -481,9 +482,11 @@ def realize(flow, decisions):
         lines = [f'ip community-list standard {name} permit {tag}' for tag in sorted(literals)]
         if not lines:
             lines = [f'ip community-list standard {name} deny {native[0][1]}']
-        pattern = re.compile(r'^ip community-list standard '+re.escape(name)+r' .+\n', re.M)
+        pattern = re.compile(r'^ip community-list (?:standard )?'+re.escape(name)+r' .+\n', re.M)
         old = pattern.findall(configs[node])
         require(len(old) == len(native), 'Cannot serialize community-list body faithfully')
+        if old and not old[0].startswith('ip community-list standard '):
+            lines = [line.replace('ip community-list standard ', 'ip community-list ', 1) for line in lines]
         first = True
         def replace(_):
             nonlocal first

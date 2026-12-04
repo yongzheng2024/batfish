@@ -1,0 +1,114 @@
+[
+  {
+    "id": "property-01",
+    "description": "USER STUDY TASK 1: ECMP Reachability",
+    "sources": [
+      "r3"
+    ],
+    "targets": [
+      "isp2"
+    ],
+    "prefixes": [
+      "203.0.113.0/24"
+    ],
+    "negate": false,
+    "addresses": 256,
+    "role": "protect"
+  },
+  {
+    "id": "property-02",
+    "description": "USER STUDY TASK 2: Private Prefix Filtering",
+    "sources": [
+      "r3"
+    ],
+    "targets": [
+      "customer"
+    ],
+    "prefixes": [
+      "192.168.128.0/24"
+    ],
+    "negate": true,
+    "addresses": 256,
+    "role": "protect"
+  },
+  {
+    "id": "property-03",
+    "description": "USER STUDY TASK 2: Private Prefix Filtering",
+    "sources": [
+      "r3"
+    ],
+    "targets": [
+      "customer"
+    ],
+    "prefixes": [
+      "192.168.129.0/24"
+    ],
+    "negate": true,
+    "addresses": 256,
+    "role": "targets"
+  },
+  {
+    "id": "property-04",
+    "description": "USER STUDY TASK 3: Customer Reachability",
+    "sources": [
+      "customer"
+    ],
+    "targets": [
+      "isp1"
+    ],
+    "prefixes": [
+      "198.51.100.0/24"
+    ],
+    "negate": false,
+    "addresses": 256,
+    "role": "targets"
+  },
+  {
+    "id": "property-05",
+    "description": "USER STUDY TASK 4: No Transit",
+    "sources": [
+      "isp2"
+    ],
+    "targets": [
+      "isp1"
+    ],
+    "prefixes": [
+      "192.0.2.0/24"
+    ],
+    "negate": true,
+    "addresses": 256,
+    "role": "protect"
+  },
+  {
+    "id": "property-06",
+    "description": "USER STUDY TASK 4: No Transit",
+    "sources": [
+      "isp2"
+    ],
+    "targets": [
+      "isp1"
+    ],
+    "prefixes": [
+      "198.51.100.0/24"
+    ],
+    "negate": true,
+    "addresses": 256,
+    "role": "protect"
+  },
+  {
+    "id": "property-07",
+    "description": "USER STUDY TASK 4: No Transit",
+    "sources": [
+      "isp1"
+    ],
+    "targets": [
+      "isp2"
+    ],
+    "prefixes": [
+      "203.0.113.0/24"
+    ],
+    "negate": true,
+    "addresses": 256,
+    "role": "targets"
+  }
+]

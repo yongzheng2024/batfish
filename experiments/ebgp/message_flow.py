@@ -27,7 +27,7 @@ from run import simulate, evaluate
 from runtime import LAB, classpath
 
 SOURCE_HASHES = {name: hashlib.sha256((Path(__file__).parent/name).read_bytes()).hexdigest()
-                 for name in ['message_flow.py', 'device_boundary.py', 'message_guards.py', 'message_paths.py', 'message_repair.py', 'predicate_flow.py']}
+                 for name in ['message_flow.py', 'device_boundary.py', 'message_guards.py', 'message_paths.py', 'message_repair.py', 'object_implementation.py', 'predicate_flow.py']}
 
 
 def parse_extended(text):
@@ -68,6 +68,13 @@ class Attributes:
 
 
 @dataclass(frozen=True)
+class PolicyAttributes(Attributes):
+    # Transient policy effect, applied to correlated path slots between envelopes.
+    # Stored routes use Attributes, so this never becomes persistent route state.
+    prepend: tuple = ()
+
+
+@dataclass(frozen=True)
 class Route:
     attributes: Attributes = Attributes()
     as_path: tuple = ()
@@ -90,8 +97,13 @@ class RouteShape:
 
 
 class MessageFlow(Flow):
-    def __init__(self, configs, *, guard_limit=200000, variant_limit=2048, message_limit=1000000, boundary_store=None):
-        super().__init__(configs, require_tree=False, parser=parse_extended)
+    def __init__(self, configs, *, guard_limit=200000, variant_limit=2048, message_limit=1000000, boundary_store=None,
+                 parser=parse_extended, symbolic_prefixes=False, symbolic_dispositions=False):
+        super().__init__(configs, require_tree=False, parser=parser)
+        for router in self.routers.values():
+            router.symbolic_prefixes = symbolic_prefixes
+            router.symbolic_dispositions = symbolic_dispositions
+        self.path_actions = any('prepend' in c for r in self.routers.values() for p in r.policies.values() for c in p.values())
         self.terms = Guards(guard_limit)
         self.paths = Paths(self.terms)
         self.boundary_store = boundary_store if boundary_store is not None else BoundaryStore()
@@ -108,6 +120,9 @@ class MessageFlow(Flow):
 
     def policy_variants(self, node, name, prefix, original, output=None):
         output = original if output is None else output
+        if self.path_actions:
+            original = PolicyAttributes(original.communities, original.local_preference, original.metric)
+            output = PolicyAttributes(output.communities, output.local_preference, output.metric)
         boundary = self.boundaries[node]
         before = boundary.evaluations
         local = boundary.evaluate(name, prefix, original, output)
@@ -137,11 +152,11 @@ class MessageFlow(Flow):
                         'outside current scheduler-independent boundary')
             primary_guard = guards.combine('or', primary_guard, condition)
             if rank == previous_rank:
-                require(guards.combine('and', tied, condition) == 0, 'Overlapping equal-ranked variants require extra native tie semantics')
+                require(getattr(self.routers[node], 'multipath', False) or guards.combine('and', tied, condition) == 0, 'Overlapping equal-ranked variants require extra native tie semantics')
                 tied = guards.combine('or', tied, condition)
             else:
                 previous_rank, tied = rank, condition
-            winner = guards.combine('and', condition, available)
+            winner = guards.combine('and', condition, primary_available if getattr(self.routers[node], 'multipath', False) else available)
             if winner: selected[route] = self.paths.mask(message, winner)
             available = guards.combine('and', available, guards.negate(condition))
         return selected
@@ -162,12 +177,21 @@ class MessageFlow(Flow):
             output = Attributes(route.attributes.communities if peer['send'] else frozenset())
             exported = self.policy_variants(node, peer.get('out'), prefix, route.attributes, output)
             for attributes, export_guard in exported.items():
+                outgoing = received
+                for asn in reversed(getattr(attributes, 'prepend', ())):
+                    outgoing = self.paths.prepend(outgoing, asn, condition)
+                outgoing = self.paths.prepend(outgoing, self.routers[node].asn, condition)
+                export_guard = guards.combine('and', export_guard,
+                    guards.negate(self.paths.contains(outgoing, self.routers[other].asn)))
                 imported = self.policy_variants(other, self.graph[other][node].get('in'), prefix, attributes)
                 for accepted, import_guard in imported.items():
                     guard = guards.combine('and', condition, export_guard, import_guard)
                     if not guard: continue
-                    shape = RouteShape(accepted, route.length+1, self.links[other, node], self.routers[node].router_id)
-                    message = self.paths.prepend(received, self.routers[node].asn, guard)
+                    message = self.paths.mask(outgoing, guard)
+                    for asn in reversed(getattr(accepted, 'prepend', ())):
+                        message = self.paths.prepend(message, asn, guard)
+                    stored = Attributes(accepted.communities, accepted.local_preference, accepted.metric)
+                    shape = RouteShape(stored, len(message.slots), self.links[other, node], self.routers[node].router_id)
                     result[shape] = self.paths.merge(result.get(shape), message)
         if len(result) > self.variant_limit: raise WorkLimit('outgoing route variant budget exhausted')
         return result
@@ -234,14 +258,13 @@ def compare_native(flow, snapshot):
         for route in snapshot['main_ribs'][node+'/default']: actual[node][route['prefix']].append(route)
     for (node, prefix), predicted in concrete.items():
         observed = actual[node][prefix]
-        require(len(predicted) <= 1, 'Overlapping conditional selected routes')
         require(bool(predicted) == bool(observed), f'Native presence mismatch: {node} {prefix}')
         if predicted and node != flow.origins[prefix]:
-            require(len(observed) == 1 and observed[0]['protocol'] == 'BGP', 'Unexpected ECMP/non-BGP forwarding')
-            p, o = predicted[0], observed[0]
-            require((p.via, p.attributes.local_preference, p.attributes.metric, set(p.attributes.communities), list(p.as_path)) ==
-                    (o['next_hop_ip'], o['local_preference'], o['metric'], set(o['communities']),
-                     [int(x) for x in re.findall(r'\d+', o['as_path'])]), f'Native selected attributes mismatch: {node} {prefix}')
+            require(all(o['protocol'] == 'BGP' for o in observed), 'Unexpected non-BGP forwarding')
+            expected_routes = {(p.via, p.attributes.local_preference, p.attributes.metric, tuple(sorted(p.attributes.communities)), p.as_path) for p in predicted}
+            actual_routes = {(o['next_hop_ip'], o['local_preference'], o['metric'], tuple(sorted(o['communities'])),
+                              tuple(int(x) for x in re.findall(r'\d+', o['as_path']))) for o in observed}
+            require(expected_routes == actual_routes, f'Native selected attributes mismatch: {node} {prefix}; predicted={expected_routes}; actual={actual_routes}')
     expected = {(u, v) for u in flow.graph for v in flow.graph[u]}
     require(expected == {(s['source'], s['target']) for s in snapshot['sessions'] if s['ebgp']}, 'Native session mismatch')
 

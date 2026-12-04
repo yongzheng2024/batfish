@@ -47,6 +47,8 @@ def simulate(configs, output, runtime, cp, timeout):
     options=['-Dstarloom.trace.limit='+os.environ.get('STARLOOM_TRACE_LIMIT','512')]
     if os.environ.get('STARLOOM_TRACE_PREFIX'):
         options.append('-Dstarloom.trace.prefix='+os.environ['STARLOOM_TRACE_PREFIX'])
+    if os.environ.get('STARLOOM_FLOW_REQUESTS'):
+        options.append('-Dstarloom.flow.requests='+os.environ['STARLOOM_FLOW_REQUESTS'])
     command=['java','-Xmx2g',*options,'-cp',cp,'org.batfish.starloom.SimulationProbe',
              str(configs.resolve()),str((output/'snapshot.json').resolve())]
     started=time.monotonic()

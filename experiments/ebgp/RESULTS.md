@@ -57,3 +57,9 @@
 最关键的反例是：行为层随意分配负面义务可能得到不可实现的局部函数；加入本地表达能力检查后，两个对象可以分担阻断。另一个测试仍能让贪心选择卡住，因此本轮没有声称一般端到端完备性。长链条件从展开路径改成共享前驱，把该 128 层家族的 child references 从 33,020 降至 1,016；这不代表全算法或原生 BGP 的复杂度变为线性。
 
 证据见 [本轮记录](evidence/20261204-predicate/README.md)。上文保留首轮结果，不能把它们当作新方法已支持八类故障的结论。
+
+## 原始 userstudy_task1 的端到端实验
+
+[USERSTUDY_TASK1.md](USERSTUDY_TASK1.md) 记录了原六设备 IOS 案例、用户授权的五个 connected loopback 调整，以及显式恢复的双 ECMP 要求。七条原 JSON 规约与 ECMP 条件最终全部通过，修改三个对象；纯 predicate 修复语言在 ECMP 与 no-transit 间存在直接冲突，加入受限的 route-map clause disposition 实现后得到可行解。
+
+本次 68 个 Python 测试与 49 次 native 快照检查通过。新的证据与复跑入口见 [20261204-userstudy](evidence/20261204-userstudy/checks.json)。这扩大了实际 IOS、ECMP 与局部实现语言的覆盖，尚不构成一般 programmable route-map 或完整设备 AG。

@@ -1,0 +1,41 @@
+{
+  "status": "IMPLEMENTED",
+  "objects": [
+    {
+      "device": "r3",
+      "kind": "community-list",
+      "name": "500200",
+      "before": [
+        "ip community-list 500200 permit 500:200"
+      ],
+      "after": [
+        "ip community-list 500200 permit 400:100",
+        "ip community-list 500200 permit 500:200"
+      ]
+    },
+    {
+      "device": "r1",
+      "kind": "route-map",
+      "name": "R1_OUT_TO_ISP1",
+      "implementation_language": "Existing clause dispositions only; matches, ordering and actions fixed",
+      "before": [
+        "route-map R1_OUT_TO_ISP1 permit 10"
+      ],
+      "after": [
+        "route-map R1_OUT_TO_ISP1 deny 10"
+      ]
+    },
+    {
+      "device": "r3",
+      "kind": "prefix-list",
+      "name": "default_ips",
+      "before": [
+        "ip prefix-list default_ips seq 5 permit 0.0.0.0/0 le 32"
+      ],
+      "after": [
+        "ip prefix-list default_ips seq 5 deny 192.168.129.0/24",
+        "ip prefix-list default_ips seq 10 permit 0.0.0.0/0 le 32"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "source": "/home/deza/codes/batfish/specloom/user-study/userstudy_task1",
+  "original_files": {
+    "configs/customer.cfg": "8e79b70cce7bfcf40a83ecbb4f4a8babc39cd720c22fae3bbfd2f03c06001387",
+    "configs/isp1.cfg": "ed253336d2b3b2671fbaabc909357772f9eda30094ef0a7238b246e6e3fce87b",
+    "configs/isp2.cfg": "142f1f6638b5b87b883c13c3480a0d7c6cb48e14a2b5f74f339653364f9763e2",
+    "configs/r1.cfg": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+    "configs/r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+    "configs/r3.cfg": "684495fc9439ac437b592a7f39e65e3c17cf1b02e60e5c057af30dbb7c773522",
+    "properties.json": "bf780e3b095b4a863216ec79544a6fd1e69e9a1a99dc5bb6e668f1600f3fb3ff"
+  },
+  "environment_change": "User-authorized Null0 origin backing -> connected loopbacks, emitted separately at run time",
+  "intent_clarification": "Two ECMP routes required; original JSON weakened for Minesweeper compatibility"
+}

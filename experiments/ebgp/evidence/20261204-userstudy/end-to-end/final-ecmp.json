@@ -1,0 +1,42 @@
+{
+  "all_passed": true,
+  "intents": [
+    {
+      "id": "ecmp-r3-isp2",
+      "passed": true,
+      "route_count": 2,
+      "next_hops": [
+        "192.18.1.5",
+        "192.18.2.1"
+      ],
+      "routes": [
+        {
+          "prefix": "203.0.113.0/24",
+          "protocol": "BGP",
+          "next_hop_ip": "192.18.1.5",
+          "next_hop_interface": "dynamic",
+          "admin": 20,
+          "metric": 0,
+          "as_path": "[100, 200, 500]",
+          "local_preference": 100,
+          "communities": [
+            "200:100"
+          ]
+        },
+        {
+          "prefix": "203.0.113.0/24",
+          "protocol": "BGP",
+          "next_hop_ip": "192.18.2.1",
+          "next_hop_interface": "dynamic",
+          "admin": 20,
+          "metric": 0,
+          "as_path": "[200, 200, 500]",
+          "local_preference": 100,
+          "communities": [
+            "500:200"
+          ]
+        }
+      ]
+    }
+  ]
+}

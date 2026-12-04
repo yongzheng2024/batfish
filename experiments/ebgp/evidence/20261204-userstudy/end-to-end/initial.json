@@ -1,0 +1,260 @@
+{
+  "all_passed": false,
+  "intents": [
+    {
+      "id": "property-01",
+      "description": "USER STUDY TASK 1: ECMP Reachability",
+      "role": "protect",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "EXITS_NETWORK": 4,
+        "ACCEPTED": 2,
+        "DELIVERED_TO_SUBNET": 506
+      },
+      "paths": {
+        "r3 -> r1 -> r2 -> isp2": 256,
+        "r3 -> r2 -> isp2": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-02",
+      "description": "USER STUDY TASK 2: Private Prefix Filtering",
+      "role": "protect",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "NO_ROUTE": 256
+      },
+      "paths": {
+        "r3": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-03",
+      "description": "USER STUDY TASK 2: Private Prefix Filtering",
+      "role": "targets",
+      "passed": false,
+      "addresses_checked": 256,
+      "dispositions": {
+        "EXITS_NETWORK": 2,
+        "ACCEPTED": 1,
+        "DELIVERED_TO_SUBNET": 253
+      },
+      "paths": {
+        "r3 -> customer": 256
+      },
+      "counterexamples": [
+        {
+          "ids": [
+            "property-03"
+          ],
+          "source": "r3",
+          "destination": "192.168.129.0",
+          "traces": [
+            {
+              "disposition": "EXITS_NETWORK",
+              "hops": [
+                "r3",
+                "customer"
+              ]
+            }
+          ]
+        },
+        {
+          "ids": [
+            "property-03"
+          ],
+          "source": "r3",
+          "destination": "192.168.129.1",
+          "traces": [
+            {
+              "disposition": "ACCEPTED",
+              "hops": [
+                "r3",
+                "customer"
+              ]
+            }
+          ]
+        },
+        {
+          "ids": [
+            "property-03"
+          ],
+          "source": "r3",
+          "destination": "192.168.129.2",
+          "traces": [
+            {
+              "disposition": "DELIVERED_TO_SUBNET",
+              "hops": [
+                "r3",
+                "customer"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "property-04",
+      "description": "USER STUDY TASK 3: Customer Reachability",
+      "role": "targets",
+      "passed": false,
+      "addresses_checked": 256,
+      "dispositions": {
+        "NO_ROUTE": 256
+      },
+      "paths": {
+        "customer": 256
+      },
+      "counterexamples": [
+        {
+          "ids": [
+            "property-04"
+          ],
+          "source": "customer",
+          "destination": "198.51.100.0",
+          "traces": [
+            {
+              "disposition": "NO_ROUTE",
+              "hops": [
+                "customer"
+              ]
+            }
+          ]
+        },
+        {
+          "ids": [
+            "property-04"
+          ],
+          "source": "customer",
+          "destination": "198.51.100.1",
+          "traces": [
+            {
+              "disposition": "NO_ROUTE",
+              "hops": [
+                "customer"
+              ]
+            }
+          ]
+        },
+        {
+          "ids": [
+            "property-04"
+          ],
+          "source": "customer",
+          "destination": "198.51.100.2",
+          "traces": [
+            {
+              "disposition": "NO_ROUTE",
+              "hops": [
+                "customer"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "property-05",
+      "description": "USER STUDY TASK 4: No Transit",
+      "role": "protect",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "NO_ROUTE": 256
+      },
+      "paths": {
+        "isp2": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-06",
+      "description": "USER STUDY TASK 4: No Transit",
+      "role": "protect",
+      "passed": true,
+      "addresses_checked": 256,
+      "dispositions": {
+        "NO_ROUTE": 256
+      },
+      "paths": {
+        "isp2": 256
+      },
+      "counterexamples": []
+    },
+    {
+      "id": "property-07",
+      "description": "USER STUDY TASK 4: No Transit",
+      "role": "targets",
+      "passed": false,
+      "addresses_checked": 256,
+      "dispositions": {
+        "EXITS_NETWORK": 2,
+        "ACCEPTED": 1,
+        "DELIVERED_TO_SUBNET": 253
+      },
+      "paths": {
+        "isp1 -> r1 -> r2 -> isp2": 256
+      },
+      "counterexamples": [
+        {
+          "ids": [
+            "property-07"
+          ],
+          "source": "isp1",
+          "destination": "203.0.113.0",
+          "traces": [
+            {
+              "disposition": "EXITS_NETWORK",
+              "hops": [
+                "isp1",
+                "r1",
+                "r2",
+                "isp2"
+              ]
+            }
+          ]
+        },
+        {
+          "ids": [
+            "property-07"
+          ],
+          "source": "isp1",
+          "destination": "203.0.113.1",
+          "traces": [
+            {
+              "disposition": "ACCEPTED",
+              "hops": [
+                "isp1",
+                "r1",
+                "r2",
+                "isp2"
+              ]
+            }
+          ]
+        },
+        {
+          "ids": [
+            "property-07"
+          ],
+          "source": "isp1",
+          "destination": "203.0.113.2",
+          "traces": [
+            {
+              "disposition": "DELIVERED_TO_SUBNET",
+              "hops": [
+                "isp1",
+                "r1",
+                "r2",
+                "isp2"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

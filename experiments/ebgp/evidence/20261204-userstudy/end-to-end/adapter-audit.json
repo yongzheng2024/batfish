@@ -1,0 +1,1022 @@
+{
+  "customer": [
+    {
+      "statement": "version 15.2",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps debug datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps log datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-start-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-end-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no aaa new-model",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip icmp rate-limit unreachable",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip domain lookup",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip domain name lab.local",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ipv6 cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "multilink bundle-name authenticated",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip tcp synwait-time 5",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "interface Ethernet0/0",
+      "reason": "Administratively shutdown; no forwarding interface"
+    },
+    {
+      "statement": "media-type gbic",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "speed 1000",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex full",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp log-neighbor-changes",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp dampening",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths select all",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths send receive",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "maximum-paths ibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "maximum-paths eibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "ip forward-protocol nd",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http secure-server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "control-plane",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line con 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line aux 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line vty 0 4",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "login",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    }
+  ],
+  "isp1": [
+    {
+      "statement": "version 15.2",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps debug datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps log datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-start-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-end-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no aaa new-model",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip icmp rate-limit unreachable",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip domain lookup",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip domain name lab.local",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ipv6 cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "multilink bundle-name authenticated",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip tcp synwait-time 5",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "interface Ethernet0/0",
+      "reason": "Administratively shutdown; no forwarding interface"
+    },
+    {
+      "statement": "media-type gbic",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "speed 1000",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex full",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp log-neighbor-changes",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp dampening",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths select all",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths send receive",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "maximum-paths ibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "maximum-paths eibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "ip forward-protocol nd",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http secure-server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "control-plane",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line con 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line aux 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line vty 0 4",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "login",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    }
+  ],
+  "isp2": [
+    {
+      "statement": "version 15.2",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps debug datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps log datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-start-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-end-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no aaa new-model",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip icmp rate-limit unreachable",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip domain lookup",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip domain name lab.local",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ipv6 cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "multilink bundle-name authenticated",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip tcp synwait-time 5",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "interface Ethernet0/0",
+      "reason": "Administratively shutdown; no forwarding interface"
+    },
+    {
+      "statement": "media-type gbic",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "speed 1000",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex full",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp log-neighbor-changes",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp dampening",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths select all",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths send receive",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "maximum-paths ibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "maximum-paths eibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "ip forward-protocol nd",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http secure-server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "control-plane",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line con 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line aux 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line vty 0 4",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "login",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    }
+  ],
+  "r1": [
+    {
+      "statement": "version 15.2",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps debug datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps log datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-start-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-end-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no aaa new-model",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip icmp rate-limit unreachable",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip domain lookup",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip domain name lab.local",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ipv6 cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "multilink bundle-name authenticated",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip tcp synwait-time 5",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "interface Ethernet0/0",
+      "reason": "Administratively shutdown; no forwarding interface"
+    },
+    {
+      "statement": "media-type gbic",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "speed 1000",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex full",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp log-neighbor-changes",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp dampening",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths select all",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths send receive",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "maximum-paths ibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "maximum-paths eibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "ip forward-protocol nd",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http secure-server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "control-plane",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line con 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line aux 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line vty 0 4",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "login",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    }
+  ],
+  "r2": [
+    {
+      "statement": "version 15.2",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps debug datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps log datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-start-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-end-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no aaa new-model",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip icmp rate-limit unreachable",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip domain lookup",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip domain name lab.local",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ipv6 cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "multilink bundle-name authenticated",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip tcp synwait-time 5",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "interface Ethernet0/0",
+      "reason": "Administratively shutdown; no forwarding interface"
+    },
+    {
+      "statement": "media-type gbic",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "speed 1000",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex full",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp log-neighbor-changes",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp dampening",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths select all",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths send receive",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "maximum-paths ibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "maximum-paths eibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "ip forward-protocol nd",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http secure-server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "control-plane",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line con 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line aux 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line vty 0 4",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "login",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    }
+  ],
+  "r3": [
+    {
+      "statement": "version 15.2",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps debug datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "service timestamps log datetime msec",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-start-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "boot-end-marker",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no aaa new-model",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip icmp rate-limit unreachable",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip domain lookup",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip domain name lab.local",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ipv6 cef",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "multilink bundle-name authenticated",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "ip tcp synwait-time 5",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "interface Ethernet0/0",
+      "reason": "Administratively shutdown; no forwarding interface"
+    },
+    {
+      "statement": "media-type gbic",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "speed 1000",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "duplex full",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "negotiation auto",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp log-neighbor-changes",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "bgp dampening",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths select all",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "bgp additional-paths send receive",
+      "reason": "Pinned native eBGP ignores add-path; steady-state native computation does not model dampening"
+    },
+    {
+      "statement": "maximum-paths ibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "maximum-paths eibgp 4",
+      "reason": "Native models maximum-paths > 1 as unlimited multipath, not a count cap"
+    },
+    {
+      "statement": "ip forward-protocol nd",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "no ip http secure-server",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "control-plane",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line con 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line aux 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "exec-timeout 0 0",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "privilege level 15",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "logging synchronous",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "stopbits 1",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "line vty 0 4",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    },
+    {
+      "statement": "login",
+      "reason": "No effect on supported IPv4 route/message semantics"
+    }
+  ]
+}

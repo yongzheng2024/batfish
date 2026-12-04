@@ -17,6 +17,7 @@ from predicate_flow import native_list, require
 def attributes_record(attributes):
     result = asdict(attributes)
     result['communities'] = sorted(attributes.communities)
+    if 'prepend' in result: result['prepend'] = list(result['prepend'])
     return result
 
 
@@ -26,13 +27,13 @@ def project(fields, prefix, original, output):
     return {field: values[field] for field in fields}
 
 
-def read_fields(clauses):
+def read_fields(clauses, symbolic_dispositions=False):
     """Conservative syntactic dependency analysis for the supported policy language."""
     matches = [kind for clause in clauses.values() for kind, _ in clause['matches']]
     fields = []
     if 'ip address prefix-list' in matches: fields.append('prefix')
     if 'community' in matches: fields.append('original.communities')
-    permits = [clause for clause in clauses.values() if clause['permit']]
+    permits = [clause for clause in clauses.values() if clause['permit'] or symbolic_dispositions]
     if any(not clause['set'] or clause['set'][1] for clause in permits): fields.append('output.communities')
     if any('local-preference' not in clause for clause in permits): fields.append('output.local_preference')
     if any('metric' not in clause for clause in permits): fields.append('output.metric')
@@ -55,11 +56,32 @@ class DeviceBoundary:
                                    input=sorted(communities), native=native_list(self.router.lists[name], communities))
         return self.guards.var(key)
 
+    def prefix_cell(self, name, prefix):
+        require(name in self.router.prefixes, 'Undefined prefix-list: '+name)
+        network = ipaddress.IPv4Network(prefix)
+        native = bool(next((permit for _, permit, net, lo, hi in sorted(self.router.prefixes[name])
+                           if network.subnet_of(net) and lo <= network.prefixlen <= hi), False))
+        if not getattr(self.router, 'symbolic_prefixes', False): return int(native)
+        key = json.dumps([self.router.name, 'prefix-list', name, prefix], separators=(',', ':'))
+        self.cells[key] = dict(device=self.router.name, kind='prefix-list', name=name, input=prefix, native=native)
+        return self.guards.var(key)
+
+    def disposition(self, name, sequence, native):
+        if not getattr(self.router, 'symbolic_dispositions', False): return int(native)
+        # A local implementation choice shared across ALL calls to this clause.
+        # Sequence is a syntax location, never advertised as semantic route input.
+        parameter = dict(clause=sequence, parameter='permit')
+        key = json.dumps([self.router.name, 'route-map', name, parameter], sort_keys=True, separators=(',', ':'))
+        self.cells[key] = dict(device=self.router.name, kind='route-map', name=name,
+                              input_kind='implementation-parameter', input=parameter, native=native)
+        return self.guards.var(key)
+
     def evaluate(self, name, prefix, original, output):
         if name is None: return {output: 1}
         require(name in self.router.policies, 'Undefined route-map: '+name)
         clauses, guards = self.router.policies[name], self.guards
-        fields = read_fields(clauses)
+        fields = read_fields(clauses, getattr(self.router, 'symbolic_dispositions', False))
+        if hasattr(output, 'prepend'): fields = fields + ['output.prepend']
         projection = project(fields, prefix, attributes_record(original), attributes_record(output))
         key = name, json.dumps(projection, sort_keys=True, separators=(',', ':'))
         if key in self.relations:
@@ -67,25 +89,24 @@ class DeviceBoundary:
             return self.relations[key]
         self.evaluations += 1
         remaining, outcomes = 1, {}
-        for _, clause in sorted(clauses.items()):
+        for sequence, clause in sorted(clauses.items()):
             match = 1
             for kind, obj in clause['matches']:
                 if kind == 'community': condition = self.cell(obj, original.communities)
                 else:
-                    require(obj in self.router.prefixes, 'Undefined prefix-list: '+obj)
-                    network = ipaddress.IPv4Network(prefix)
-                    condition = int(next((permit for _, permit, net, lo, hi in sorted(self.router.prefixes[obj])
-                                          if network.subnet_of(net) and lo <= network.prefixlen <= hi), False))
+                    condition = self.prefix_cell(obj, prefix)
                 match = guards.combine('and', match, condition)
             hit = guards.combine('and', remaining, match)
-            if clause['permit'] and hit:
+            accept = guards.combine('and', hit, self.disposition(name, sequence, clause['permit']))
+            if accept:
                 attributes = output
                 if clause['set']:
                     tags, additive = clause['set']
                     attributes = replace(attributes, communities=output.communities | tags if additive else tags)
                 if 'local-preference' in clause: attributes = replace(attributes, local_preference=clause['local-preference'])
                 if 'metric' in clause: attributes = replace(attributes, metric=clause['metric'])
-                outcomes[attributes] = guards.combine('or', outcomes.get(attributes, 0), hit)
+                if 'prepend' in clause: attributes = replace(attributes, prepend=clause['prepend']+output.prepend)
+                outcomes[attributes] = guards.combine('or', outcomes.get(attributes, 0), accept)
             remaining = guards.combine('and', remaining, guards.negate(match))
             if remaining == 0: break
         self.relations[key] = outcomes
@@ -108,6 +129,8 @@ class DeviceBoundary:
 
     def artifact(self):
         return deepcopy(dict(schema='device-policy-boundary-v1', device=self.router.name, config_sha256=self.fingerprint,
+                    symbolic_prefixes=getattr(self.router, 'symbolic_prefixes', False),
+                    symbolic_dispositions=getattr(self.router, 'symbolic_dispositions', False),
                     scope='Device-owned policy transducer; selection/session/path state are outside this artifact',
                     assumptions=['Supported IOS actions only', 'Original input and preprocessed output supplied separately',
                                  'Same local configuration fingerprint', 'Rows cover an input projection proved sufficient by the supported policy syntax'],
@@ -124,7 +147,8 @@ class BoundaryStore:
         self.module_hits = self.module_misses = 0
 
     def get(self, router, guard_limit=200000):
-        key = router.name, hashlib.sha256(router.text.encode()).hexdigest()
+        key = (router.name, hashlib.sha256(router.text.encode()).hexdigest(),
+               getattr(router, 'symbolic_prefixes', False), getattr(router, 'symbolic_dispositions', False))
         if key in self.modules: self.module_hits += 1
         else:
             self.module_misses += 1

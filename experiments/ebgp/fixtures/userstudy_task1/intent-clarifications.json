@@ -1,0 +1,13 @@
+{
+  "schema": "starloom-intent-clarifications-v1",
+  "source": "User clarification: the original ECMP Reachability JSON was weakened only for Minesweeper compatibility; retain two ECMP routes after modular repair.",
+  "ecmp": [
+    {
+      "id": "ecmp-r3-isp2",
+      "node": "r3",
+      "prefix": "203.0.113.0/24",
+      "routes": 2,
+      "distinct_next_hops": 2
+    }
+  ]
+}

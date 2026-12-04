@@ -1,0 +1,161 @@
+{
+  "status": "SATISFIED_NATIVE_VALIDATED",
+  "devices": 6,
+  "prefixes": 5,
+  "intents": 8,
+  "initial_passed": 5,
+  "initial_reachability_passed": 4,
+  "symbolic_seconds": 0.01986288499983857,
+  "function_cells": 50,
+  "guard_nodes": 7819,
+  "message_transfers": 153,
+  "semantic_predicate_cells": 32,
+  "local_implementation_choices": 18,
+  "max_candidate_variants": 6,
+  "conditional_withdrawals": 0,
+  "native_address_checks": 1792,
+  "environment_changes": 5,
+  "native_simulations": 2,
+  "limits": {
+    "guard": 200000,
+    "variants": 2048,
+    "messages": 1000000,
+    "search": 20000,
+    "packets": 4096
+  },
+  "source_hashes": {
+    "barriers.py": "bd2ddb914961ee968dd6a3747d5db7bc5446296694003c53ff94222722d2083e",
+    "benchmark_boundary_reuse.py": "d5a66ecce319b51f36bb6588b5be74577c5be6e73ad4ffe136de8e66a893cf08",
+    "benchmark_message_flow.py": "4622d26dc02288dfe80e52b66b34c6395b103cc2d17c151211779c58d2a88e5e",
+    "benchmark_predicate_flow.py": "556a7ee1c528dcc1efdc09f352240861f790df27c50f85793e40ae6b612fcad9",
+    "benchmark_userstudy.py": "68ee0733ee963afdaa4e32b037726427b3b6420e935c12c0f371b3fedff3969c",
+    "check_observer.py": "37166fc4991c2e43f0580c9b3d497ed4f025aa249928898b3beb72c2d05fabad",
+    "counterfactuals.py": "4da071a9f25fb89ab64e28d5781140f9de0ef7513a21ed39af9ba315e4deea3b",
+    "device_boundary.py": "dd2dd0acccf90cffd2d06bcfd4016051018e874f0095cc12a3c90eba4cb6a0ac",
+    "frontier.py": "b2f7bf92cfc53d9c4c91e8668962f74ef1d762f2317e94a0386e8883f9f0f173",
+    "frontier_controls.py": "4687f5d74cb1d27990c4a35699602ba5f9886d5e6be09953f1ed79bc26905a4e",
+    "generate.py": "558dab5176fdaa7312e15868321771e0b49e3463654850b14d7b5d71d25b009f",
+    "inspect_missing.py": "9532206dfe3dfefae4ed0ad943ef7b90682264a3f328051b25a134acfe76cc02",
+    "ios_adapter.py": "b93d14cd86979764a58e1268f0ab1ef1056851972020e542098dd9adb25f328d",
+    "message_experiments.py": "4edb244c0058ca23c02ac7374c2ee9ceac597c0c1c8a42dab5180517dc11b900",
+    "message_flow.py": "9b6e8ece5f1ffc314e29cfc537aa825bd81ee34d744d8c65659c78057b3b337f",
+    "message_guards.py": "e47c608176c2ba599bd1692535dcf5c42bf50703323a38679a40b1a79807e842",
+    "message_paths.py": "4cdaf09bd34ef1017e042c5752b021da688960971ee2df8ea4a7e235361b4294",
+    "message_repair.py": "ca4077b6c18369776282ec4255248081d9a21ca8703169320a78344c6f94101b",
+    "object_implementation.py": "155b9f85fe888c6e0e2756d1d09a57d70e2d5ae0d05813dd1714a10f681053a8",
+    "predicate_experiments.py": "0250de53489306f7847aba02b4f7df433c7c65696108418b0d9ecc4a21d2bdcb",
+    "predicate_flow.py": "94de00eb12cb74797698d59605b5d6ad43e375b2014903536aca026df396a564",
+    "run.py": "faf196a110ef960f61b80df945d458c75fa89090afa2b47bb4a10f85add5febe",
+    "runtime.py": "016ae94698d0d5fe31f04a350ce5951e9ca29a1fa461a3d6e774bb6e593eb81a",
+    "scale.py": "3f2cdd95438a648dc4fc11bb580cf114da92312526249e47b13429beafe03f39",
+    "test_device_boundary.py": "28ae1fd8d60b8d0d1d303c6c092fb67a783120e956c4d40402f03de3822c8e2d",
+    "test_evaluate.py": "b2a04e939dd7a088f34b9c0db81dae8620781abb120a74c80a989042c039b42e",
+    "test_frontier.py": "0e59efb336e9da78ec504469854d908ad868b85ca746816a09d153fc4d21c2f6",
+    "test_message_flow.py": "c644380a2c877b791155af316d08608eed8f0224cfb77dcbf23b472c0964a8cd",
+    "test_missing.py": "067abb854796062cddde3ac0c2951b16319d960164bc56b5b02059508beba708",
+    "test_predicate_flow.py": "5fdcda995496a4d272a2ccd6ec763b7ecf875bfad16ced06d86e9aaef75ccacf",
+    "test_userstudy.py": "c9d41cbf7ce7434423355959b336c1a1208470ed1dbbf53780c31536e5ef6acb",
+    "userstudy.py": "9cc528ac0f5295f0d9b987892b1b471a1e0a3fa15280dbaa505b6cfc2ceb8306"
+  },
+  "original_sha256": {
+    "customer": "8e79b70cce7bfcf40a83ecbb4f4a8babc39cd720c22fae3bbfd2f03c06001387",
+    "isp1": "ed253336d2b3b2671fbaabc909357772f9eda30094ef0a7238b246e6e3fce87b",
+    "isp2": "142f1f6638b5b87b883c13c3480a0d7c6cb48e14a2b5f74f339653364f9763e2",
+    "r1": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+    "r2": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+    "r3": "684495fc9439ac437b592a7f39e65e3c17cf1b02e60e5c057af30dbb7c773522"
+  },
+  "properties_sha256": "bf780e3b095b4a863216ec79544a6fd1e69e9a1a99dc5bb6e668f1600f3fb3ff",
+  "semantics": "For all destination addresses: positive = all native ECMP traces succeed at a named target; negative = none succeed there. TCP sample is representative only in audited no-ACL/no-PBR/no-NAT scope.",
+  "limitation": "Native Batfish finite snapshot, not physical-router behavior or arbitrary-environment AG proof; native eBGP does not support RFC7911 add-path; maximum-paths is Boolean; no minimum edit proof.",
+  "predicate_only_diagnostic": {
+    "status": "EXHAUSTED_FINITE_CHOICES",
+    "stats": {
+      "work": 445,
+      "components": 2,
+      "decisions_tried": 147,
+      "backtracks": 78,
+      "local_checks": 147,
+      "learned_conflicts": 0,
+      "nogood_hits": 0
+    },
+    "pairwise_contradictions": [
+      [
+        "property-07",
+        "ecmp-r3-isp2"
+      ]
+    ],
+    "scope": "Same actual intents including explicit ECMP; only predicate objects editable"
+  },
+  "search_seconds": 0.0015507950001847348,
+  "search": {
+    "work": 129,
+    "components": 2,
+    "decisions_tried": 40,
+    "backtracks": 2,
+    "local_checks": 40,
+    "learned_conflicts": 0,
+    "nogood_hits": 0
+  },
+  "final_passed": 8,
+  "initial_ecmp_passed": true,
+  "final_ecmp_passed": true,
+  "changed_objects": 3,
+  "objects": [
+    {
+      "device": "r3",
+      "kind": "community-list",
+      "name": "500200",
+      "before": [
+        "ip community-list 500200 permit 500:200"
+      ],
+      "after": [
+        "ip community-list 500200 permit 400:100",
+        "ip community-list 500200 permit 500:200"
+      ]
+    },
+    {
+      "device": "r1",
+      "kind": "route-map",
+      "name": "R1_OUT_TO_ISP1",
+      "implementation_language": "Existing clause dispositions only; matches, ordering and actions fixed",
+      "before": [
+        "route-map R1_OUT_TO_ISP1 permit 10"
+      ],
+      "after": [
+        "route-map R1_OUT_TO_ISP1 deny 10"
+      ]
+    },
+    {
+      "device": "r3",
+      "kind": "prefix-list",
+      "name": "default_ips",
+      "before": [
+        "ip prefix-list default_ips seq 5 permit 0.0.0.0/0 le 32"
+      ],
+      "after": [
+        "ip prefix-list default_ips seq 5 deny 192.168.129.0/24",
+        "ip prefix-list default_ips seq 10 permit 0.0.0.0/0 le 32"
+      ]
+    }
+  ],
+  "node_prefix_pairs": 30,
+  "native_full_attribute_match": true,
+  "baseline_native_seconds": 3.072378684999876,
+  "final_native_seconds": 4.275791617999857,
+  "ecmp_observations": [
+    {
+      "source": "r3",
+      "prefix": "203.0.113.0/24",
+      "baseline_next_hops": [
+        "192.18.1.5",
+        "192.18.2.1"
+      ],
+      "final_next_hops": [
+        "192.18.1.5",
+        "192.18.2.1"
+      ],
+      "preserved": true
+    }
+  ]
+}

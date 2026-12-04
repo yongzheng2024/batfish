@@ -1,0 +1,15 @@
+{
+  "python_tests": 68,
+  "native_snapshots": 49,
+  "status": "PASSED",
+  "checks": [
+    "Full selected route attributes and sessions match native on all modeled node/prefix pairs",
+    "Task 1 checks every address in seven /24 property domains, all native ECMP branches",
+    "Two ECMP routes and two distinct next hops explicitly checked",
+    "30 prior message, 10 boundary-reuse, 7 new IOS/ECMP/prepend controls, 2 end-to-end snapshots"
+  ],
+  "limitations": [
+    "Measurements are single runs; some ran concurrently",
+    "Full general IOS, arbitrary ECMP AS-path sets, scalable packet validation and general route-map synthesis remain outside scope"
+  ]
+}

@@ -1,0 +1,2796 @@
+{
+  "customer": {
+    "schema": "device-policy-boundary-v1",
+    "device": "customer",
+    "config_sha256": "50444940fe0277f2572477a780a2d0791dea9bb3d643f1bdb1c882cf2b2a90bc",
+    "symbolic_prefixes": true,
+    "symbolic_dispositions": true,
+    "scope": "Device-owned policy transducer; selection/session/path state are outside this artifact",
+    "assumptions": [
+      "Supported IOS actions only",
+      "Original input and preprocessed output supplied separately",
+      "Same local configuration fingerprint",
+      "Rows cover an input projection proved sufficient by the supported policy syntax"
+    ],
+    "reuse_rule": "Changed upstream guards and unread fields may reuse a row; unseen projected input requires evaluation; local config changes create a new boundary",
+    "cells": {},
+    "guard_keys": [],
+    "guards": [
+      null,
+      null
+    ],
+    "relations": []
+  },
+  "isp1": {
+    "schema": "device-policy-boundary-v1",
+    "device": "isp1",
+    "config_sha256": "3a127ad836a22c7b564256e06293152f4a3ba7e7b90fa308828e594ec61d5523",
+    "symbolic_prefixes": true,
+    "symbolic_dispositions": true,
+    "scope": "Device-owned policy transducer; selection/session/path state are outside this artifact",
+    "assumptions": [
+      "Supported IOS actions only",
+      "Original input and preprocessed output supplied separately",
+      "Same local configuration fingerprint",
+      "Rows cover an input projection proved sufficient by the supported policy syntax"
+    ],
+    "reuse_rule": "Changed upstream guards and unread fields may reuse a row; unseen projected input requires evaluation; local config changes create a new boundary",
+    "cells": {},
+    "guard_keys": [],
+    "guards": [
+      null,
+      null
+    ],
+    "relations": []
+  },
+  "isp2": {
+    "schema": "device-policy-boundary-v1",
+    "device": "isp2",
+    "config_sha256": "6aa2ab24c0bc168a034a01dcb0cd333149f1a1640928e2d01e56379f48cb2eb2",
+    "symbolic_prefixes": true,
+    "symbolic_dispositions": true,
+    "scope": "Device-owned policy transducer; selection/session/path state are outside this artifact",
+    "assumptions": [
+      "Supported IOS actions only",
+      "Original input and preprocessed output supplied separately",
+      "Same local configuration fingerprint",
+      "Rows cover an input projection proved sufficient by the supported policy syntax"
+    ],
+    "reuse_rule": "Changed upstream guards and unread fields may reuse a row; unseen projected input requires evaluation; local config changes create a new boundary",
+    "cells": {},
+    "guard_keys": [],
+    "guards": [
+      null,
+      null
+    ],
+    "relations": []
+  },
+  "r1": {
+    "schema": "device-policy-boundary-v1",
+    "device": "r1",
+    "config_sha256": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+    "symbolic_prefixes": true,
+    "symbolic_dispositions": true,
+    "scope": "Device-owned policy transducer; selection/session/path state are outside this artifact",
+    "assumptions": [
+      "Supported IOS actions only",
+      "Original input and preprocessed output supplied separately",
+      "Same local configuration fingerprint",
+      "Rows cover an input projection proved sufficient by the supported policy syntax"
+    ],
+    "reuse_rule": "Changed upstream guards and unread fields may reuse a row; unseen projected input requires evaluation; local config changes create a new boundary",
+    "cells": {
+      "[\"r1\",\"prefix-list\",\"isp1_network\",\"192.0.2.0/24\"]": {
+        "device": "r1",
+        "kind": "prefix-list",
+        "name": "isp1_network",
+        "input": "192.0.2.0/24",
+        "native": true
+      },
+      "[\"r1\",\"route-map\",\"R1_IN_FROM_ISP1\",{\"clause\":10,\"parameter\":\"permit\"}]": {
+        "device": "r1",
+        "kind": "route-map",
+        "name": "R1_IN_FROM_ISP1",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 10,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r1\",\"route-map\",\"R1_IN_FROM_ISP1\",{\"clause\":100,\"parameter\":\"permit\"}]": {
+        "device": "r1",
+        "kind": "route-map",
+        "name": "R1_IN_FROM_ISP1",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 100,
+          "parameter": "permit"
+        },
+        "native": false
+      },
+      "[\"r1\",\"community-list\",\"400100\",[]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "400100",
+        "input": [],
+        "native": false
+      },
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_R3\",{\"clause\":10,\"parameter\":\"permit\"}]": {
+        "device": "r1",
+        "kind": "route-map",
+        "name": "R1_OUT_TO_R3",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 10,
+          "parameter": "permit"
+        },
+        "native": false
+      },
+      "[\"r1\",\"community-list\",\"200100\",[]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "200100",
+        "input": [],
+        "native": false
+      },
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_R3\",{\"clause\":20,\"parameter\":\"permit\"}]": {
+        "device": "r1",
+        "kind": "route-map",
+        "name": "R1_OUT_TO_R3",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 20,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_R3\",{\"clause\":100,\"parameter\":\"permit\"}]": {
+        "device": "r1",
+        "kind": "route-map",
+        "name": "R1_OUT_TO_R3",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 100,
+          "parameter": "permit"
+        },
+        "native": false
+      },
+      "[\"r1\",\"community-list\",\"400100\",[\"400:100\"]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "400100",
+        "input": [
+          "400:100"
+        ],
+        "native": true
+      },
+      "[\"r1\",\"community-list\",\"200100\",[\"400:100\"]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "200100",
+        "input": [
+          "400:100"
+        ],
+        "native": false
+      },
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_ISP1\",{\"clause\":10,\"parameter\":\"permit\"}]": {
+        "device": "r1",
+        "kind": "route-map",
+        "name": "R1_OUT_TO_ISP1",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 10,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r1\",\"community-list\",\"500200\",[]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "500200",
+        "input": [],
+        "native": false
+      },
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_ISP1\",{\"clause\":20,\"parameter\":\"permit\"}]": {
+        "device": "r1",
+        "kind": "route-map",
+        "name": "R1_OUT_TO_ISP1",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 20,
+          "parameter": "permit"
+        },
+        "native": false
+      },
+      "[\"r1\",\"prefix-list\",\"default_ips\",\"192.168.128.0/24\"]": {
+        "device": "r1",
+        "kind": "prefix-list",
+        "name": "default_ips",
+        "input": "192.168.128.0/24",
+        "native": true
+      },
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_ISP1\",{\"clause\":100,\"parameter\":\"permit\"}]": {
+        "device": "r1",
+        "kind": "route-map",
+        "name": "R1_OUT_TO_ISP1",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 100,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r1\",\"prefix-list\",\"default_ips\",\"192.168.129.0/24\"]": {
+        "device": "r1",
+        "kind": "prefix-list",
+        "name": "default_ips",
+        "input": "192.168.129.0/24",
+        "native": true
+      },
+      "[\"r1\",\"prefix-list\",\"isp1_network\",\"198.51.100.0/24\"]": {
+        "device": "r1",
+        "kind": "prefix-list",
+        "name": "isp1_network",
+        "input": "198.51.100.0/24",
+        "native": true
+      },
+      "[\"r1\",\"community-list\",\"200100\",[\"200:100\"]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "200100",
+        "input": [
+          "200:100"
+        ],
+        "native": true
+      },
+      "[\"r1\",\"community-list\",\"500200\",[\"200:100\"]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "500200",
+        "input": [
+          "200:100"
+        ],
+        "native": false
+      },
+      "[\"r1\",\"prefix-list\",\"default_ips\",\"203.0.113.0/24\"]": {
+        "device": "r1",
+        "kind": "prefix-list",
+        "name": "default_ips",
+        "input": "203.0.113.0/24",
+        "native": true
+      },
+      "[\"r1\",\"community-list\",\"400100\",[\"200:100\"]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "400100",
+        "input": [
+          "200:100"
+        ],
+        "native": false
+      },
+      "[\"r1\",\"community-list\",\"200100\",[\"500:200\"]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "200100",
+        "input": [
+          "500:200"
+        ],
+        "native": false
+      },
+      "[\"r1\",\"community-list\",\"500200\",[\"500:200\"]]": {
+        "device": "r1",
+        "kind": "community-list",
+        "name": "500200",
+        "input": [
+          "500:200"
+        ],
+        "native": true
+      }
+    },
+    "guard_keys": [
+      "[\"r1\",\"prefix-list\",\"isp1_network\",\"192.0.2.0/24\"]",
+      "[\"r1\",\"route-map\",\"R1_IN_FROM_ISP1\",{\"clause\":10,\"parameter\":\"permit\"}]",
+      "[\"r1\",\"route-map\",\"R1_IN_FROM_ISP1\",{\"clause\":100,\"parameter\":\"permit\"}]",
+      "[\"r1\",\"community-list\",\"400100\",[]]",
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_R3\",{\"clause\":10,\"parameter\":\"permit\"}]",
+      "[\"r1\",\"community-list\",\"200100\",[]]",
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_R3\",{\"clause\":20,\"parameter\":\"permit\"}]",
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_R3\",{\"clause\":100,\"parameter\":\"permit\"}]",
+      "[\"r1\",\"community-list\",\"400100\",[\"400:100\"]]",
+      "[\"r1\",\"community-list\",\"200100\",[\"400:100\"]]",
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_ISP1\",{\"clause\":10,\"parameter\":\"permit\"}]",
+      "[\"r1\",\"community-list\",\"500200\",[]]",
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_ISP1\",{\"clause\":20,\"parameter\":\"permit\"}]",
+      "[\"r1\",\"prefix-list\",\"default_ips\",\"192.168.128.0/24\"]",
+      "[\"r1\",\"route-map\",\"R1_OUT_TO_ISP1\",{\"clause\":100,\"parameter\":\"permit\"}]",
+      "[\"r1\",\"prefix-list\",\"default_ips\",\"192.168.129.0/24\"]",
+      "[\"r1\",\"prefix-list\",\"isp1_network\",\"198.51.100.0/24\"]",
+      "[\"r1\",\"community-list\",\"200100\",[\"200:100\"]]",
+      "[\"r1\",\"community-list\",\"500200\",[\"200:100\"]]",
+      "[\"r1\",\"prefix-list\",\"default_ips\",\"203.0.113.0/24\"]",
+      "[\"r1\",\"community-list\",\"400100\",[\"200:100\"]]",
+      "[\"r1\",\"community-list\",\"200100\",[\"500:200\"]]",
+      "[\"r1\",\"community-list\",\"500200\",[\"500:200\"]]"
+    ],
+    "guards": [
+      null,
+      null,
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        1,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        3
+      ],
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        1
+      ],
+      [
+        0,
+        6,
+        0
+      ],
+      [
+        3,
+        0,
+        1
+      ],
+      [
+        4,
+        0,
+        1
+      ],
+      [
+        3,
+        0,
+        9
+      ],
+      [
+        3,
+        1,
+        0
+      ],
+      [
+        5,
+        0,
+        1
+      ],
+      [
+        3,
+        12,
+        0
+      ],
+      [
+        6,
+        0,
+        1
+      ],
+      [
+        5,
+        0,
+        14
+      ],
+      [
+        3,
+        15,
+        0
+      ],
+      [
+        3,
+        15,
+        9
+      ],
+      [
+        5,
+        1,
+        0
+      ],
+      [
+        3,
+        18,
+        0
+      ],
+      [
+        7,
+        0,
+        1
+      ],
+      [
+        5,
+        20,
+        0
+      ],
+      [
+        3,
+        21,
+        0
+      ],
+      [
+        5,
+        20,
+        14
+      ],
+      [
+        3,
+        23,
+        9
+      ],
+      [
+        8,
+        0,
+        1
+      ],
+      [
+        4,
+        0,
+        25
+      ],
+      [
+        8,
+        1,
+        0
+      ],
+      [
+        9,
+        0,
+        1
+      ],
+      [
+        8,
+        28,
+        0
+      ],
+      [
+        6,
+        0,
+        29
+      ],
+      [
+        8,
+        28,
+        1
+      ],
+      [
+        6,
+        25,
+        31
+      ],
+      [
+        4,
+        30,
+        32
+      ],
+      [
+        9,
+        1,
+        0
+      ],
+      [
+        8,
+        34,
+        0
+      ],
+      [
+        7,
+        0,
+        35
+      ],
+      [
+        7,
+        29,
+        27
+      ],
+      [
+        6,
+        36,
+        37
+      ],
+      [
+        8,
+        34,
+        1
+      ],
+      [
+        7,
+        25,
+        39
+      ],
+      [
+        7,
+        31,
+        1
+      ],
+      [
+        6,
+        40,
+        41
+      ],
+      [
+        4,
+        38,
+        42
+      ],
+      [
+        10,
+        0,
+        1
+      ],
+      [
+        5,
+        0,
+        44
+      ],
+      [
+        11,
+        0,
+        1
+      ],
+      [
+        5,
+        46,
+        0
+      ],
+      [
+        12,
+        0,
+        1
+      ],
+      [
+        11,
+        0,
+        48
+      ],
+      [
+        5,
+        49,
+        0
+      ],
+      [
+        5,
+        49,
+        44
+      ],
+      [
+        11,
+        1,
+        0
+      ],
+      [
+        5,
+        52,
+        0
+      ],
+      [
+        13,
+        0,
+        1
+      ],
+      [
+        11,
+        54,
+        0
+      ],
+      [
+        5,
+        55,
+        0
+      ],
+      [
+        14,
+        0,
+        1
+      ],
+      [
+        13,
+        0,
+        57
+      ],
+      [
+        11,
+        58,
+        0
+      ],
+      [
+        5,
+        59,
+        0
+      ],
+      [
+        11,
+        58,
+        48
+      ],
+      [
+        5,
+        61,
+        44
+      ],
+      [
+        13,
+        1,
+        0
+      ],
+      [
+        11,
+        63,
+        0
+      ],
+      [
+        5,
+        64,
+        0
+      ],
+      [
+        15,
+        0,
+        1
+      ],
+      [
+        11,
+        66,
+        0
+      ],
+      [
+        5,
+        67,
+        0
+      ],
+      [
+        14,
+        0,
+        66
+      ],
+      [
+        11,
+        69,
+        0
+      ],
+      [
+        5,
+        70,
+        0
+      ],
+      [
+        11,
+        69,
+        48
+      ],
+      [
+        5,
+        72,
+        44
+      ],
+      [
+        15,
+        1,
+        0
+      ],
+      [
+        11,
+        74,
+        0
+      ],
+      [
+        5,
+        75,
+        0
+      ],
+      [
+        16,
+        0,
+        1
+      ],
+      [
+        1,
+        0,
+        77
+      ],
+      [
+        16,
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        79
+      ],
+      [
+        17,
+        0,
+        1
+      ],
+      [
+        10,
+        0,
+        81
+      ],
+      [
+        17,
+        1,
+        0
+      ],
+      [
+        18,
+        0,
+        1
+      ],
+      [
+        17,
+        84,
+        0
+      ],
+      [
+        12,
+        0,
+        85
+      ],
+      [
+        17,
+        84,
+        1
+      ],
+      [
+        12,
+        81,
+        87
+      ],
+      [
+        10,
+        86,
+        88
+      ],
+      [
+        18,
+        1,
+        0
+      ],
+      [
+        17,
+        90,
+        0
+      ],
+      [
+        19,
+        0,
+        1
+      ],
+      [
+        18,
+        92,
+        0
+      ],
+      [
+        17,
+        93,
+        0
+      ],
+      [
+        14,
+        0,
+        94
+      ],
+      [
+        18,
+        92,
+        1
+      ],
+      [
+        17,
+        96,
+        0
+      ],
+      [
+        14,
+        85,
+        97
+      ],
+      [
+        12,
+        95,
+        98
+      ],
+      [
+        17,
+        93,
+        1
+      ],
+      [
+        14,
+        81,
+        100
+      ],
+      [
+        17,
+        96,
+        1
+      ],
+      [
+        14,
+        87,
+        102
+      ],
+      [
+        12,
+        101,
+        103
+      ],
+      [
+        10,
+        99,
+        104
+      ],
+      [
+        19,
+        1,
+        0
+      ],
+      [
+        18,
+        106,
+        0
+      ],
+      [
+        17,
+        107,
+        0
+      ],
+      [
+        20,
+        0,
+        1
+      ],
+      [
+        4,
+        0,
+        109
+      ],
+      [
+        20,
+        1,
+        0
+      ],
+      [
+        17,
+        0,
+        111
+      ],
+      [
+        6,
+        0,
+        112
+      ],
+      [
+        17,
+        109,
+        1
+      ],
+      [
+        6,
+        109,
+        114
+      ],
+      [
+        4,
+        113,
+        115
+      ],
+      [
+        17,
+        111,
+        0
+      ],
+      [
+        7,
+        0,
+        117
+      ],
+      [
+        7,
+        112,
+        111
+      ],
+      [
+        6,
+        118,
+        119
+      ],
+      [
+        17,
+        1,
+        109
+      ],
+      [
+        7,
+        109,
+        121
+      ],
+      [
+        7,
+        114,
+        1
+      ],
+      [
+        6,
+        122,
+        123
+      ],
+      [
+        4,
+        120,
+        124
+      ],
+      [
+        11,
+        92,
+        0
+      ],
+      [
+        5,
+        126,
+        0
+      ],
+      [
+        14,
+        0,
+        92
+      ],
+      [
+        11,
+        128,
+        0
+      ],
+      [
+        5,
+        129,
+        0
+      ],
+      [
+        11,
+        128,
+        48
+      ],
+      [
+        5,
+        131,
+        44
+      ],
+      [
+        11,
+        106,
+        0
+      ],
+      [
+        5,
+        133,
+        0
+      ],
+      [
+        21,
+        0,
+        1
+      ],
+      [
+        10,
+        0,
+        135
+      ],
+      [
+        21,
+        1,
+        0
+      ],
+      [
+        22,
+        0,
+        1
+      ],
+      [
+        21,
+        138,
+        0
+      ],
+      [
+        12,
+        0,
+        139
+      ],
+      [
+        21,
+        138,
+        1
+      ],
+      [
+        12,
+        135,
+        141
+      ],
+      [
+        10,
+        140,
+        142
+      ],
+      [
+        22,
+        1,
+        0
+      ],
+      [
+        21,
+        144,
+        0
+      ],
+      [
+        19,
+        0,
+        145
+      ],
+      [
+        14,
+        0,
+        146
+      ],
+      [
+        19,
+        139,
+        137
+      ],
+      [
+        14,
+        139,
+        148
+      ],
+      [
+        12,
+        147,
+        149
+      ],
+      [
+        21,
+        144,
+        1
+      ],
+      [
+        19,
+        135,
+        151
+      ],
+      [
+        14,
+        135,
+        152
+      ],
+      [
+        19,
+        141,
+        1
+      ],
+      [
+        14,
+        141,
+        154
+      ],
+      [
+        12,
+        153,
+        155
+      ],
+      [
+        10,
+        150,
+        156
+      ],
+      [
+        19,
+        145,
+        0
+      ]
+    ],
+    "relations": [
+      {
+        "policy": "R1_IN_FROM_ISP1",
+        "read_fields": [
+          "prefix",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "192.0.2.0/24",
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "400:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 4
+          },
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 7
+          }
+        ]
+      },
+      {
+        "policy": "R1_OUT_TO_R3",
+        "read_fields": [
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "original.communities": [],
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 24
+          }
+        ]
+      },
+      {
+        "policy": "R1_OUT_TO_R3",
+        "read_fields": [
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "original.communities": [
+            "400:100"
+          ],
+          "output.communities": [
+            "400:100"
+          ],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "400:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 43
+          }
+        ]
+      },
+      {
+        "policy": "R1_OUT_TO_ISP1",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "192.168.128.0/24",
+          "original.communities": [],
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 62
+          }
+        ]
+      },
+      {
+        "policy": "R1_OUT_TO_ISP1",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "192.168.129.0/24",
+          "original.communities": [],
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 73
+          }
+        ]
+      },
+      {
+        "policy": "R1_IN_FROM_ISP1",
+        "read_fields": [
+          "prefix",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "198.51.100.0/24",
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "400:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 78
+          },
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 80
+          }
+        ]
+      },
+      {
+        "policy": "R1_OUT_TO_ISP1",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "203.0.113.0/24",
+          "original.communities": [
+            "200:100"
+          ],
+          "output.communities": [
+            "200:100"
+          ],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "200:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 105
+          }
+        ]
+      },
+      {
+        "policy": "R1_OUT_TO_R3",
+        "read_fields": [
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "original.communities": [
+            "200:100"
+          ],
+          "output.communities": [
+            "200:100"
+          ],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "200:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 125
+          }
+        ]
+      },
+      {
+        "policy": "R1_OUT_TO_ISP1",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "203.0.113.0/24",
+          "original.communities": [],
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 132
+          }
+        ]
+      },
+      {
+        "policy": "R1_OUT_TO_ISP1",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "203.0.113.0/24",
+          "original.communities": [
+            "500:200"
+          ],
+          "output.communities": [
+            "500:200"
+          ],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "500:200"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 157
+          }
+        ]
+      }
+    ]
+  },
+  "r2": {
+    "schema": "device-policy-boundary-v1",
+    "device": "r2",
+    "config_sha256": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+    "symbolic_prefixes": true,
+    "symbolic_dispositions": true,
+    "scope": "Device-owned policy transducer; selection/session/path state are outside this artifact",
+    "assumptions": [
+      "Supported IOS actions only",
+      "Original input and preprocessed output supplied separately",
+      "Same local configuration fingerprint",
+      "Rows cover an input projection proved sufficient by the supported policy syntax"
+    ],
+    "reuse_rule": "Changed upstream guards and unread fields may reuse a row; unseen projected input requires evaluation; local config changes create a new boundary",
+    "cells": {
+      "[\"r2\",\"community-list\",\"400100\",[]]": {
+        "device": "r2",
+        "kind": "community-list",
+        "name": "400100",
+        "input": [],
+        "native": false
+      },
+      "[\"r2\",\"route-map\",\"R2_OUT_TO_ISP2\",{\"clause\":10,\"parameter\":\"permit\"}]": {
+        "device": "r2",
+        "kind": "route-map",
+        "name": "R2_OUT_TO_ISP2",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 10,
+          "parameter": "permit"
+        },
+        "native": false
+      },
+      "[\"r2\",\"prefix-list\",\"default_ips\",\"192.0.2.0/24\"]": {
+        "device": "r2",
+        "kind": "prefix-list",
+        "name": "default_ips",
+        "input": "192.0.2.0/24",
+        "native": true
+      },
+      "[\"r2\",\"route-map\",\"R2_OUT_TO_ISP2\",{\"clause\":100,\"parameter\":\"permit\"}]": {
+        "device": "r2",
+        "kind": "route-map",
+        "name": "R2_OUT_TO_ISP2",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 100,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r2\",\"community-list\",\"400100\",[\"400:100\"]]": {
+        "device": "r2",
+        "kind": "community-list",
+        "name": "400100",
+        "input": [
+          "400:100"
+        ],
+        "native": true
+      },
+      "[\"r2\",\"prefix-list\",\"default_ips\",\"192.168.128.0/24\"]": {
+        "device": "r2",
+        "kind": "prefix-list",
+        "name": "default_ips",
+        "input": "192.168.128.0/24",
+        "native": true
+      },
+      "[\"r2\",\"route-map\",\"R2_OUT_TO_R1\",{\"clause\":10,\"parameter\":\"permit\"}]": {
+        "device": "r2",
+        "kind": "route-map",
+        "name": "R2_OUT_TO_R1",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 10,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r2\",\"prefix-list\",\"default_ips\",\"192.168.129.0/24\"]": {
+        "device": "r2",
+        "kind": "prefix-list",
+        "name": "default_ips",
+        "input": "192.168.129.0/24",
+        "native": true
+      },
+      "[\"r2\",\"prefix-list\",\"default_ips\",\"198.51.100.0/24\"]": {
+        "device": "r2",
+        "kind": "prefix-list",
+        "name": "default_ips",
+        "input": "198.51.100.0/24",
+        "native": true
+      },
+      "[\"r2\",\"prefix-list\",\"isp2_network\",\"203.0.113.0/24\"]": {
+        "device": "r2",
+        "kind": "prefix-list",
+        "name": "isp2_network",
+        "input": "203.0.113.0/24",
+        "native": true
+      },
+      "[\"r2\",\"route-map\",\"R2_IN_FROM_ISP2\",{\"clause\":10,\"parameter\":\"permit\"}]": {
+        "device": "r2",
+        "kind": "route-map",
+        "name": "R2_IN_FROM_ISP2",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 10,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r2\",\"route-map\",\"R2_IN_FROM_ISP2\",{\"clause\":100,\"parameter\":\"permit\"}]": {
+        "device": "r2",
+        "kind": "route-map",
+        "name": "R2_IN_FROM_ISP2",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 100,
+          "parameter": "permit"
+        },
+        "native": false
+      }
+    },
+    "guard_keys": [
+      "[\"r2\",\"community-list\",\"400100\",[]]",
+      "[\"r2\",\"route-map\",\"R2_OUT_TO_ISP2\",{\"clause\":10,\"parameter\":\"permit\"}]",
+      "[\"r2\",\"prefix-list\",\"default_ips\",\"192.0.2.0/24\"]",
+      "[\"r2\",\"route-map\",\"R2_OUT_TO_ISP2\",{\"clause\":100,\"parameter\":\"permit\"}]",
+      "[\"r2\",\"community-list\",\"400100\",[\"400:100\"]]",
+      "[\"r2\",\"prefix-list\",\"default_ips\",\"192.168.128.0/24\"]",
+      "[\"r2\",\"route-map\",\"R2_OUT_TO_R1\",{\"clause\":10,\"parameter\":\"permit\"}]",
+      "[\"r2\",\"prefix-list\",\"default_ips\",\"192.168.129.0/24\"]",
+      "[\"r2\",\"prefix-list\",\"default_ips\",\"198.51.100.0/24\"]",
+      "[\"r2\",\"prefix-list\",\"isp2_network\",\"203.0.113.0/24\"]",
+      "[\"r2\",\"route-map\",\"R2_IN_FROM_ISP2\",{\"clause\":10,\"parameter\":\"permit\"}]",
+      "[\"r2\",\"route-map\",\"R2_IN_FROM_ISP2\",{\"clause\":100,\"parameter\":\"permit\"}]"
+    ],
+    "guards": [
+      null,
+      null,
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        1,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        3
+      ],
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        1
+      ],
+      [
+        0,
+        6,
+        0
+      ],
+      [
+        3,
+        0,
+        1
+      ],
+      [
+        2,
+        0,
+        8
+      ],
+      [
+        0,
+        9,
+        0
+      ],
+      [
+        0,
+        9,
+        3
+      ],
+      [
+        2,
+        1,
+        0
+      ],
+      [
+        0,
+        12,
+        0
+      ],
+      [
+        4,
+        0,
+        1
+      ],
+      [
+        1,
+        0,
+        14
+      ],
+      [
+        4,
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        16
+      ],
+      [
+        3,
+        0,
+        16
+      ],
+      [
+        2,
+        0,
+        18
+      ],
+      [
+        3,
+        14,
+        1
+      ],
+      [
+        2,
+        14,
+        20
+      ],
+      [
+        1,
+        19,
+        21
+      ],
+      [
+        2,
+        16,
+        0
+      ],
+      [
+        5,
+        0,
+        1
+      ],
+      [
+        0,
+        24,
+        0
+      ],
+      [
+        3,
+        0,
+        24
+      ],
+      [
+        0,
+        26,
+        0
+      ],
+      [
+        0,
+        26,
+        3
+      ],
+      [
+        5,
+        1,
+        0
+      ],
+      [
+        0,
+        29,
+        0
+      ],
+      [
+        6,
+        0,
+        1
+      ],
+      [
+        7,
+        0,
+        1
+      ],
+      [
+        0,
+        32,
+        0
+      ],
+      [
+        3,
+        0,
+        32
+      ],
+      [
+        0,
+        34,
+        0
+      ],
+      [
+        0,
+        34,
+        3
+      ],
+      [
+        7,
+        1,
+        0
+      ],
+      [
+        0,
+        37,
+        0
+      ],
+      [
+        8,
+        0,
+        1
+      ],
+      [
+        0,
+        39,
+        0
+      ],
+      [
+        3,
+        0,
+        39
+      ],
+      [
+        0,
+        41,
+        0
+      ],
+      [
+        0,
+        41,
+        3
+      ],
+      [
+        8,
+        1,
+        0
+      ],
+      [
+        0,
+        44,
+        0
+      ],
+      [
+        4,
+        39,
+        0
+      ],
+      [
+        3,
+        0,
+        46
+      ],
+      [
+        4,
+        39,
+        1
+      ],
+      [
+        3,
+        14,
+        48
+      ],
+      [
+        1,
+        47,
+        49
+      ],
+      [
+        4,
+        44,
+        0
+      ],
+      [
+        9,
+        0,
+        1
+      ],
+      [
+        10,
+        0,
+        1
+      ],
+      [
+        9,
+        0,
+        53
+      ],
+      [
+        9,
+        1,
+        0
+      ],
+      [
+        11,
+        0,
+        1
+      ],
+      [
+        9,
+        56,
+        0
+      ]
+    ],
+    "relations": [
+      {
+        "policy": "R2_OUT_TO_ISP2",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "192.0.2.0/24",
+          "original.communities": [],
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 11
+          }
+        ]
+      },
+      {
+        "policy": "R2_OUT_TO_ISP2",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "192.0.2.0/24",
+          "original.communities": [
+            "400:100"
+          ],
+          "output.communities": [
+            "400:100"
+          ],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "400:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 22
+          }
+        ]
+      },
+      {
+        "policy": "R2_OUT_TO_ISP2",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "192.168.128.0/24",
+          "original.communities": [],
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 28
+          }
+        ]
+      },
+      {
+        "policy": "R2_OUT_TO_R1",
+        "read_fields": [
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "200:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 31
+          }
+        ]
+      },
+      {
+        "policy": "R2_OUT_TO_ISP2",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "192.168.129.0/24",
+          "original.communities": [],
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 36
+          }
+        ]
+      },
+      {
+        "policy": "R2_OUT_TO_ISP2",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "198.51.100.0/24",
+          "original.communities": [],
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 43
+          }
+        ]
+      },
+      {
+        "policy": "R2_OUT_TO_ISP2",
+        "read_fields": [
+          "prefix",
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "198.51.100.0/24",
+          "original.communities": [
+            "400:100"
+          ],
+          "output.communities": [
+            "400:100"
+          ],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "400:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 50
+          }
+        ]
+      },
+      {
+        "policy": "R2_IN_FROM_ISP2",
+        "read_fields": [
+          "prefix",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "203.0.113.0/24",
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "500:200"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 54
+          },
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 57
+          }
+        ]
+      }
+    ]
+  },
+  "r3": {
+    "schema": "device-policy-boundary-v1",
+    "device": "r3",
+    "config_sha256": "684495fc9439ac437b592a7f39e65e3c17cf1b02e60e5c057af30dbb7c773522",
+    "symbolic_prefixes": true,
+    "symbolic_dispositions": true,
+    "scope": "Device-owned policy transducer; selection/session/path state are outside this artifact",
+    "assumptions": [
+      "Supported IOS actions only",
+      "Original input and preprocessed output supplied separately",
+      "Same local configuration fingerprint",
+      "Rows cover an input projection proved sufficient by the supported policy syntax"
+    ],
+    "reuse_rule": "Changed upstream guards and unread fields may reuse a row; unseen projected input requires evaluation; local config changes create a new boundary",
+    "cells": {
+      "[\"r3\",\"community-list\",\"400100\",[]]": {
+        "device": "r3",
+        "kind": "community-list",
+        "name": "400100",
+        "input": [],
+        "native": false
+      },
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_R2\",{\"clause\":10,\"parameter\":\"permit\"}]": {
+        "device": "r3",
+        "kind": "route-map",
+        "name": "R3_IN_FROM_R2",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 10,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r3\",\"community-list\",\"500200\",[]]": {
+        "device": "r3",
+        "kind": "community-list",
+        "name": "500200",
+        "input": [],
+        "native": false
+      },
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_R2\",{\"clause\":20,\"parameter\":\"permit\"}]": {
+        "device": "r3",
+        "kind": "route-map",
+        "name": "R3_IN_FROM_R2",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 20,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_R2\",{\"clause\":100,\"parameter\":\"permit\"}]": {
+        "device": "r3",
+        "kind": "route-map",
+        "name": "R3_IN_FROM_R2",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 100,
+          "parameter": "permit"
+        },
+        "native": false
+      },
+      "[\"r3\",\"community-list\",\"400100\",[\"400:100\"]]": {
+        "device": "r3",
+        "kind": "community-list",
+        "name": "400100",
+        "input": [
+          "400:100"
+        ],
+        "native": false
+      },
+      "[\"r3\",\"community-list\",\"500200\",[\"400:100\"]]": {
+        "device": "r3",
+        "kind": "community-list",
+        "name": "500200",
+        "input": [
+          "400:100"
+        ],
+        "native": false
+      },
+      "[\"r3\",\"prefix-list\",\"private_ips\",\"192.168.128.0/24\"]": {
+        "device": "r3",
+        "kind": "prefix-list",
+        "name": "private_ips",
+        "input": "192.168.128.0/24",
+        "native": true
+      },
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_Customer\",{\"clause\":10,\"parameter\":\"permit\"}]": {
+        "device": "r3",
+        "kind": "route-map",
+        "name": "R3_IN_FROM_Customer",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 10,
+          "parameter": "permit"
+        },
+        "native": false
+      },
+      "[\"r3\",\"prefix-list\",\"default_ips\",\"192.168.128.0/24\"]": {
+        "device": "r3",
+        "kind": "prefix-list",
+        "name": "default_ips",
+        "input": "192.168.128.0/24",
+        "native": true
+      },
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_Customer\",{\"clause\":100,\"parameter\":\"permit\"}]": {
+        "device": "r3",
+        "kind": "route-map",
+        "name": "R3_IN_FROM_Customer",
+        "input_kind": "implementation-parameter",
+        "input": {
+          "clause": 100,
+          "parameter": "permit"
+        },
+        "native": true
+      },
+      "[\"r3\",\"prefix-list\",\"private_ips\",\"192.168.129.0/24\"]": {
+        "device": "r3",
+        "kind": "prefix-list",
+        "name": "private_ips",
+        "input": "192.168.129.0/24",
+        "native": false
+      },
+      "[\"r3\",\"prefix-list\",\"default_ips\",\"192.168.129.0/24\"]": {
+        "device": "r3",
+        "kind": "prefix-list",
+        "name": "default_ips",
+        "input": "192.168.129.0/24",
+        "native": true
+      },
+      "[\"r3\",\"community-list\",\"400100\",[\"500:200\"]]": {
+        "device": "r3",
+        "kind": "community-list",
+        "name": "400100",
+        "input": [
+          "500:200"
+        ],
+        "native": false
+      },
+      "[\"r3\",\"community-list\",\"500200\",[\"500:200\"]]": {
+        "device": "r3",
+        "kind": "community-list",
+        "name": "500200",
+        "input": [
+          "500:200"
+        ],
+        "native": true
+      }
+    },
+    "guard_keys": [
+      "[\"r3\",\"community-list\",\"400100\",[]]",
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_R2\",{\"clause\":10,\"parameter\":\"permit\"}]",
+      "[\"r3\",\"community-list\",\"500200\",[]]",
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_R2\",{\"clause\":20,\"parameter\":\"permit\"}]",
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_R2\",{\"clause\":100,\"parameter\":\"permit\"}]",
+      "[\"r3\",\"community-list\",\"400100\",[\"400:100\"]]",
+      "[\"r3\",\"community-list\",\"500200\",[\"400:100\"]]",
+      "[\"r3\",\"prefix-list\",\"private_ips\",\"192.168.128.0/24\"]",
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_Customer\",{\"clause\":10,\"parameter\":\"permit\"}]",
+      "[\"r3\",\"prefix-list\",\"default_ips\",\"192.168.128.0/24\"]",
+      "[\"r3\",\"route-map\",\"R3_IN_FROM_Customer\",{\"clause\":100,\"parameter\":\"permit\"}]",
+      "[\"r3\",\"prefix-list\",\"private_ips\",\"192.168.129.0/24\"]",
+      "[\"r3\",\"prefix-list\",\"default_ips\",\"192.168.129.0/24\"]",
+      "[\"r3\",\"community-list\",\"400100\",[\"500:200\"]]",
+      "[\"r3\",\"community-list\",\"500200\",[\"500:200\"]]"
+    ],
+    "guards": [
+      null,
+      null,
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        1,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        3
+      ],
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        2,
+        0,
+        1
+      ],
+      [
+        0,
+        6,
+        0
+      ],
+      [
+        3,
+        0,
+        1
+      ],
+      [
+        2,
+        0,
+        8
+      ],
+      [
+        0,
+        9,
+        0
+      ],
+      [
+        2,
+        1,
+        0
+      ],
+      [
+        0,
+        11,
+        0
+      ],
+      [
+        4,
+        0,
+        1
+      ],
+      [
+        2,
+        13,
+        0
+      ],
+      [
+        0,
+        14,
+        0
+      ],
+      [
+        0,
+        14,
+        3
+      ],
+      [
+        5,
+        0,
+        1
+      ],
+      [
+        1,
+        0,
+        17
+      ],
+      [
+        5,
+        1,
+        0
+      ],
+      [
+        6,
+        0,
+        1
+      ],
+      [
+        5,
+        20,
+        0
+      ],
+      [
+        3,
+        0,
+        21
+      ],
+      [
+        6,
+        1,
+        0
+      ],
+      [
+        5,
+        23,
+        0
+      ],
+      [
+        4,
+        0,
+        24
+      ],
+      [
+        5,
+        23,
+        1
+      ],
+      [
+        4,
+        17,
+        26
+      ],
+      [
+        1,
+        25,
+        27
+      ],
+      [
+        7,
+        0,
+        1
+      ],
+      [
+        8,
+        0,
+        1
+      ],
+      [
+        7,
+        0,
+        30
+      ],
+      [
+        7,
+        1,
+        0
+      ],
+      [
+        9,
+        0,
+        1
+      ],
+      [
+        7,
+        33,
+        0
+      ],
+      [
+        10,
+        0,
+        1
+      ],
+      [
+        9,
+        0,
+        35
+      ],
+      [
+        7,
+        36,
+        0
+      ],
+      [
+        7,
+        36,
+        30
+      ],
+      [
+        9,
+        1,
+        0
+      ],
+      [
+        7,
+        39,
+        0
+      ],
+      [
+        11,
+        0,
+        1
+      ],
+      [
+        8,
+        0,
+        41
+      ],
+      [
+        11,
+        1,
+        0
+      ],
+      [
+        12,
+        0,
+        1
+      ],
+      [
+        11,
+        44,
+        0
+      ],
+      [
+        10,
+        0,
+        45
+      ],
+      [
+        11,
+        44,
+        1
+      ],
+      [
+        10,
+        41,
+        47
+      ],
+      [
+        8,
+        46,
+        48
+      ],
+      [
+        12,
+        1,
+        0
+      ],
+      [
+        11,
+        50,
+        0
+      ],
+      [
+        13,
+        0,
+        1
+      ],
+      [
+        1,
+        0,
+        52
+      ],
+      [
+        13,
+        1,
+        0
+      ],
+      [
+        14,
+        0,
+        1
+      ],
+      [
+        13,
+        55,
+        0
+      ],
+      [
+        3,
+        0,
+        56
+      ],
+      [
+        14,
+        1,
+        0
+      ],
+      [
+        13,
+        58,
+        0
+      ],
+      [
+        4,
+        0,
+        59
+      ],
+      [
+        13,
+        58,
+        1
+      ],
+      [
+        4,
+        52,
+        61
+      ],
+      [
+        1,
+        60,
+        62
+      ]
+    ],
+    "relations": [
+      {
+        "policy": "R3_IN_FROM_R2",
+        "read_fields": [
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "original.communities": [],
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 16
+          },
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": [
+                200
+              ]
+            },
+            "guard": 10
+          }
+        ]
+      },
+      {
+        "policy": "R3_IN_FROM_R2",
+        "read_fields": [
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "original.communities": [
+            "400:100"
+          ],
+          "output.communities": [
+            "400:100"
+          ],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "400:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 28
+          },
+          {
+            "attributes": {
+              "communities": [
+                "400:100"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": [
+                200
+              ]
+            },
+            "guard": 22
+          }
+        ]
+      },
+      {
+        "policy": "R3_IN_FROM_Customer",
+        "read_fields": [
+          "prefix",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "192.168.128.0/24",
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 38
+          }
+        ]
+      },
+      {
+        "policy": "R3_IN_FROM_Customer",
+        "read_fields": [
+          "prefix",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "prefix": "192.168.129.0/24",
+          "output.communities": [],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 49
+          }
+        ]
+      },
+      {
+        "policy": "R3_IN_FROM_R2",
+        "read_fields": [
+          "original.communities",
+          "output.communities",
+          "output.local_preference",
+          "output.metric",
+          "output.prepend"
+        ],
+        "input_projection": {
+          "original.communities": [
+            "500:200"
+          ],
+          "output.communities": [
+            "500:200"
+          ],
+          "output.local_preference": 100,
+          "output.metric": 0,
+          "output.prepend": []
+        },
+        "accepted": [
+          {
+            "attributes": {
+              "communities": [
+                "500:200"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": []
+            },
+            "guard": 63
+          },
+          {
+            "attributes": {
+              "communities": [
+                "500:200"
+              ],
+              "local_preference": 100,
+              "metric": 0,
+              "prepend": [
+                200
+              ]
+            },
+            "guard": 57
+          }
+        ]
+      }
+    ]
+  }
+}

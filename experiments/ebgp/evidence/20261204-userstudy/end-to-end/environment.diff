@@ -1,0 +1,47 @@
+--- environment-before/customer.cfg
++++ environment-after/customer.cfg
+@@ -103,8 +103,12 @@
+ !
+ !
+ !
+-ip route 192.168.128.0 255.255.255.0 Null0
+-ip route 192.168.129.0 255.255.255.0 Null0
++interface Loopback1
++ ip address 192.168.128.1 255.255.255.0
++!
++interface Loopback2
++ ip address 192.168.129.1 255.255.255.0
++!
+ !
+ !
+ !
+--- environment-before/isp1.cfg
++++ environment-after/isp1.cfg
+@@ -103,8 +103,12 @@
+ !
+ !
+ !
+-ip route 192.0.2.0    255.255.255.0 Null0
+-ip route 198.51.100.0 255.255.255.0 Null0
++interface Loopback1
++ ip address 192.0.2.1 255.255.255.0
++!
++interface Loopback2
++ ip address 198.51.100.1 255.255.255.0
++!
+ !
+ !
+ !
+--- environment-before/isp2.cfg
++++ environment-after/isp2.cfg
+@@ -98,7 +98,9 @@
+ !
+ !
+ !
+-ip route 203.0.113.0 255.255.255.0 Null0
++interface Loopback1
++ ip address 203.0.113.1 255.255.255.0
++!
+ !
+ !
+ !

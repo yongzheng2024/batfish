@@ -6,6 +6,7 @@ This abstraction supports length comparison and ASN membership only. New path-re
 policies must extend the interface or reject the input, not silently drop information.
 """
 from dataclasses import dataclass
+from predicate_flow import require
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,9 @@ class Paths:
         assert len(old.slots) == len(new.slots)
         slots = []
         for left, right in zip(old.slots, new.slots):
+            require(all(a == b or self.guards.combine('and', ga, gb) == 0
+                        for a, ga in left for b, gb in right),
+                    'Concurrent distinct AS paths in one projected route shape require a set-valued path boundary')
             merged = dict(left)
             for asn, guard in right:
                 merged[asn] = self.guards.combine('or', merged.get(asn, 0), guard)

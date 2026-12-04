@@ -46,7 +46,7 @@ def exercise(name, base, spec, root, runtime, cp):
         destination = root/stage
         write_configs(destination/'configs', configs)
         old_modules = dict(store.modules)
-        old_counts = {key: module.evaluations for key, module in old_modules.items()}
+        old_counts = {id(module): module.evaluations for module in old_modules.values()}
         started = time.monotonic()
         warm = MessageFlow(configs, boundary_store=store).propagate()
         warm_seconds = time.monotonic()-started
@@ -61,8 +61,8 @@ def exercise(name, base, spec, root, runtime, cp):
         artifact = warm.boundaries['n001'].artifact()
         write_json(destination/'n001-boundary.json', artifact)
         snapshots[stage] = artifact
-        reused = [node for node, boundary in warm.boundaries.items() if (node, boundary.fingerprint) in old_modules]
-        new_evaluations = {node: boundary.evaluations-old_counts.get((node, boundary.fingerprint), 0)
+        reused = [node for node, boundary in warm.boundaries.items() if id(boundary) in old_counts]
+        new_evaluations = {node: boundary.evaluations-old_counts.get(id(boundary), 0)
                            for node, boundary in warm.boundaries.items()}
         concrete = warm.concrete()
         if baseline_selected is None: baseline_selected = concrete

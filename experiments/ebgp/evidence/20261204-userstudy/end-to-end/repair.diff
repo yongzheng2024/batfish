@@ -1,0 +1,28 @@
+--- repair-before/r1.cfg
++++ repair-after/r1.cfg
+@@ -139,7 +139,7 @@
+ route-map R1_IN_FROM_ISP1 deny 100
+ !
+ !
+-route-map R1_OUT_TO_ISP1 permit 10
++route-map R1_OUT_TO_ISP1 deny 10
+  match community 200100
+ !
+ route-map R1_OUT_TO_ISP1 deny 20
+--- repair-before/r3.cfg
++++ repair-after/r3.cfg
+@@ -114,11 +114,13 @@
+ !
+ ip community-list 400100 permit 400:101
+ !
++ip community-list 500200 permit 400:100
+ ip community-list 500200 permit 500:200
+ !
+ !
+ !
+-ip prefix-list default_ips seq 5 permit 0.0.0.0/0 le 32
++ip prefix-list default_ips seq 5 deny 192.168.129.0/24
++ip prefix-list default_ips seq 10 permit 0.0.0.0/0 le 32
+ !
+ ip prefix-list private_ips seq 5 permit 192.168.128.0/24 ge 24 le 32
+ !

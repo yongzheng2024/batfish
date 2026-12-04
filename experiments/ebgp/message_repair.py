@@ -8,7 +8,7 @@ implementation conflicts are retained as nogoods. No global intent formula is bu
 from collections import defaultdict
 
 from message_guards import WorkLimit
-from predicate_flow import local_literal_conflict
+from object_implementation import conflict as local_conflict, object_id
 
 
 def negotiate(flow, rows, budget=20000):
@@ -36,7 +36,7 @@ def negotiate(flow, rows, budget=20000):
                         intents=identifiers, stats=stats)
         if guard == 1: continue
         support = guards.support(guard)
-        objects = {(flow.cells[k]['device'], flow.cells[k]['name']) for k in support}
+        objects = {object_id(flow.cells[k]) for k in support}
         obligations.append(dict(guard=guard, intents=identifiers, support=support, objects=objects))
 
     # Connected components through shared OBJECTS, not just shared Boolean cells.
@@ -57,18 +57,18 @@ def negotiate(flow, rows, budget=20000):
     def allowed(decisions, key):
         tick()
         cell = flow.cells[key]
-        obj = cell['device'], cell['name']
+        obj = object_id(cell)
         for conflict in nogoods[obj]:
             if all(decisions.get(k) == v for k, v in conflict):
                 stats['nogood_hits'] += 1
                 return False
         stats['local_checks'] += 1
-        conflict = local_literal_conflict(flow, decisions, obj)
+        conflict = local_conflict(flow, decisions, obj)
         if conflict is None: return True
         core = frozenset([(conflict['positive_cell'], True)] + [(k, False) for k in conflict['negative_cells']])
         if core not in nogoods[obj]:
             nogoods[obj].append(core); stats['learned_conflicts'] += 1
-            event('local_implementation_conflict', object=[cell['device'], cell['name']],
+            event('local_implementation_conflict', object=list(obj),
                   requirements=sorted(core))
         return False
 

@@ -1,0 +1,749 @@
+{
+  "status": "EXHAUSTED_FINITE_CHOICES",
+  "stats": {
+    "work": 445,
+    "components": 2,
+    "decisions_tried": 147,
+    "backtracks": 78,
+    "local_checks": 147,
+    "learned_conflicts": 0,
+    "nogood_hits": 0
+  },
+  "events": [
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-04"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-04"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-04"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-04"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-06"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-05"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-04"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-01"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-01"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-01"
+      ]
+    }
+  ],
+  "intents": [
+    "property-01",
+    "property-04",
+    "property-05",
+    "property-06",
+    "property-07",
+    "ecmp-r3-isp2"
+  ],
+  "reason": "Witness alternatives exhausted in this fixed simulation and literal implementation language",
+  "pairwise_contradictions": [
+    [
+      "property-07",
+      "ecmp-r3-isp2"
+    ]
+  ]
+}

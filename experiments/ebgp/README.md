@@ -8,6 +8,8 @@
 
 [设备边界复用](DEVICE_BOUNDARY.md) 已开始验证更换上游时的局部关系复用、按需扩充和版本失效；policy 语义复用不代表网络保证或全网增量计算已经实现。
 
+原始 IOS 案例的新入口：[userstudy_task1 端到端实验](USERSTUDY_TASK1.md)，运行 `userstudy.py`。该入口保留 ECMP，支持 connected 起源、prefix-list 与受限 route-map disposition 修复，并以 native 数据平面 traces 验收；下述早期八个合成案例仍作为历史对照。
+
 ## 范围和输入
 
 六设备案例借鉴 `user-study` 的拓扑、community producer/consumer、共享过滤与选路问题，重新规范化为直接相连的 eBGP、IPv4、default VRF、单路径。原文件哈希保存在 `baseline.json`；这些案例不是原 user-study 的逐字复制。

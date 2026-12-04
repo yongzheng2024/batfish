@@ -1,0 +1,1469 @@
+{
+  "task1-message-regression/diamond-lp-p512/result/baseline/snapshot.json": {
+    "snapshot_sha256": "b8fdd37d827a34a604a0487bff3a655e0f675c1907345e357c024d42a1dc4b6e",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "fb86f437c51c527a2b418537fbd2092e99ce3e3933e5ab3f0f3215253e5f369d",
+        "n001.cfg": "5dc58a7a7cf2d7c9a52a60cb27e9e22bc8c9e25d7edb3bd5df067791172b53ee",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.628245671000059,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/diamond-lp-p512/result/validation/snapshot.json": {
+    "snapshot_sha256": "d2e94379e492c7e9221cb645a9a75e2accf61de4951311ff457d39021c2db307",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "fb86f437c51c527a2b418537fbd2092e99ce3e3933e5ab3f0f3215253e5f369d",
+        "n001.cfg": "5516a78102f120cb90da89a48bc24bbf06418dad00a9c84c17f7727a342e7539",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.675161055999979,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/diamond-med/result/baseline/snapshot.json": {
+    "snapshot_sha256": "568b68e2f57ae43e4aae790995476d1b9eb36c58db66dde0ab3285897fa6830c",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "bb0b87ab6ee78254eebf79e4a7f62e6df5c515c1200dc1735a0ee75a7a45970b",
+        "n001.cfg": "3d63fed29f115f611bbc8cfbed6d72d0c6f03874ea972d72b92c762c731ea31a",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.171296160000111,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/diamond-med/result/validation/snapshot.json": {
+    "snapshot_sha256": "9fa39fdc37266c3cb7b7f609d2cbd9faa6f42de2c136f193a5b69512b815d843",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "bb0b87ab6ee78254eebf79e4a7f62e6df5c515c1200dc1735a0ee75a7a45970b",
+        "n001.cfg": "59f031faf9ddbee44428608a1ef5fb8a6595ca7781dbb481a71cb75f76a6a3ed",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.272331335999752,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/export-generated-community-without-send/result/baseline/snapshot.json": {
+    "snapshot_sha256": "197c616cc0c75d841f20903400f794b5b657f5fca1679585fce1c2fa9dbc388d",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "bb0b87ab6ee78254eebf79e4a7f62e6df5c515c1200dc1735a0ee75a7a45970b",
+        "n001.cfg": "d3c39f8d4fdb5743f4f8f1a9828d5e6c83a6e1fbedc40706f56ef26f0d127317",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.329799378000189,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/export-generated-community-without-send/result/validation/snapshot.json": {
+    "snapshot_sha256": "abcd630fa9d40ed79a70c159f51badbec51f20c7699d4c44ef5d9318a7fcaba6",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "bb0b87ab6ee78254eebf79e4a7f62e6df5c515c1200dc1735a0ee75a7a45970b",
+        "n001.cfg": "7dd3a3a98ec8ead34a96bc65de5dec461bc68fd1f65767988e62946b4cc224c9",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.135718838999765,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/greedy-trap/result/baseline/snapshot.json": {
+    "snapshot_sha256": "fb0310131a2e36eb419ce351e92fc8486bd8b01cee5fa2c259db3d1029b4d9a8",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "b9fa626b57aec890459f3f46895e168483293e2bcdfad481720ae75f42f0b174",
+        "n001.cfg": "805ec27bcb46df147af0231a046d8693fcec840900a5853290ca3171ea684513",
+        "n002.cfg": "0fe025b6aa84eaef9f6ba827e4f8a85782aa721de0841fed6485f8e25bff1581",
+        "n003.cfg": "b3de54a8e86bfc69b67316db266a89b0104c2d8694e0e8e14aa9a60010c0412c"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 2.9797971830003007,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/greedy-trap/result/validation/snapshot.json": {
+    "snapshot_sha256": "e852ae258089c69026eeb70a4c633e363a6e33378f5e5ed54e1af5b9629cd075",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "b9fa626b57aec890459f3f46895e168483293e2bcdfad481720ae75f42f0b174",
+        "n001.cfg": "284d01b1ddac6afbf79ba6daf1ee3e46e2e944f6216fc4d3629c9a6710389efa",
+        "n002.cfg": "50db49445ed6946f93b37d7e9d7243863b7970076790e38594ae6030437a33d4",
+        "n003.cfg": "b3de54a8e86bfc69b67316db266a89b0104c2d8694e0e8e14aa9a60010c0412c"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.0769784990002336,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/late-better-path/result/baseline/snapshot.json": {
+    "snapshot_sha256": "b2eb0f41b3c6a191f7022d9362491fb256268188a06e97399d2c018e2ccfb81e",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "5bcdd85d72a570002c48b669cca816fb384ea011f648cc6a1f2e7843e8dd139d",
+        "n002.cfg": "5e1828e92ad4802870807bd11a6270de16faf0e288508a13234134b90cc093fd",
+        "n003.cfg": "0dc92cf2928990f5acec9424e5a6a283a1dd1e7f0bb609fd02b152b1b2719360",
+        "n004.cfg": "5fa2af6ea61a73ac53dd4ac46d9f5307d287730014093a2d3185d73aa4f8b9ed",
+        "n005.cfg": "7d07a454ffba55d8321b2a847e2dc2ba2acffe6a7774cfffb788ae8af5454adc"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.3748668520001956,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/late-better-path/result/validation/snapshot.json": {
+    "snapshot_sha256": "f78d7366ce9b13e369a1c8add2f5cefeb97fc108314224d0a84fea14de703df9",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "5bcdd85d72a570002c48b669cca816fb384ea011f648cc6a1f2e7843e8dd139d",
+        "n002.cfg": "5e1828e92ad4802870807bd11a6270de16faf0e288508a13234134b90cc093fd",
+        "n003.cfg": "0dc92cf2928990f5acec9424e5a6a283a1dd1e7f0bb609fd02b152b1b2719360",
+        "n004.cfg": "5fa2af6ea61a73ac53dd4ac46d9f5307d287730014093a2d3185d73aa4f8b9ed",
+        "n005.cfg": "97a2b9abd767a5a042d09e1f06648244e66e1a44ecb32d35875f865ec457cbb6"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.3716055439999764,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/length-before-router-id/native/snapshot.json": {
+    "snapshot_sha256": "526aab803bad3a90b061cbbea47924919460b78c9a41c1bbe2ad3daa92589350",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "bf8940435977ccbab2873696a65eecfa18a0e8d9a15d71478174fcc66f6d2039",
+        "n001.cfg": "5bcdd85d72a570002c48b669cca816fb384ea011f648cc6a1f2e7843e8dd139d",
+        "n002.cfg": "5e1828e92ad4802870807bd11a6270de16faf0e288508a13234134b90cc093fd",
+        "n003.cfg": "0dc92cf2928990f5acec9424e5a6a283a1dd1e7f0bb609fd02b152b1b2719360",
+        "n004.cfg": "5fa2af6ea61a73ac53dd4ac46d9f5307d287730014093a2d3185d73aa4f8b9ed",
+        "n005.cfg": "9383db83800af1911a4440dfdab1bcd3e44905ba5bce6bea9e3100b186a5dbab"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 6.019717741000022,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/literal-gap/result/baseline/snapshot.json": {
+    "snapshot_sha256": "342aefae1fcd19116ed05f253d534cd482347d31256a9e21f20cf471193aec16",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "b9fa626b57aec890459f3f46895e168483293e2bcdfad481720ae75f42f0b174",
+        "n001.cfg": "805ec27bcb46df147af0231a046d8693fcec840900a5853290ca3171ea684513",
+        "n002.cfg": "20ddd4cb98f3c9ad3b0303b44e04822ab5ec31f0530e6304d3b9b9c77ac608f3"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.8245229559997824,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/old-tree-p128/result/baseline/snapshot.json": {
+    "snapshot_sha256": "900a70a3d135dc0b4c066168f55a65290d2a4d8319d3a0800ee845dcfcffbdbe",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "34d9826f188ce4c0dd17cf8b6d630d743a5fb066e9117215b76d0e1074a59362",
+        "n001.cfg": "bd73fb3a138e36b44f0af85344f822bf6cd165524c535a98efc7f3e51914735e",
+        "n002.cfg": "543617257c53095844992c7901c8de7831d69309f012bf57efeff7d882bb74e0",
+        "n003.cfg": "93515d087c05f66566bdb168a59513a043c607771e57d322081660629e846a7c",
+        "n004.cfg": "9bad15a0cc4635b0cd078ce1d431dda0f018b0b1a05eeb3fe7fe6451fb05fc93",
+        "n005.cfg": "1584057ef82f130a0b1d52caad65eb7c085a8c894015b77b7b010d21e984b74e",
+        "n006.cfg": "5294a0e7b2cffc9cef36fc7459f02d1e6e5c87f4e8818650c8a6dcf580bd8fd1",
+        "n007.cfg": "2eb0a23a9420ce033b473e6391b1ef10d480b3c1138dc7b480e0de9b5b43e65e",
+        "n008.cfg": "cc2aa5a531352f1bbe2861e129c749b073589d6798cfd94eff3fb2d4939920c6",
+        "n009.cfg": "0445b6b75c1f7aab75cc981c07593ae46c1095242960007114f5b3badf1828f4",
+        "n010.cfg": "c0ae79c090516c9cac93b96a48b7983af21c61bd8ee68346fa7586c20faf3d60",
+        "n011.cfg": "e5ff34dd1240b496eefaf123047225139ffa098b632d81cb1aecc625794e9c36",
+        "n012.cfg": "258207c984eec1399367dcf98a8c861c67e92663c8b5a8beadab7240ecd091f0"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 6.178062011000293,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/old-tree-p128/result/validation/snapshot.json": {
+    "snapshot_sha256": "3ff8016f14dbb76473f558be4f29da334268977a35cfcfcfdbb18f9cf30901d3",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "34d9826f188ce4c0dd17cf8b6d630d743a5fb066e9117215b76d0e1074a59362",
+        "n001.cfg": "83cbbff4305ecee67955bc989cc01e4e7db847191b1ba58c0e41dbdcf8191648",
+        "n002.cfg": "067a612568818288f0b7d03a9709d40cb99f54f439da597daf5d06e8b6f3cc69",
+        "n003.cfg": "346b9cc76d190244df60105015a612adc36a8603b7ad772f55b450362e818a49",
+        "n004.cfg": "c2921a493cb4b9a93485d7aa3e06913e56e5508d11dba1c7d7e089ff8d362411",
+        "n005.cfg": "1584057ef82f130a0b1d52caad65eb7c085a8c894015b77b7b010d21e984b74e",
+        "n006.cfg": "5294a0e7b2cffc9cef36fc7459f02d1e6e5c87f4e8818650c8a6dcf580bd8fd1",
+        "n007.cfg": "2eb0a23a9420ce033b473e6391b1ef10d480b3c1138dc7b480e0de9b5b43e65e",
+        "n008.cfg": "cc2aa5a531352f1bbe2861e129c749b073589d6798cfd94eff3fb2d4939920c6",
+        "n009.cfg": "0445b6b75c1f7aab75cc981c07593ae46c1095242960007114f5b3badf1828f4",
+        "n010.cfg": "c0ae79c090516c9cac93b96a48b7983af21c61bd8ee68346fa7586c20faf3d60",
+        "n011.cfg": "e5ff34dd1240b496eefaf123047225139ffa098b632d81cb1aecc625794e9c36",
+        "n012.cfg": "258207c984eec1399367dcf98a8c861c67e92663c8b5a8beadab7240ecd091f0"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.7436629420003555,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/overwrite-branches-d32/result/baseline/snapshot.json": {
+    "snapshot_sha256": "cb01c2fb52739f421319f7715964f3c7453a02c43415fc1208c45b5da87de309",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "12147d55c804907838eb9ba11bd96286c869c52958717f80422a6d1ca7d38f82",
+        "n001.cfg": "ec3487e87d00153eb7a98701153293e1b02b5954e7329cc31ae4fb4fe9eef850",
+        "n002.cfg": "d5762315a521090731b269338aeb9c031608f49ff6a3ecb132c23bee383a36d7",
+        "n003.cfg": "7bb62210cb126bb270c4d4455cf20e9c8bcd1cc7f859050cfcf83bfd7e1c1bc7",
+        "n004.cfg": "c20d6219248ec7d9138f100582a0a85955cd5b586b64d04570c579769d4c44fa",
+        "n005.cfg": "1c4953ac9b7bee20ce7bccd88cf693ec59648db50c8cf0aec384dfa14afd1923",
+        "n006.cfg": "a2b640c02c8946a3fb69b984af7241f3096f053eb43cfb1b9429b23f89b3b16a",
+        "n007.cfg": "77fdc8f9920513c5620da22448640ddb2f31f966c3b6c2024a217d34118fe9e0",
+        "n008.cfg": "7f1b542d95c50db9f5b646574c598873e09f9830356c8ac9e5db698668cdb2cf",
+        "n009.cfg": "e241408ad46036e63406b0e0e7fb66a94426818fb1799d7fada3f639091e2a6f",
+        "n010.cfg": "3dca09c30d79e6d98f86c79eab7785ab1e5bac47d3f364b69e81448be4804df6",
+        "n011.cfg": "22eba1d7e78c9e9712e7ba96ddf27fdf26d332c40fec96513f34236cb767802b",
+        "n012.cfg": "a51e66723e1f771af90992bc751a0781d2986e832d1351c78a8667b96b82159a",
+        "n013.cfg": "12c14a36e903d5354ae519bb5c4617f49a57b3ba2afa6865a10e4cce6c10290d",
+        "n014.cfg": "89c5f360029e775a32b1ea30d42785220c8d0c24048c9767f748bb5cd00d4883",
+        "n015.cfg": "d7e5af91b3febb85e29395aed7197fc608ffc08b47fd30beb859817b869627be",
+        "n016.cfg": "7a0fe68c2dd99cd79f133f96577c42ef293039a07d8a378ba594d8944a881011",
+        "n017.cfg": "fd0f339412be1d13512acc7fb976db2c37c31a5965f1e85c3a9fb23db5ae3b29",
+        "n018.cfg": "92ca3bc8a39d45872e7bca5dd4b3cbe3497dbcdb1cbfd2b432675dbf2cffc0e5",
+        "n019.cfg": "70776784d3d845fce4e2fae879babc49f8a46ec2aa6092ce283409fa9fbd2339",
+        "n020.cfg": "e3eb29eeb697058400763fe61beaea09ddfb8d009d199c28e9c642b1af70cf71",
+        "n021.cfg": "65328777a606bc3996a71f34f05642b9828c3da585ffc7ef77eec9d61cdfc6dc",
+        "n022.cfg": "685459371670d3b9afa4e36e9921d5ea06a8da4eb6453b742e299b98e026cde9",
+        "n023.cfg": "1c601bf5d9e895ff94fb0a2ef10a8b7891e80524f66ffea8a86f5902037342a2",
+        "n024.cfg": "2974ae618fa87493ae322b6547f51e8401fdd154993969b610e4381e9f4181f6",
+        "n025.cfg": "5f3c587cb91ccd12711fadcee12b2cf050029c2a094b81a829a1159a51a36d69",
+        "n026.cfg": "70d44a5ee71e5925172a21e70a4ce380a84e494059886193eb3b6d1ab21828fb",
+        "n027.cfg": "6f6b27bc12fd41b111f4f09ff06dd6ee32e03de6e1ab17987c4a3e0ad7d1f2aa",
+        "n028.cfg": "ef6abfa731fed9ff56d972cbe2fab6a07dae47c542442238c06a0151482f0118",
+        "n029.cfg": "fc0b4425de5b25b45b1b6b9cc8a1eae258414e767d8851ea35f09b3bf26f739c",
+        "n030.cfg": "ddc9e66cf26f0c361d6c86b8c334314d626d3f164ffac2ab8dc221af9dec15d6",
+        "n031.cfg": "e705850b9ad47bb8f6237e21eb475466c764890bacd72733ffb6dcd2193988e0",
+        "n032.cfg": "d4b999f2e411c4f467386e17f111f9d7642a935d5b0b1814f4b2423d8b701459",
+        "n033.cfg": "106ebca56c27af8808919dc401add3e5ab4e95b88a6fa8b3c88dde94e6a03551"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 6.7119779080003354,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/overwrite-branches-d32/result/validation/snapshot.json": {
+    "snapshot_sha256": "8c0e614aa06737515e0d5e675315f9add4ef9beec4c73c4ac3d9d8610c752ca2",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "12147d55c804907838eb9ba11bd96286c869c52958717f80422a6d1ca7d38f82",
+        "n001.cfg": "ec3487e87d00153eb7a98701153293e1b02b5954e7329cc31ae4fb4fe9eef850",
+        "n002.cfg": "d5762315a521090731b269338aeb9c031608f49ff6a3ecb132c23bee383a36d7",
+        "n003.cfg": "7bb62210cb126bb270c4d4455cf20e9c8bcd1cc7f859050cfcf83bfd7e1c1bc7",
+        "n004.cfg": "c20d6219248ec7d9138f100582a0a85955cd5b586b64d04570c579769d4c44fa",
+        "n005.cfg": "1c4953ac9b7bee20ce7bccd88cf693ec59648db50c8cf0aec384dfa14afd1923",
+        "n006.cfg": "a2b640c02c8946a3fb69b984af7241f3096f053eb43cfb1b9429b23f89b3b16a",
+        "n007.cfg": "77fdc8f9920513c5620da22448640ddb2f31f966c3b6c2024a217d34118fe9e0",
+        "n008.cfg": "7f1b542d95c50db9f5b646574c598873e09f9830356c8ac9e5db698668cdb2cf",
+        "n009.cfg": "e241408ad46036e63406b0e0e7fb66a94426818fb1799d7fada3f639091e2a6f",
+        "n010.cfg": "3dca09c30d79e6d98f86c79eab7785ab1e5bac47d3f364b69e81448be4804df6",
+        "n011.cfg": "22eba1d7e78c9e9712e7ba96ddf27fdf26d332c40fec96513f34236cb767802b",
+        "n012.cfg": "a51e66723e1f771af90992bc751a0781d2986e832d1351c78a8667b96b82159a",
+        "n013.cfg": "12c14a36e903d5354ae519bb5c4617f49a57b3ba2afa6865a10e4cce6c10290d",
+        "n014.cfg": "89c5f360029e775a32b1ea30d42785220c8d0c24048c9767f748bb5cd00d4883",
+        "n015.cfg": "d7e5af91b3febb85e29395aed7197fc608ffc08b47fd30beb859817b869627be",
+        "n016.cfg": "7a0fe68c2dd99cd79f133f96577c42ef293039a07d8a378ba594d8944a881011",
+        "n017.cfg": "fd0f339412be1d13512acc7fb976db2c37c31a5965f1e85c3a9fb23db5ae3b29",
+        "n018.cfg": "92ca3bc8a39d45872e7bca5dd4b3cbe3497dbcdb1cbfd2b432675dbf2cffc0e5",
+        "n019.cfg": "70776784d3d845fce4e2fae879babc49f8a46ec2aa6092ce283409fa9fbd2339",
+        "n020.cfg": "e3eb29eeb697058400763fe61beaea09ddfb8d009d199c28e9c642b1af70cf71",
+        "n021.cfg": "65328777a606bc3996a71f34f05642b9828c3da585ffc7ef77eec9d61cdfc6dc",
+        "n022.cfg": "685459371670d3b9afa4e36e9921d5ea06a8da4eb6453b742e299b98e026cde9",
+        "n023.cfg": "1c601bf5d9e895ff94fb0a2ef10a8b7891e80524f66ffea8a86f5902037342a2",
+        "n024.cfg": "2974ae618fa87493ae322b6547f51e8401fdd154993969b610e4381e9f4181f6",
+        "n025.cfg": "5f3c587cb91ccd12711fadcee12b2cf050029c2a094b81a829a1159a51a36d69",
+        "n026.cfg": "70d44a5ee71e5925172a21e70a4ce380a84e494059886193eb3b6d1ab21828fb",
+        "n027.cfg": "6f6b27bc12fd41b111f4f09ff06dd6ee32e03de6e1ab17987c4a3e0ad7d1f2aa",
+        "n028.cfg": "ef6abfa731fed9ff56d972cbe2fab6a07dae47c542442238c06a0151482f0118",
+        "n029.cfg": "fc0b4425de5b25b45b1b6b9cc8a1eae258414e767d8851ea35f09b3bf26f739c",
+        "n030.cfg": "ddc9e66cf26f0c361d6c86b8c334314d626d3f164ffac2ab8dc221af9dec15d6",
+        "n031.cfg": "e705850b9ad47bb8f6237e21eb475466c764890bacd72733ffb6dcd2193988e0",
+        "n032.cfg": "d4b999f2e411c4f467386e17f111f9d7642a935d5b0b1814f4b2423d8b701459",
+        "n033.cfg": "106ebca56c27af8808919dc401add3e5ab4e95b88a6fa8b3c88dde94e6a03551"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 6.770044466999934,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/parallel-traps-16/result/baseline/snapshot.json": {
+    "snapshot_sha256": "2d35df619d38dc70557af217796326b44896aeccfc70c6a636fc8cdb760f7371",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "08a33a048bfebc43c02500ccc4245f7bf197d2868bce89436d5118a2f00646dc",
+        "n001.cfg": "b63ed25c5131665ff5437c3060419a52d8bdeb4e06174cf416cdacc9014a828f",
+        "n002.cfg": "119ef1fc21739bfdc04d4734e001f04bf3936617f632e159a4f73ab40264e672",
+        "n003.cfg": "a6d0313fe988c67936fdefcd4219297ae556cd9784f3af5d52e18b0b7c965af4",
+        "n004.cfg": "cb761a96286f5759a28f996d3cfe7a73295a5ac5c160f55bd50b848e132fb1ac",
+        "n005.cfg": "ad1789c21d0439f309a7b6d29b6ecd300f155dd125d0fde47862b20fec579869",
+        "n006.cfg": "5d858faf045a7ea455f45c79556cbad8ad11d4eab74de0fd04a368da54e86673",
+        "n007.cfg": "7adf06739860a367c9d6149424924b351645049a5b33c52f0e3cca3af73780f3",
+        "n008.cfg": "c5f1db292b407d248fb56330e0ff3b6b4261f414aaaa3c6831fc6c0b2faf7982",
+        "n009.cfg": "7db22c9cc52af1260afc320132c7fe72783951c3d58ae6429fcf701f98a8cdcc",
+        "n010.cfg": "7589bfd7ddf5a4620b7a959920dc3835791bb5cdfea5ec555338d2e40c77d029",
+        "n011.cfg": "cc53952bcc056ae828b8424223923cdb77783e5c2858bc02e3079bd4a9852048",
+        "n012.cfg": "d5f1c4caeab27b38253cdc687bb94f87519a7dacea574c92eaad7a04655704ec",
+        "n013.cfg": "a279096ac8ec05b266094c68298f3cce5ee19d071f3699c6cc4104c20a66d312",
+        "n014.cfg": "794ccb097fa6902abea42b94e834f70bc9040a03840fbd1b45dbd1dd11bd7cda",
+        "n015.cfg": "b1a547afc92379de8aa078360d9aeacdda9fbfe94e01dc6c4d2905ad7e839406",
+        "n016.cfg": "18a1d550b21443f0f10c660c508e33ae0d5997615f3979f1363e2c7d383850ae",
+        "n017.cfg": "6fe7bdf3804bf3b801d82f9848776e63ab127421631d8d445fa3cce68aef5835",
+        "n018.cfg": "226b0fdd31e56e630d352c169b792702a65bbad76baca6978406eeb47c1a674b",
+        "n019.cfg": "5230cc3bcb12a56acb6a501844bf10d6d697b26563bd742346089ab9ebc825af",
+        "n020.cfg": "21941b6e9d06b575985be5ef5594dc08f9f435bef6df4c40d7064ca1f48f004b",
+        "n021.cfg": "1e36bfff2244718a4123c7d5a761ff9e4a769e970c2128b7a7318c71ea190d4b",
+        "n022.cfg": "db5a6b87936fff69c357d683de05b763049030cdd66f9a373c9b2303858dbef7",
+        "n023.cfg": "9d64d2703496abb7e68eb83028065748cedaa87e093bf52d0adbc48b21b30e7f",
+        "n024.cfg": "c5580c7380b784ca226cec73c45512c08b927d5c3ffc2509b939da8e78cda6a2",
+        "n025.cfg": "6f868f273d2a7aad0f754b0412f0503a13c27310c9a653a273210c07f8f076e9",
+        "n026.cfg": "bcb8eeedfc27d3a4cc69ca4ece332f528f02adedbc98863889aadeedbc43fb17",
+        "n027.cfg": "8a164548f56ced2c3f70d5ea80a9930b930572531e221f5a15f4586dcf7b8255",
+        "n028.cfg": "53c7f46198270a63764d49b72ac486f332b248c4222d8649946fb6fce9ea0ff7",
+        "n029.cfg": "05ab8ea5c4ca8d2156ebefd4a74025cda72eb83de1b95d000bc363c359fe04cc",
+        "n030.cfg": "1cd166d24ad3dbeeca0538c4ea6434ba71ac7afe4ddfc531624a289dba94ebd2",
+        "n031.cfg": "1cf7348c592ebc7ea6c3115ec73f924307ac4fdfd1e470f004a0519a9606da12",
+        "n032.cfg": "78de3c57e45a231c32e10ebf759c180e849fa5e097b1e8be48328d769b5cf1ae",
+        "n033.cfg": "106ebca56c27af8808919dc401add3e5ab4e95b88a6fa8b3c88dde94e6a03551",
+        "n034.cfg": "23b37a81c6376631b780436a004900f3cdd27c8d48a15dbea5848e18a2a0b6b8",
+        "n035.cfg": "9acb424343c8baa225d69466667289c2d604dbcf12ef4a9bfbb452d9034bcdb8",
+        "n036.cfg": "f24a7cd39c62a38b61cefea8c2d8f3a615d6e5fcf9c3f3715cf0f3ce433e0aec",
+        "n037.cfg": "82a82df4f4c8a4bf620a5fad8fb1ef773f588a8078e86b4831e2c363d7de0e05",
+        "n038.cfg": "9c195225898ae180633a03ef2ddad81c30c02aa466252b3d388869d004021f6a",
+        "n039.cfg": "e2e149f21ab7639d7a90d4f8a761a379ef7f0c3b57f99df269d9ae984b03e6ca",
+        "n040.cfg": "bf4c1f379bb90c795ff33f0072fe9af5cbbdf111f2b7e184e23d24d95a6e288e",
+        "n041.cfg": "48d996a382f88f550e2511903a4c0a96702df817be43801517f05ed134ff291a",
+        "n042.cfg": "ee5a9fb895c3201b82859d6927fc49074545f2c22b79f92d2152bd9e430316aa",
+        "n043.cfg": "a72786e174fc019b4c4ab41162ebe043a3e85795434deb518f992293292c49d2",
+        "n044.cfg": "4cb2a6cb3b9685974ae0200c1218a6f642811ee6450b2090d413328f0f904440",
+        "n045.cfg": "1f0ddd5f16cb7d79b9c0596b570121a80e40fa3f0ade5efef811132fc11ad026",
+        "n046.cfg": "b2a02adc54cee46c1ec890f55a211a956aa26a121ba2b796ccd7691866323ee0",
+        "n047.cfg": "91677e3224b1b069628a58e1695cd00429f2ea1b14bb7c33d8ffb72f6a5da4f3",
+        "n048.cfg": "07bc4e7754954ed0cce3f67ec211360a7bbb1158ec71d785d8d78cd1affa4577"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.237269197999922,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/parallel-traps-16/result/validation/snapshot.json": {
+    "snapshot_sha256": "4f840573da5e4143b53ba0b9130efb6f96e1049ae5b768a1cb914b09417c6a7c",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "08a33a048bfebc43c02500ccc4245f7bf197d2868bce89436d5118a2f00646dc",
+        "n001.cfg": "6933e56beaf1a2709757d979e09f90b5e34e2f753ea252a571ddc7f725fdb22e",
+        "n002.cfg": "b517c4c2c52b1335cb24b2071219596c1556407237bb1e3a1980751a79b94fb1",
+        "n003.cfg": "a6d0313fe988c67936fdefcd4219297ae556cd9784f3af5d52e18b0b7c965af4",
+        "n004.cfg": "81a0a81cf78599b75bdde4c7f14da25c69a442d5d208cef95146746bbee4b5ac",
+        "n005.cfg": "957834e5cd542b4d8e2fbc3aacdf95d66a5ccb63674ae9b0d18a5f91980c999c",
+        "n006.cfg": "5d858faf045a7ea455f45c79556cbad8ad11d4eab74de0fd04a368da54e86673",
+        "n007.cfg": "e4df705c5f56fe7706ffead5f86208304d2ef41c723ac1991f5278a3aa1f131a",
+        "n008.cfg": "d633c05959e05db775fd1ea3e97a76372201643f12a920702861a85c9b6e6390",
+        "n009.cfg": "7db22c9cc52af1260afc320132c7fe72783951c3d58ae6429fcf701f98a8cdcc",
+        "n010.cfg": "e4ca880e12c90b23cffcb3899cb07bc6683a5f5a2729559e5b33fa1167e8d8b7",
+        "n011.cfg": "360021e3e3a39b168c7676c540f805228cd19a718c82494a1329270695e855f1",
+        "n012.cfg": "d5f1c4caeab27b38253cdc687bb94f87519a7dacea574c92eaad7a04655704ec",
+        "n013.cfg": "918c9e9cca55f4bc847e806d5792e7feca8e40658309963883bbe8b3400713a6",
+        "n014.cfg": "b87cf99d3ec7fb2a6249d11a49902f88583c7cc4bf4f4924c440b51d55bf76c5",
+        "n015.cfg": "b1a547afc92379de8aa078360d9aeacdda9fbfe94e01dc6c4d2905ad7e839406",
+        "n016.cfg": "4b9660f5312e6448ccbdd83927a3431302405d3e58489df21b20b61929d28324",
+        "n017.cfg": "5660904d637829bfcbb10847725cfc4b242d8a7762f0d22f073a3909ca8f012f",
+        "n018.cfg": "226b0fdd31e56e630d352c169b792702a65bbad76baca6978406eeb47c1a674b",
+        "n019.cfg": "a3418e9d297b6b558baca7dc0bccb181a6856d0aabc808e9ed9b079b60ed987f",
+        "n020.cfg": "fffb9a7b7799db10c6b54fc778faf5729638dae3641fa2e3ff05080cf8944955",
+        "n021.cfg": "1e36bfff2244718a4123c7d5a761ff9e4a769e970c2128b7a7318c71ea190d4b",
+        "n022.cfg": "9adab645f663afed0f87b53af0d158083f29c4c96e9a3d130651f8fd8bacb478",
+        "n023.cfg": "96d5998fc6246a26933fc0afaa46a54b62a9d06e26e0bbfd970e6dfb1748fb57",
+        "n024.cfg": "c5580c7380b784ca226cec73c45512c08b927d5c3ffc2509b939da8e78cda6a2",
+        "n025.cfg": "75ac3986dc45d67cd89912fd910fdde345e3ce7cc7ac029009e385098d43b4be",
+        "n026.cfg": "95d2cb001a5479536938f5693578e905043c8d22f85a15e01427e53b314a620e",
+        "n027.cfg": "8a164548f56ced2c3f70d5ea80a9930b930572531e221f5a15f4586dcf7b8255",
+        "n028.cfg": "2c3b02d8fdd3340624e228b5ea60a65910e26f21ea29294fadc3e7b170ac778d",
+        "n029.cfg": "083341db4333343d319c93f5a4a06b33bd0f3bd2b5133a18322273e2c86e9088",
+        "n030.cfg": "1cd166d24ad3dbeeca0538c4ea6434ba71ac7afe4ddfc531624a289dba94ebd2",
+        "n031.cfg": "9aa0c2a53221ddbd3f7970a83b805c7f52831fbfe61b9c84d97a311656d73698",
+        "n032.cfg": "508ecb2cd25dde2d512a435517389bb8df6c9e2da87e18f2c9d97cb630abfbb9",
+        "n033.cfg": "106ebca56c27af8808919dc401add3e5ab4e95b88a6fa8b3c88dde94e6a03551",
+        "n034.cfg": "9c3c8fc9a3f6c4c2c0be86c4ed7c1ba56f1d348defdbef8616054136e70c834f",
+        "n035.cfg": "961f3f68f0c523308c83f5cf77b2decbe76a5556c2bb99ad981d624c2443b0b2",
+        "n036.cfg": "f24a7cd39c62a38b61cefea8c2d8f3a615d6e5fcf9c3f3715cf0f3ce433e0aec",
+        "n037.cfg": "5643ff58ed71f92d52a949d754d3f86326ec19aa3bd874c7750302a50e1b8ad1",
+        "n038.cfg": "68c9f0df434a3d4c2a2f1f94fbcea8c8411bc94fb95e6df754f0d22e197fc865",
+        "n039.cfg": "e2e149f21ab7639d7a90d4f8a761a379ef7f0c3b57f99df269d9ae984b03e6ca",
+        "n040.cfg": "b5d39c6e3bf21fc7ef868e6a35674fc533154a1181ed50bff11db2a4a0d7e76c",
+        "n041.cfg": "8f2440a26180a5460105f0c8ad18efd48f6d80a7db7f89b7ff1c6146a52d7064",
+        "n042.cfg": "ee5a9fb895c3201b82859d6927fc49074545f2c22b79f92d2152bd9e430316aa",
+        "n043.cfg": "1e90d7eb6553977c21511ee313fa83310243a730e0536a5639ee85574c4d578b",
+        "n044.cfg": "184c47e3e970b720af3b779e79bff09d203583cb835e4f719fdeff11fa2a42b4",
+        "n045.cfg": "1f0ddd5f16cb7d79b9c0596b570121a80e40fa3f0ade5efef811132fc11ad026",
+        "n046.cfg": "9f8fd12ffce0e0e8b62e004f161244b96774bcef26d9137670b53c227837c968",
+        "n047.cfg": "3f3effdde463f29bee6ba7dce927db9b2adad0e8be18ff0f0af6e33101b9b66e",
+        "n048.cfg": "07bc4e7754954ed0cce3f67ec211360a7bbb1158ec71d785d8d78cd1affa4577"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.286159491000035,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/path-control-0/native/snapshot.json": {
+    "snapshot_sha256": "02da36c3b4543e8692939fe4ee526853c0ccd7df644315b9ba80dcb624f354b2",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5caa1befcfc9c1e16d6539849b4b436b14b537d9bca499ed8342ab732935f509",
+        "n001.cfg": "f305d57f5e0d7534ba262e1b673d35b092362755106d240779e28b76f2a7c908",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "8aaf3291642fdf19f67d62e1658a3073aabc5778e51e5cc70e31caca0633050b",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "c1322fc2fa48a036aba988b13a0569447fab17608ae4fd785ddcfd0fca7634d6"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.540754525000011,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/path-control-1/native/snapshot.json": {
+    "snapshot_sha256": "482316906e0693eafbe04057ebf32c6e5ac27390603623b2e815df7fae136a03",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5caa1befcfc9c1e16d6539849b4b436b14b537d9bca499ed8342ab732935f509",
+        "n001.cfg": "1f16d171d8e72001c70c9547bdd89938e03365e9b26c08539a012a97361f7b80",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "8aaf3291642fdf19f67d62e1658a3073aabc5778e51e5cc70e31caca0633050b",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "c1322fc2fa48a036aba988b13a0569447fab17608ae4fd785ddcfd0fca7634d6"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 5.301019131999965,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/path-control-2/native/snapshot.json": {
+    "snapshot_sha256": "d3fc717a1b31bcecb6b225b5dfa44d376972f2cdc29999f7e578245f71583482",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5caa1befcfc9c1e16d6539849b4b436b14b537d9bca499ed8342ab732935f509",
+        "n001.cfg": "f305d57f5e0d7534ba262e1b673d35b092362755106d240779e28b76f2a7c908",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "e41276766be27e169cd97eade5688f1db7c1519bfeaa0001ce03657d96f795e7",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "c1322fc2fa48a036aba988b13a0569447fab17608ae4fd785ddcfd0fca7634d6"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 5.653404754999883,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/path-control-3/native/snapshot.json": {
+    "snapshot_sha256": "34aefb64f48b22599d7ea39b101ae777d28279635520f3bd35623976ea9ea29d",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5caa1befcfc9c1e16d6539849b4b436b14b537d9bca499ed8342ab732935f509",
+        "n001.cfg": "1f16d171d8e72001c70c9547bdd89938e03365e9b26c08539a012a97361f7b80",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "e41276766be27e169cd97eade5688f1db7c1519bfeaa0001ce03657d96f795e7",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "c1322fc2fa48a036aba988b13a0569447fab17608ae4fd785ddcfd0fca7634d6"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.644764617999954,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/router-id-tie/native/snapshot.json": {
+    "snapshot_sha256": "ec1c763d15765b99a376d15ff84643e7ed67cd11a637a2dc49d7a0e3656b3644",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "bf8940435977ccbab2873696a65eecfa18a0e8d9a15d71478174fcc66f6d2039",
+        "n001.cfg": "8f6c6a6c6f71c852bbdef333baefb53abd79b8e0130cb1bac7f6dddfd63e361c",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "bf58c26146334c30470ea6503bee08e6a0a5914e03e46798210df871e8eb1dcb",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 5.924388062000162,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/same-input-conflict/result/baseline/snapshot.json": {
+    "snapshot_sha256": "077da033d5c9666aeedd74c6ba6b862858de6d7ba15c0c8703fc666b269b27d8",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "99d789f91ab82367c55abb61a23dd470669e469aec823270394f6128894fc5fb",
+        "n001.cfg": "208ba32d47017cd81be47fff400dd1db0eb7a5c7627923190038d5a55d42bf5c",
+        "n002.cfg": "30ab42817797b8cbe1419f21cfed50aefe4d620d6574a7fa9fd23712cae35b71",
+        "n003.cfg": "b3de54a8e86bfc69b67316db266a89b0104c2d8694e0e8e14aa9a60010c0412c"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.929294888000186,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/serial-diamonds-d24/result/baseline/snapshot.json": {
+    "snapshot_sha256": "2b71f8226b5b7e3a37351b6a24315dc9d6d6965b7c93d489b299f61ceab6f9fd",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "f305d57f5e0d7534ba262e1b673d35b092362755106d240779e28b76f2a7c908",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "8aaf3291642fdf19f67d62e1658a3073aabc5778e51e5cc70e31caca0633050b",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "563e890f971391bc288f3b0a344ae5e3782fa00ec6172ea54506d4b9f4dc374b",
+        "n007.cfg": "31a56c8e794955aa08f3856f50923376d2fd597da12460eeb8869a578e288360",
+        "n008.cfg": "ec53ad42341a213716ec1d38195f5510d60c3e1a56c0e995853558ee203c282b",
+        "n009.cfg": "bb0bcf841315f71465a49a0de090acf0c31f6745de422448388ef110ac4b4ca3",
+        "n010.cfg": "80d10e8756b165aef10018705e17e919a827a69bd10d88e288b47988db25fa6e",
+        "n011.cfg": "f2c4a1d6c03f1a4697e949a9f1aede403c850a41e2d2f24e1fefd1909b391e12",
+        "n012.cfg": "479c93c4fb7c9364dd0468ae35d7a23cf7310325e6e7fe3897bba832c56b53ee",
+        "n013.cfg": "2cd00ed29e4c8c9036d50efdfa47a3b62e72f32178ef4c95e476e53b922ead31",
+        "n014.cfg": "3bae804f78f9c063ed40d1671b7ebee0ce3bad051c614244140d3266eb2d4624",
+        "n015.cfg": "419f46e32d0f2f5dc67d373c144fd014d7f183808df4c2a073a71126a1d6937f",
+        "n016.cfg": "01f8d993a7da5b077047abbf140248d6637383b78bee5124c7fab5f46c550bb1",
+        "n017.cfg": "e43e9ff2bd7ba543abb60c0b14b5d107244ccd6749c939c6aeb5094d39adeab3",
+        "n018.cfg": "c34c08d0fda7e23c7bc1ed0ab4d19f554bde0637666332a3fadd12f8632ab819",
+        "n019.cfg": "10c98af7d3e276d2d75cbad48036303d5afc08b47234498d9b053b5e37eb79f4",
+        "n020.cfg": "1cc7a546a8e87ccef9ded4210a6fa5acff6461e3ce610d65447e1e944ae26add",
+        "n021.cfg": "ab921afe89820aa48eed6ac9f5aa4970523a2ffae7471454c39c782eb09d3956",
+        "n022.cfg": "0b353ece68e864478ac8f182258437a3b6a3c82155807141771dc74bf863cd18",
+        "n023.cfg": "986f5366f1eafbb56cf0165b5e8babe159935649b40047fa54b480e8f0c16d6c",
+        "n024.cfg": "ab3c33d5224f369f5a35c3251b6ebdb55f2092bf9f9085fdd5b0d29849d98d63",
+        "n025.cfg": "668ec787f40cd8f868a789b1ca4cbee7b27499933f66beac89a1082527958694",
+        "n026.cfg": "bd2b486b5480b13a864f61a05cf644b1660bb66b37bc6909ee749c29bd3b51b2",
+        "n027.cfg": "810cc0aefda60718df8b3651910ea0e58e36f3bacf2e8e2bd93f9ee9ca9148a5",
+        "n028.cfg": "f7709b56492bfade2cc4b0c7bba9cb8e081e0744212946d632ba41a424c47ada",
+        "n029.cfg": "3c52bba7ed85bcf7dc33e5dc167ab74d36505e487ff88e1e68639d338d4102c2",
+        "n030.cfg": "4663106fa977b4be2c892d64c8bf69f1b990e0c454428e6e4d97e08c2680b8fc",
+        "n031.cfg": "29fd1ad18d5b8eb106ff420a9ab36ae72aa54f49422b5e1bfc1972d5f3696664",
+        "n032.cfg": "f958c233f41335a194b20fc75b31814b906caf0926e436b8d99eccdd59c227ef",
+        "n033.cfg": "b4092a244fb396e18eb0f3b41420255f53fdf86b448282db9b5324f59406bc7b",
+        "n034.cfg": "2a8d3c24151454727c5e455d5c9a8b0b600f59c8f6eba8bc73fba76bb02b6b6b",
+        "n035.cfg": "32267b70d34e220dd41b8a9abcb9ad03c911483ea03a28211f1ee9abee0cf1e6",
+        "n036.cfg": "7f1c0ef4a34dc0056a42ab4d733b9e18f0f3ffe6d00a335b0c24770d4e95e37c",
+        "n037.cfg": "92e08d2633408bb2d944c05a0d938aeb2fa0196ee3a6f66d6800a29b5aae4ee8",
+        "n038.cfg": "916d0c7764f013181c68c36cc1f56df4f1d96358a5b86dd705f4582cdf61da60",
+        "n039.cfg": "479179e4de58c4e46250e3d2926e44d6d6982eb07b8362ed66ae77704b83ea79",
+        "n040.cfg": "5af081c8fb88710b906c60f2dce224eb9e571a5baf07259fae722e569d73f048",
+        "n041.cfg": "35da8bbec77ab1b8e177bf8d1af12fd24bbfd17df7e0ec44f5f5863bb9d8a2b7",
+        "n042.cfg": "1fef9982edced5c9065af2173731806052de0201bd2bd92800455eba1e94c4cf",
+        "n043.cfg": "8bfe87483854c2e6711efe5da54cd4f5532d7e416f09042df903da7693c19e01",
+        "n044.cfg": "973a52958e9a607d84df92b91eab2038e62f0dbd703888adfa698e73a8218e48",
+        "n045.cfg": "db196ab015458ebfdc0f835d42740fd5e3ac4e1e51c0811bb99813f4822f6af9",
+        "n046.cfg": "fc5e72555ac57a30ee63f068b4557f87bc9aaa6304408a1d5d51abd542540530",
+        "n047.cfg": "3a9b252adb795f0fb277700104e74b736759d0ece9702392554d8fc944c9f31e",
+        "n048.cfg": "0c69c38207178a8031954f43db85498a364759dd34a2dd716f22e7eb1c9f76a2",
+        "n049.cfg": "c7bf40cc316bf09817f663c216f4044a997280e8f9807d6ce8164ab96b1abd05",
+        "n050.cfg": "44b1df0dd0c477e0836378f7bc63a0b7971ab2adccad18513a9ec50e59c0d9d0",
+        "n051.cfg": "eb6b21b40b8ebba6ddca7072e06ec377c302f1c6921ab2fbf7bb2ca194d26748",
+        "n052.cfg": "b058c21aa99cecd174152bc0566d6004e18206770e0ace824d7f3cf77c2204f9",
+        "n053.cfg": "daf840bff75f26ec5535f9006a4e366b6405c760a1f74049abd140b801786259",
+        "n054.cfg": "65a6e283ea92bdbd9fe22dd6405368b7f77cd37650610f36d7390f20b1de343d",
+        "n055.cfg": "8bef3e751f6bfd835fb9bcc09d1e9cb20327b55911f911cc8b5aa60dd1b5d0ab",
+        "n056.cfg": "0e5360374c643a758a6fc62b5947368939a40f5e9f025bc73a27ebc0bc8c4ed8",
+        "n057.cfg": "4b51e71389222e2e37ecf8fb33865febc435e85dd29bcb398a389625872a7f17",
+        "n058.cfg": "09c24d032fa59129cd0ce81f0a97dee6a2c86ca7051504bb3f309f13c7678c01",
+        "n059.cfg": "8bee367143ab7b1ce94c1ae3cc0ed7c24e15bb043c896928d599f63960acc387",
+        "n060.cfg": "568a425840f0ae8d5ead46cbb85da72c3a79c4238112d300f7d2bc15b53047f7",
+        "n061.cfg": "490dce2dc7cb33b3b81c1e2fc7726a8da31a965da459e84f897004f07476fae3",
+        "n062.cfg": "75a82a0b0916680c45f91fa620654cc5ec08769d1b8958fe4547815483088e04",
+        "n063.cfg": "32c60f8e64a8a679fb9ff1c1c5896cd38205262013d3e74aaf6ceedc4975dac8",
+        "n064.cfg": "f497fe6eb81fbce71956641463074027cbf132ade3e541356f9d7608f07e4ddc",
+        "n065.cfg": "dc024d0fe695dce0d59c3a43348b6538693a6a685a854b65448e6c11b43f5bb3",
+        "n066.cfg": "b704c4a208d8071e1b0fac861a66ca7454f96c68ecad20a918c19c3a686be733",
+        "n067.cfg": "51ba6ca5eb3f295461a915bfdb94be70b90630f27a636f535f3ff0f494189537",
+        "n068.cfg": "08c55c2d2dfbda74c7712aaf1f06f38fc01d412d08062e5001b65eae6434d9e5",
+        "n069.cfg": "073aeec958c0cbff032ce21a68648161d7a346f74e61341a536b5bae85bf49d6",
+        "n070.cfg": "679b41f7796a53a9e234eb62d01f3c2b91803aeb2fe4ad4ff3575bcb26903da3",
+        "n071.cfg": "2674863b5635fc839851bf5d8d9b3ef30a678bfbd26b5c58d446f4da59b51283",
+        "n072.cfg": "90f12df7cad8407f50c7b5798ebb2da494c8c898016e15201a15c50224714a1d"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 7.475439146000099,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/serial-diamonds-d24/result/validation/snapshot.json": {
+    "snapshot_sha256": "e764a7e47ee9a2630b537ae6ae23206c7642fb6f81db0def3113bf953fae5fe9",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "59bf6d3d81d5445b009d83074ff2276c4c5aa74b11f1a2e9dd80f003a948aba0",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "5f5ab1dc16838b6444bf6a2fa412504ab2c49060f6bb9022daf8fd706fe1028a",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "563e890f971391bc288f3b0a344ae5e3782fa00ec6172ea54506d4b9f4dc374b",
+        "n007.cfg": "0361dd7f8e3480db76504d9628a33f69d0492997ef1a6005567369ab378cc45b",
+        "n008.cfg": "ec53ad42341a213716ec1d38195f5510d60c3e1a56c0e995853558ee203c282b",
+        "n009.cfg": "bb0bcf841315f71465a49a0de090acf0c31f6745de422448388ef110ac4b4ca3",
+        "n010.cfg": "111bf81739f9bcd3156e0061a9f5ff25604b1fc43ff871f651dd9e0533e3515d",
+        "n011.cfg": "f2c4a1d6c03f1a4697e949a9f1aede403c850a41e2d2f24e1fefd1909b391e12",
+        "n012.cfg": "479c93c4fb7c9364dd0468ae35d7a23cf7310325e6e7fe3897bba832c56b53ee",
+        "n013.cfg": "8108e3c5da87e6284d7452a7fc5c4f3dee0aa37c655f578f75608b7f03483a3c",
+        "n014.cfg": "3bae804f78f9c063ed40d1671b7ebee0ce3bad051c614244140d3266eb2d4624",
+        "n015.cfg": "419f46e32d0f2f5dc67d373c144fd014d7f183808df4c2a073a71126a1d6937f",
+        "n016.cfg": "922698d76918701bb0e5aa1fab4538a2a090bcefcfb3052ad730064d783488a9",
+        "n017.cfg": "e43e9ff2bd7ba543abb60c0b14b5d107244ccd6749c939c6aeb5094d39adeab3",
+        "n018.cfg": "c34c08d0fda7e23c7bc1ed0ab4d19f554bde0637666332a3fadd12f8632ab819",
+        "n019.cfg": "9010303491642f61f3386e6fffec3ec503aa4e5c241ecd9619f82420735155a4",
+        "n020.cfg": "1cc7a546a8e87ccef9ded4210a6fa5acff6461e3ce610d65447e1e944ae26add",
+        "n021.cfg": "ab921afe89820aa48eed6ac9f5aa4970523a2ffae7471454c39c782eb09d3956",
+        "n022.cfg": "ab8ffd0963daf02aa9f92280620a16a1eb5f978afaddfa335b382c2b20858ff2",
+        "n023.cfg": "986f5366f1eafbb56cf0165b5e8babe159935649b40047fa54b480e8f0c16d6c",
+        "n024.cfg": "ab3c33d5224f369f5a35c3251b6ebdb55f2092bf9f9085fdd5b0d29849d98d63",
+        "n025.cfg": "4e4377ee8132862ad24e5a46fb44c30e1da87c7158b5ed36da030c7bc752473f",
+        "n026.cfg": "bd2b486b5480b13a864f61a05cf644b1660bb66b37bc6909ee749c29bd3b51b2",
+        "n027.cfg": "810cc0aefda60718df8b3651910ea0e58e36f3bacf2e8e2bd93f9ee9ca9148a5",
+        "n028.cfg": "8ddf1b10b07dd0694c3bb60f837ecb6d217239b534d18b13db8010371c0911dd",
+        "n029.cfg": "3c52bba7ed85bcf7dc33e5dc167ab74d36505e487ff88e1e68639d338d4102c2",
+        "n030.cfg": "4663106fa977b4be2c892d64c8bf69f1b990e0c454428e6e4d97e08c2680b8fc",
+        "n031.cfg": "93b050a5c020b7a1ca4063bee1b0831e50ae1f97ced317f09b51d2f99740c704",
+        "n032.cfg": "f958c233f41335a194b20fc75b31814b906caf0926e436b8d99eccdd59c227ef",
+        "n033.cfg": "b4092a244fb396e18eb0f3b41420255f53fdf86b448282db9b5324f59406bc7b",
+        "n034.cfg": "ad43417a17b03bee1b43b16441c8b2b43658bba876d5be11cbe9c974486697ea",
+        "n035.cfg": "32267b70d34e220dd41b8a9abcb9ad03c911483ea03a28211f1ee9abee0cf1e6",
+        "n036.cfg": "7f1c0ef4a34dc0056a42ab4d733b9e18f0f3ffe6d00a335b0c24770d4e95e37c",
+        "n037.cfg": "474e55f32ccf9f0bbcfebc4a81f0518bb08298113a72d758c2b158b57821b997",
+        "n038.cfg": "916d0c7764f013181c68c36cc1f56df4f1d96358a5b86dd705f4582cdf61da60",
+        "n039.cfg": "479179e4de58c4e46250e3d2926e44d6d6982eb07b8362ed66ae77704b83ea79",
+        "n040.cfg": "9fafec80e262f0a9115cd96c622c8d769f58d317cef2eab7bf544241b6ec2c15",
+        "n041.cfg": "35da8bbec77ab1b8e177bf8d1af12fd24bbfd17df7e0ec44f5f5863bb9d8a2b7",
+        "n042.cfg": "1fef9982edced5c9065af2173731806052de0201bd2bd92800455eba1e94c4cf",
+        "n043.cfg": "13ccbe5d87e913baecc5abcd067b4531bfc3c8a60551d79c0647003ddd46831e",
+        "n044.cfg": "973a52958e9a607d84df92b91eab2038e62f0dbd703888adfa698e73a8218e48",
+        "n045.cfg": "db196ab015458ebfdc0f835d42740fd5e3ac4e1e51c0811bb99813f4822f6af9",
+        "n046.cfg": "f02fb01c63447f4d45811ed026261bbe064d23081f2d769ec4286476f270a315",
+        "n047.cfg": "3a9b252adb795f0fb277700104e74b736759d0ece9702392554d8fc944c9f31e",
+        "n048.cfg": "0c69c38207178a8031954f43db85498a364759dd34a2dd716f22e7eb1c9f76a2",
+        "n049.cfg": "9f9e1a570540e371fd9678ec6041796ed007cdb58491ecd14de6b2983f5dbaf3",
+        "n050.cfg": "44b1df0dd0c477e0836378f7bc63a0b7971ab2adccad18513a9ec50e59c0d9d0",
+        "n051.cfg": "eb6b21b40b8ebba6ddca7072e06ec377c302f1c6921ab2fbf7bb2ca194d26748",
+        "n052.cfg": "52e2e6abf19a783d9bb4378aa9f6d6b7ff237db7fa9b4d66501b5345d683189a",
+        "n053.cfg": "daf840bff75f26ec5535f9006a4e366b6405c760a1f74049abd140b801786259",
+        "n054.cfg": "65a6e283ea92bdbd9fe22dd6405368b7f77cd37650610f36d7390f20b1de343d",
+        "n055.cfg": "8f222169a5ac58e248bdaf097b44f822a739e21456a62d9dbf76da1471ee3b41",
+        "n056.cfg": "0e5360374c643a758a6fc62b5947368939a40f5e9f025bc73a27ebc0bc8c4ed8",
+        "n057.cfg": "4b51e71389222e2e37ecf8fb33865febc435e85dd29bcb398a389625872a7f17",
+        "n058.cfg": "1d1afe6b410ec1b55b256465f1c210e1ecb24888f4fd50111532e3f1650eb920",
+        "n059.cfg": "8bee367143ab7b1ce94c1ae3cc0ed7c24e15bb043c896928d599f63960acc387",
+        "n060.cfg": "568a425840f0ae8d5ead46cbb85da72c3a79c4238112d300f7d2bc15b53047f7",
+        "n061.cfg": "6b9cad2d69d38894eaf5283287bf67e8a78fb4d79430776dc62ab9206b074f94",
+        "n062.cfg": "75a82a0b0916680c45f91fa620654cc5ec08769d1b8958fe4547815483088e04",
+        "n063.cfg": "32c60f8e64a8a679fb9ff1c1c5896cd38205262013d3e74aaf6ceedc4975dac8",
+        "n064.cfg": "6c67a5e70f3d15e45f972c451ec8ffb7956ed9263a5a57b2e043386f68f315c4",
+        "n065.cfg": "dc024d0fe695dce0d59c3a43348b6538693a6a685a854b65448e6c11b43f5bb3",
+        "n066.cfg": "b704c4a208d8071e1b0fac861a66ca7454f96c68ecad20a918c19c3a686be733",
+        "n067.cfg": "2ea8e45d068a4e18a10875db05ae28869f8b09cdb253b20883721abadcf0ee45",
+        "n068.cfg": "08c55c2d2dfbda74c7712aaf1f06f38fc01d412d08062e5001b65eae6434d9e5",
+        "n069.cfg": "073aeec958c0cbff032ce21a68648161d7a346f74e61341a536b5bae85bf49d6",
+        "n070.cfg": "43d0903c4989ddf539e1791daf053a5b2047c7d3bc56f667deefe5ee1c769e95",
+        "n071.cfg": "2674863b5635fc839851bf5d8d9b3ef30a678bfbd26b5c58d446f4da59b51283",
+        "n072.cfg": "90f12df7cad8407f50c7b5798ebb2da494c8c898016e15201a15c50224714a1d"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 8.890642940999896,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/shared-trap-p96/result/baseline/snapshot.json": {
+    "snapshot_sha256": "a9d12d39a5b18c576c3421c791cbdc8e2a2aed9c00acb988527a8605863a8663",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "8bd93b31389786d66d8288c01161651284ed31142898e1d3129a84a07f2a5448",
+        "n001.cfg": "805ec27bcb46df147af0231a046d8693fcec840900a5853290ca3171ea684513",
+        "n002.cfg": "e6836d11257072dbf6bfe2959fb25f10baf0b03db3816002d217b081db74075f",
+        "n003.cfg": "b3de54a8e86bfc69b67316db266a89b0104c2d8694e0e8e14aa9a60010c0412c",
+        "n004.cfg": "64d532e4d9d8c866b0a17ff5714eeb13ae6640dc00eeb38febebb6773f7fd6fe",
+        "n005.cfg": "c943bccb668dbe1f54da6939da82f443ce54c4eb1bbff53594d8c31215a80e08",
+        "n006.cfg": "a142da38f4d333180fdee0585752a6a61864cccefc275af3062a6fb51bb90fc1",
+        "n007.cfg": "9c2c00ac9b5f4d587e100cf4aa0a0988031ff85aafa8f340cb5b7cdfdc45fa55",
+        "n008.cfg": "06e59e91f7e0eb17e57f9930673792b3935ece4212ff26573a88e3a8a3275e3e",
+        "n009.cfg": "7de7daaf7a522c08909b6cec7fa59a7a40a2a86b04baa513616a7c52c05d1c71",
+        "n010.cfg": "5960aa3d1ab3e302e0b968550c64658256333fdbefe53fa99da41b159bcc7472"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.176061376999769,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/shared-trap-p96/result/validation/snapshot.json": {
+    "snapshot_sha256": "e417fedf7c153da331f6dd3aa34e3da101de407b6d06e4cb79dcc040ccba1219",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "8bd93b31389786d66d8288c01161651284ed31142898e1d3129a84a07f2a5448",
+        "n001.cfg": "284d01b1ddac6afbf79ba6daf1ee3e46e2e944f6216fc4d3629c9a6710389efa",
+        "n002.cfg": "ee5d5cace5406f1be1464355565faa8d69279ca81c7e71e994172d1cbfe102ab",
+        "n003.cfg": "b3de54a8e86bfc69b67316db266a89b0104c2d8694e0e8e14aa9a60010c0412c",
+        "n004.cfg": "64d532e4d9d8c866b0a17ff5714eeb13ae6640dc00eeb38febebb6773f7fd6fe",
+        "n005.cfg": "c943bccb668dbe1f54da6939da82f443ce54c4eb1bbff53594d8c31215a80e08",
+        "n006.cfg": "a142da38f4d333180fdee0585752a6a61864cccefc275af3062a6fb51bb90fc1",
+        "n007.cfg": "9c2c00ac9b5f4d587e100cf4aa0a0988031ff85aafa8f340cb5b7cdfdc45fa55",
+        "n008.cfg": "06e59e91f7e0eb17e57f9930673792b3935ece4212ff26573a88e3a8a3275e3e",
+        "n009.cfg": "7de7daaf7a522c08909b6cec7fa59a7a40a2a86b04baa513616a7c52c05d1c71",
+        "n010.cfg": "5960aa3d1ab3e302e0b968550c64658256333fdbefe53fa99da41b159bcc7472"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.52679294499967,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/suppressed-backup/result/baseline/snapshot.json": {
+    "snapshot_sha256": "6f2550735a09685c84cda366c458a4ca4cee54633f65ace25cf4dd87f6ad4fb0",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "bf8940435977ccbab2873696a65eecfa18a0e8d9a15d71478174fcc66f6d2039",
+        "n001.cfg": "30a9761919b3b2c4c47583ff9405f9fba3a0bc418dbc863fa24564a65259c9b3",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "e0b04bb00f51b2f17c7156889213bd3963201894510c13826e801f39d36e64dd",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.372362372000225,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-message-regression/suppressed-backup/result/validation/snapshot.json": {
+    "snapshot_sha256": "7b61d874123c786547be7ddecbf81639a8e4c247ec81b86f02cf2d2e7b275351",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "bf8940435977ccbab2873696a65eecfa18a0e8d9a15d71478174fcc66f6d2039",
+        "n001.cfg": "a315466b4521e3d620bdcf6c2cc967f14264b98f0b4c4c439b00f3bd5e4610fd",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "a3338778abdf948fffd42523c70a136949abf037e13a7582078d72a068d69db6",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.423695634000069,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/diamond/baseline/native/snapshot.json": {
+    "snapshot_sha256": "7056df0ab23efe1b4465962c6d9a34e852f77697e4c9b896367baf1394d75643",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "30a9761919b3b2c4c47583ff9405f9fba3a0bc418dbc863fa24564a65259c9b3",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.8449042920001375,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/diamond/local-policy-change/native/snapshot.json": {
+    "snapshot_sha256": "30106d288e354a84086d3c0d22cf96e833456adcabfb9f89f5683fd3d727743b",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "c37ea8f4667ed97770c5adc12ccd01c3d3f651e3db22730f83c0980ab3e38a9d",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.2861419149999165,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/diamond/restore/native/snapshot.json": {
+    "snapshot_sha256": "592af6120eaf204417bdd3ab5d5371eda405633d6e6eed1e59a25d051e385ed3",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "30a9761919b3b2c4c47583ff9405f9fba3a0bc418dbc863fa24564a65259c9b3",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.488021888000276,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/diamond/upstream-known-input/native/snapshot.json": {
+    "snapshot_sha256": "a3dbdf9db447fca503ddd479bb7f83dd3721c31cde0ca3355c4db057e5f8774b",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "6da9dfade7bed4747ad37abff94056376a9fcb0da3ffba277f193afeb214fc67",
+        "n001.cfg": "30a9761919b3b2c4c47583ff9405f9fba3a0bc418dbc863fa24564a65259c9b3",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.387999064000269,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/diamond/upstream-new-input/native/snapshot.json": {
+    "snapshot_sha256": "acabf44841defd5304bb2e52a59cfe94a0997e0f794aeda755f5e80dfdedde04",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "be68a5b4f65bafe6f1531d81142dce211decb072f55b3f3b43dac10ec66ae14c",
+        "n001.cfg": "30a9761919b3b2c4c47583ff9405f9fba3a0bc418dbc863fa24564a65259c9b3",
+        "n002.cfg": "528a095173f9a786e11971f364963bd07e0b8ad24c1eb88d828d14f2fda355cf",
+        "n003.cfg": "542601fe1eaa35d24cd9f3ccbf27406ce2d7359547dd642067441462a72f438b",
+        "n004.cfg": "e9a35729eaf41b73538cfacbbecba419ced5b315d95ae73aceae952c950f684e"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.382544877999862,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/serial-diamonds/baseline/native/snapshot.json": {
+    "snapshot_sha256": "583b1fa269d60a8c16b3620b951ff91fee950f7d84cf2a9b3388b340ffd2304d",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "1f16d171d8e72001c70c9547bdd89938e03365e9b26c08539a012a97361f7b80",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "e41276766be27e169cd97eade5688f1db7c1519bfeaa0001ce03657d96f795e7",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "563e890f971391bc288f3b0a344ae5e3782fa00ec6172ea54506d4b9f4dc374b",
+        "n007.cfg": "09379c4e32c834ae9d005b715ad046d54b4ae86cc65479957c9d88c52a4c5130",
+        "n008.cfg": "ec53ad42341a213716ec1d38195f5510d60c3e1a56c0e995853558ee203c282b",
+        "n009.cfg": "bb0bcf841315f71465a49a0de090acf0c31f6745de422448388ef110ac4b4ca3",
+        "n010.cfg": "b15f7279e2ac7419d6564cbc833a020bf8483959b9cc6fbc8ace4db5c2687524",
+        "n011.cfg": "f2c4a1d6c03f1a4697e949a9f1aede403c850a41e2d2f24e1fefd1909b391e12",
+        "n012.cfg": "479c93c4fb7c9364dd0468ae35d7a23cf7310325e6e7fe3897bba832c56b53ee",
+        "n013.cfg": "90ff782612930aba2ac13b162851a57751d9f47bb4415d8142d78fe717382aa5",
+        "n014.cfg": "3bae804f78f9c063ed40d1671b7ebee0ce3bad051c614244140d3266eb2d4624",
+        "n015.cfg": "419f46e32d0f2f5dc67d373c144fd014d7f183808df4c2a073a71126a1d6937f",
+        "n016.cfg": "e9aa5e10bd3b29b07bec543de0801c41f707dee5213442aac517b1b12f321eee",
+        "n017.cfg": "e43e9ff2bd7ba543abb60c0b14b5d107244ccd6749c939c6aeb5094d39adeab3",
+        "n018.cfg": "c34c08d0fda7e23c7bc1ed0ab4d19f554bde0637666332a3fadd12f8632ab819",
+        "n019.cfg": "4757960cfab63d4210ad0cde0553557f06f06a5fa34fcf3d58e39ac9b186f47e",
+        "n020.cfg": "1cc7a546a8e87ccef9ded4210a6fa5acff6461e3ce610d65447e1e944ae26add",
+        "n021.cfg": "ab921afe89820aa48eed6ac9f5aa4970523a2ffae7471454c39c782eb09d3956",
+        "n022.cfg": "63d58d70779227402b048b457576cde48114fc24eaec4ae3ae8cb7cf268c5906",
+        "n023.cfg": "986f5366f1eafbb56cf0165b5e8babe159935649b40047fa54b480e8f0c16d6c",
+        "n024.cfg": "ab3c33d5224f369f5a35c3251b6ebdb55f2092bf9f9085fdd5b0d29849d98d63",
+        "n025.cfg": "993dfa3ed6c1af539769e3024bdaae707ea59b2cb6fad0de1778f90f45960057",
+        "n026.cfg": "bd2b486b5480b13a864f61a05cf644b1660bb66b37bc6909ee749c29bd3b51b2",
+        "n027.cfg": "810cc0aefda60718df8b3651910ea0e58e36f3bacf2e8e2bd93f9ee9ca9148a5",
+        "n028.cfg": "0b2b43e6ce1b48759fe66631e5bd8d04c5d5fc641721b38924d6314cb5e664d1",
+        "n029.cfg": "3c52bba7ed85bcf7dc33e5dc167ab74d36505e487ff88e1e68639d338d4102c2",
+        "n030.cfg": "4663106fa977b4be2c892d64c8bf69f1b990e0c454428e6e4d97e08c2680b8fc",
+        "n031.cfg": "f2b44974ea5527cc69a9b52a4081a34526b0e0c4e2fdfd77674a4953b97f37b3",
+        "n032.cfg": "f958c233f41335a194b20fc75b31814b906caf0926e436b8d99eccdd59c227ef",
+        "n033.cfg": "b4092a244fb396e18eb0f3b41420255f53fdf86b448282db9b5324f59406bc7b",
+        "n034.cfg": "97684b1d5793a9b413cde0f25007b1093295be62736ec8686d8e5ce1aff17468",
+        "n035.cfg": "32267b70d34e220dd41b8a9abcb9ad03c911483ea03a28211f1ee9abee0cf1e6",
+        "n036.cfg": "46f65f23e62be6601fe6be45cae35aa02e52a271cf6272a45cf4e4ea7f373483"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 6.0639048339999135,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/serial-diamonds/local-policy-change/native/snapshot.json": {
+    "snapshot_sha256": "2b359b2f17cd114b71c294b55bf2e3796c9a8c6e01757845350aeca4440a8f7d",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "bf5b2fff756d4828c84e5075406898b7b909cd45a56e9bf4ef215c4e2b1f94be",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "e41276766be27e169cd97eade5688f1db7c1519bfeaa0001ce03657d96f795e7",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "563e890f971391bc288f3b0a344ae5e3782fa00ec6172ea54506d4b9f4dc374b",
+        "n007.cfg": "09379c4e32c834ae9d005b715ad046d54b4ae86cc65479957c9d88c52a4c5130",
+        "n008.cfg": "ec53ad42341a213716ec1d38195f5510d60c3e1a56c0e995853558ee203c282b",
+        "n009.cfg": "bb0bcf841315f71465a49a0de090acf0c31f6745de422448388ef110ac4b4ca3",
+        "n010.cfg": "b15f7279e2ac7419d6564cbc833a020bf8483959b9cc6fbc8ace4db5c2687524",
+        "n011.cfg": "f2c4a1d6c03f1a4697e949a9f1aede403c850a41e2d2f24e1fefd1909b391e12",
+        "n012.cfg": "479c93c4fb7c9364dd0468ae35d7a23cf7310325e6e7fe3897bba832c56b53ee",
+        "n013.cfg": "90ff782612930aba2ac13b162851a57751d9f47bb4415d8142d78fe717382aa5",
+        "n014.cfg": "3bae804f78f9c063ed40d1671b7ebee0ce3bad051c614244140d3266eb2d4624",
+        "n015.cfg": "419f46e32d0f2f5dc67d373c144fd014d7f183808df4c2a073a71126a1d6937f",
+        "n016.cfg": "e9aa5e10bd3b29b07bec543de0801c41f707dee5213442aac517b1b12f321eee",
+        "n017.cfg": "e43e9ff2bd7ba543abb60c0b14b5d107244ccd6749c939c6aeb5094d39adeab3",
+        "n018.cfg": "c34c08d0fda7e23c7bc1ed0ab4d19f554bde0637666332a3fadd12f8632ab819",
+        "n019.cfg": "4757960cfab63d4210ad0cde0553557f06f06a5fa34fcf3d58e39ac9b186f47e",
+        "n020.cfg": "1cc7a546a8e87ccef9ded4210a6fa5acff6461e3ce610d65447e1e944ae26add",
+        "n021.cfg": "ab921afe89820aa48eed6ac9f5aa4970523a2ffae7471454c39c782eb09d3956",
+        "n022.cfg": "63d58d70779227402b048b457576cde48114fc24eaec4ae3ae8cb7cf268c5906",
+        "n023.cfg": "986f5366f1eafbb56cf0165b5e8babe159935649b40047fa54b480e8f0c16d6c",
+        "n024.cfg": "ab3c33d5224f369f5a35c3251b6ebdb55f2092bf9f9085fdd5b0d29849d98d63",
+        "n025.cfg": "993dfa3ed6c1af539769e3024bdaae707ea59b2cb6fad0de1778f90f45960057",
+        "n026.cfg": "bd2b486b5480b13a864f61a05cf644b1660bb66b37bc6909ee749c29bd3b51b2",
+        "n027.cfg": "810cc0aefda60718df8b3651910ea0e58e36f3bacf2e8e2bd93f9ee9ca9148a5",
+        "n028.cfg": "0b2b43e6ce1b48759fe66631e5bd8d04c5d5fc641721b38924d6314cb5e664d1",
+        "n029.cfg": "3c52bba7ed85bcf7dc33e5dc167ab74d36505e487ff88e1e68639d338d4102c2",
+        "n030.cfg": "4663106fa977b4be2c892d64c8bf69f1b990e0c454428e6e4d97e08c2680b8fc",
+        "n031.cfg": "f2b44974ea5527cc69a9b52a4081a34526b0e0c4e2fdfd77674a4953b97f37b3",
+        "n032.cfg": "f958c233f41335a194b20fc75b31814b906caf0926e436b8d99eccdd59c227ef",
+        "n033.cfg": "b4092a244fb396e18eb0f3b41420255f53fdf86b448282db9b5324f59406bc7b",
+        "n034.cfg": "97684b1d5793a9b413cde0f25007b1093295be62736ec8686d8e5ce1aff17468",
+        "n035.cfg": "32267b70d34e220dd41b8a9abcb9ad03c911483ea03a28211f1ee9abee0cf1e6",
+        "n036.cfg": "46f65f23e62be6601fe6be45cae35aa02e52a271cf6272a45cf4e4ea7f373483"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 6.681191981999746,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/serial-diamonds/restore/native/snapshot.json": {
+    "snapshot_sha256": "572e4278f59f1b98183ce400dea68eb1b549ba3c5486079330160be0e753eb9b",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "5b0d782d23de763f52070db3f5dd52d16e894397adbc618e5a33ef1430b84f5f",
+        "n001.cfg": "1f16d171d8e72001c70c9547bdd89938e03365e9b26c08539a012a97361f7b80",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "e41276766be27e169cd97eade5688f1db7c1519bfeaa0001ce03657d96f795e7",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "563e890f971391bc288f3b0a344ae5e3782fa00ec6172ea54506d4b9f4dc374b",
+        "n007.cfg": "09379c4e32c834ae9d005b715ad046d54b4ae86cc65479957c9d88c52a4c5130",
+        "n008.cfg": "ec53ad42341a213716ec1d38195f5510d60c3e1a56c0e995853558ee203c282b",
+        "n009.cfg": "bb0bcf841315f71465a49a0de090acf0c31f6745de422448388ef110ac4b4ca3",
+        "n010.cfg": "b15f7279e2ac7419d6564cbc833a020bf8483959b9cc6fbc8ace4db5c2687524",
+        "n011.cfg": "f2c4a1d6c03f1a4697e949a9f1aede403c850a41e2d2f24e1fefd1909b391e12",
+        "n012.cfg": "479c93c4fb7c9364dd0468ae35d7a23cf7310325e6e7fe3897bba832c56b53ee",
+        "n013.cfg": "90ff782612930aba2ac13b162851a57751d9f47bb4415d8142d78fe717382aa5",
+        "n014.cfg": "3bae804f78f9c063ed40d1671b7ebee0ce3bad051c614244140d3266eb2d4624",
+        "n015.cfg": "419f46e32d0f2f5dc67d373c144fd014d7f183808df4c2a073a71126a1d6937f",
+        "n016.cfg": "e9aa5e10bd3b29b07bec543de0801c41f707dee5213442aac517b1b12f321eee",
+        "n017.cfg": "e43e9ff2bd7ba543abb60c0b14b5d107244ccd6749c939c6aeb5094d39adeab3",
+        "n018.cfg": "c34c08d0fda7e23c7bc1ed0ab4d19f554bde0637666332a3fadd12f8632ab819",
+        "n019.cfg": "4757960cfab63d4210ad0cde0553557f06f06a5fa34fcf3d58e39ac9b186f47e",
+        "n020.cfg": "1cc7a546a8e87ccef9ded4210a6fa5acff6461e3ce610d65447e1e944ae26add",
+        "n021.cfg": "ab921afe89820aa48eed6ac9f5aa4970523a2ffae7471454c39c782eb09d3956",
+        "n022.cfg": "63d58d70779227402b048b457576cde48114fc24eaec4ae3ae8cb7cf268c5906",
+        "n023.cfg": "986f5366f1eafbb56cf0165b5e8babe159935649b40047fa54b480e8f0c16d6c",
+        "n024.cfg": "ab3c33d5224f369f5a35c3251b6ebdb55f2092bf9f9085fdd5b0d29849d98d63",
+        "n025.cfg": "993dfa3ed6c1af539769e3024bdaae707ea59b2cb6fad0de1778f90f45960057",
+        "n026.cfg": "bd2b486b5480b13a864f61a05cf644b1660bb66b37bc6909ee749c29bd3b51b2",
+        "n027.cfg": "810cc0aefda60718df8b3651910ea0e58e36f3bacf2e8e2bd93f9ee9ca9148a5",
+        "n028.cfg": "0b2b43e6ce1b48759fe66631e5bd8d04c5d5fc641721b38924d6314cb5e664d1",
+        "n029.cfg": "3c52bba7ed85bcf7dc33e5dc167ab74d36505e487ff88e1e68639d338d4102c2",
+        "n030.cfg": "4663106fa977b4be2c892d64c8bf69f1b990e0c454428e6e4d97e08c2680b8fc",
+        "n031.cfg": "f2b44974ea5527cc69a9b52a4081a34526b0e0c4e2fdfd77674a4953b97f37b3",
+        "n032.cfg": "f958c233f41335a194b20fc75b31814b906caf0926e436b8d99eccdd59c227ef",
+        "n033.cfg": "b4092a244fb396e18eb0f3b41420255f53fdf86b448282db9b5324f59406bc7b",
+        "n034.cfg": "97684b1d5793a9b413cde0f25007b1093295be62736ec8686d8e5ce1aff17468",
+        "n035.cfg": "32267b70d34e220dd41b8a9abcb9ad03c911483ea03a28211f1ee9abee0cf1e6",
+        "n036.cfg": "46f65f23e62be6601fe6be45cae35aa02e52a271cf6272a45cf4e4ea7f373483"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 5.403145086999757,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/serial-diamonds/upstream-known-input/native/snapshot.json": {
+    "snapshot_sha256": "839d9b9acb173b91e49bfa8f258adadf246e01a2508ccd415f057bcbc1151be3",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "6da9dfade7bed4747ad37abff94056376a9fcb0da3ffba277f193afeb214fc67",
+        "n001.cfg": "1f16d171d8e72001c70c9547bdd89938e03365e9b26c08539a012a97361f7b80",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "e41276766be27e169cd97eade5688f1db7c1519bfeaa0001ce03657d96f795e7",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "563e890f971391bc288f3b0a344ae5e3782fa00ec6172ea54506d4b9f4dc374b",
+        "n007.cfg": "09379c4e32c834ae9d005b715ad046d54b4ae86cc65479957c9d88c52a4c5130",
+        "n008.cfg": "ec53ad42341a213716ec1d38195f5510d60c3e1a56c0e995853558ee203c282b",
+        "n009.cfg": "bb0bcf841315f71465a49a0de090acf0c31f6745de422448388ef110ac4b4ca3",
+        "n010.cfg": "b15f7279e2ac7419d6564cbc833a020bf8483959b9cc6fbc8ace4db5c2687524",
+        "n011.cfg": "f2c4a1d6c03f1a4697e949a9f1aede403c850a41e2d2f24e1fefd1909b391e12",
+        "n012.cfg": "479c93c4fb7c9364dd0468ae35d7a23cf7310325e6e7fe3897bba832c56b53ee",
+        "n013.cfg": "90ff782612930aba2ac13b162851a57751d9f47bb4415d8142d78fe717382aa5",
+        "n014.cfg": "3bae804f78f9c063ed40d1671b7ebee0ce3bad051c614244140d3266eb2d4624",
+        "n015.cfg": "419f46e32d0f2f5dc67d373c144fd014d7f183808df4c2a073a71126a1d6937f",
+        "n016.cfg": "e9aa5e10bd3b29b07bec543de0801c41f707dee5213442aac517b1b12f321eee",
+        "n017.cfg": "e43e9ff2bd7ba543abb60c0b14b5d107244ccd6749c939c6aeb5094d39adeab3",
+        "n018.cfg": "c34c08d0fda7e23c7bc1ed0ab4d19f554bde0637666332a3fadd12f8632ab819",
+        "n019.cfg": "4757960cfab63d4210ad0cde0553557f06f06a5fa34fcf3d58e39ac9b186f47e",
+        "n020.cfg": "1cc7a546a8e87ccef9ded4210a6fa5acff6461e3ce610d65447e1e944ae26add",
+        "n021.cfg": "ab921afe89820aa48eed6ac9f5aa4970523a2ffae7471454c39c782eb09d3956",
+        "n022.cfg": "63d58d70779227402b048b457576cde48114fc24eaec4ae3ae8cb7cf268c5906",
+        "n023.cfg": "986f5366f1eafbb56cf0165b5e8babe159935649b40047fa54b480e8f0c16d6c",
+        "n024.cfg": "ab3c33d5224f369f5a35c3251b6ebdb55f2092bf9f9085fdd5b0d29849d98d63",
+        "n025.cfg": "993dfa3ed6c1af539769e3024bdaae707ea59b2cb6fad0de1778f90f45960057",
+        "n026.cfg": "bd2b486b5480b13a864f61a05cf644b1660bb66b37bc6909ee749c29bd3b51b2",
+        "n027.cfg": "810cc0aefda60718df8b3651910ea0e58e36f3bacf2e8e2bd93f9ee9ca9148a5",
+        "n028.cfg": "0b2b43e6ce1b48759fe66631e5bd8d04c5d5fc641721b38924d6314cb5e664d1",
+        "n029.cfg": "3c52bba7ed85bcf7dc33e5dc167ab74d36505e487ff88e1e68639d338d4102c2",
+        "n030.cfg": "4663106fa977b4be2c892d64c8bf69f1b990e0c454428e6e4d97e08c2680b8fc",
+        "n031.cfg": "f2b44974ea5527cc69a9b52a4081a34526b0e0c4e2fdfd77674a4953b97f37b3",
+        "n032.cfg": "f958c233f41335a194b20fc75b31814b906caf0926e436b8d99eccdd59c227ef",
+        "n033.cfg": "b4092a244fb396e18eb0f3b41420255f53fdf86b448282db9b5324f59406bc7b",
+        "n034.cfg": "97684b1d5793a9b413cde0f25007b1093295be62736ec8686d8e5ce1aff17468",
+        "n035.cfg": "32267b70d34e220dd41b8a9abcb9ad03c911483ea03a28211f1ee9abee0cf1e6",
+        "n036.cfg": "46f65f23e62be6601fe6be45cae35aa02e52a271cf6272a45cf4e4ea7f373483"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 7.121147376999943,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-boundary-regression-v2/serial-diamonds/upstream-new-input/native/snapshot.json": {
+    "snapshot_sha256": "d9a19db6478317ba2a73fb42f8d0343dbe955586430c3546d652f17656efa12f",
+    "provenance": {
+      "configs_sha256": {
+        "n000.cfg": "be68a5b4f65bafe6f1531d81142dce211decb072f55b3f3b43dac10ec66ae14c",
+        "n001.cfg": "1f16d171d8e72001c70c9547bdd89938e03365e9b26c08539a012a97361f7b80",
+        "n002.cfg": "05fc02ab7fbbbfb1594ad9310a5e2876354efab4bbf79f006c45870a8473881a",
+        "n003.cfg": "da0c71d0009146a24d58599abc511eb8cd5115346b658ccc710965082a95056b",
+        "n004.cfg": "e41276766be27e169cd97eade5688f1db7c1519bfeaa0001ce03657d96f795e7",
+        "n005.cfg": "a63fa6e0ec7add8dc8022ffc74a37888306e28ab1308e6f96da109b837c5ed56",
+        "n006.cfg": "563e890f971391bc288f3b0a344ae5e3782fa00ec6172ea54506d4b9f4dc374b",
+        "n007.cfg": "09379c4e32c834ae9d005b715ad046d54b4ae86cc65479957c9d88c52a4c5130",
+        "n008.cfg": "ec53ad42341a213716ec1d38195f5510d60c3e1a56c0e995853558ee203c282b",
+        "n009.cfg": "bb0bcf841315f71465a49a0de090acf0c31f6745de422448388ef110ac4b4ca3",
+        "n010.cfg": "b15f7279e2ac7419d6564cbc833a020bf8483959b9cc6fbc8ace4db5c2687524",
+        "n011.cfg": "f2c4a1d6c03f1a4697e949a9f1aede403c850a41e2d2f24e1fefd1909b391e12",
+        "n012.cfg": "479c93c4fb7c9364dd0468ae35d7a23cf7310325e6e7fe3897bba832c56b53ee",
+        "n013.cfg": "90ff782612930aba2ac13b162851a57751d9f47bb4415d8142d78fe717382aa5",
+        "n014.cfg": "3bae804f78f9c063ed40d1671b7ebee0ce3bad051c614244140d3266eb2d4624",
+        "n015.cfg": "419f46e32d0f2f5dc67d373c144fd014d7f183808df4c2a073a71126a1d6937f",
+        "n016.cfg": "e9aa5e10bd3b29b07bec543de0801c41f707dee5213442aac517b1b12f321eee",
+        "n017.cfg": "e43e9ff2bd7ba543abb60c0b14b5d107244ccd6749c939c6aeb5094d39adeab3",
+        "n018.cfg": "c34c08d0fda7e23c7bc1ed0ab4d19f554bde0637666332a3fadd12f8632ab819",
+        "n019.cfg": "4757960cfab63d4210ad0cde0553557f06f06a5fa34fcf3d58e39ac9b186f47e",
+        "n020.cfg": "1cc7a546a8e87ccef9ded4210a6fa5acff6461e3ce610d65447e1e944ae26add",
+        "n021.cfg": "ab921afe89820aa48eed6ac9f5aa4970523a2ffae7471454c39c782eb09d3956",
+        "n022.cfg": "63d58d70779227402b048b457576cde48114fc24eaec4ae3ae8cb7cf268c5906",
+        "n023.cfg": "986f5366f1eafbb56cf0165b5e8babe159935649b40047fa54b480e8f0c16d6c",
+        "n024.cfg": "ab3c33d5224f369f5a35c3251b6ebdb55f2092bf9f9085fdd5b0d29849d98d63",
+        "n025.cfg": "993dfa3ed6c1af539769e3024bdaae707ea59b2cb6fad0de1778f90f45960057",
+        "n026.cfg": "bd2b486b5480b13a864f61a05cf644b1660bb66b37bc6909ee749c29bd3b51b2",
+        "n027.cfg": "810cc0aefda60718df8b3651910ea0e58e36f3bacf2e8e2bd93f9ee9ca9148a5",
+        "n028.cfg": "0b2b43e6ce1b48759fe66631e5bd8d04c5d5fc641721b38924d6314cb5e664d1",
+        "n029.cfg": "3c52bba7ed85bcf7dc33e5dc167ab74d36505e487ff88e1e68639d338d4102c2",
+        "n030.cfg": "4663106fa977b4be2c892d64c8bf69f1b990e0c454428e6e4d97e08c2680b8fc",
+        "n031.cfg": "f2b44974ea5527cc69a9b52a4081a34526b0e0c4e2fdfd77674a4953b97f37b3",
+        "n032.cfg": "f958c233f41335a194b20fc75b31814b906caf0926e436b8d99eccdd59c227ef",
+        "n033.cfg": "b4092a244fb396e18eb0f3b41420255f53fdf86b448282db9b5324f59406bc7b",
+        "n034.cfg": "97684b1d5793a9b413cde0f25007b1093295be62736ec8686d8e5ce1aff17468",
+        "n035.cfg": "32267b70d34e220dd41b8a9abcb9ad03c911483ea03a28211f1ee9abee0cf1e6",
+        "n036.cfg": "46f65f23e62be6601fe6be45cae35aa02e52a271cf6272a45cf4e4ea7f373483"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 7.2807306249997055,
+      "timeout_seconds": 180,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-native-controls/additive-community-correlation/native/snapshot.json": {
+    "snapshot_sha256": "554e31dccb820e39cb1524846a4531f7bf735872f6fc8b07a490b0f93d254cef",
+    "provenance": {
+      "configs_sha256": {
+        "customer.cfg": "50444940fe0277f2572477a780a2d0791dea9bb3d643f1bdb1c882cf2b2a90bc",
+        "isp1.cfg": "3a127ad836a22c7b564256e06293152f4a3ba7e7b90fa308828e594ec61d5523",
+        "isp2.cfg": "6aa2ab24c0bc168a034a01dcb0cd333149f1a1640928e2d01e56379f48cb2eb2",
+        "r1.cfg": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+        "r2.cfg": "fd9b8809fee5b4c841491a3cee0393fed03189ef5c4d2d3a0a2fe5f0b6524be9",
+        "r3.cfg": "684495fc9439ac437b592a7f39e65e3c17cf1b02e60e5c057af30dbb7c773522"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 5.708475094999812,
+      "timeout_seconds": 120,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-native-controls/connected-baseline/native/snapshot.json": {
+    "snapshot_sha256": "d897b4e735f6d5c8928b394f0c892106a565c83eb9e2d2cf01908ebcddefcd39",
+    "provenance": {
+      "configs_sha256": {
+        "customer.cfg": "50444940fe0277f2572477a780a2d0791dea9bb3d643f1bdb1c882cf2b2a90bc",
+        "isp1.cfg": "3a127ad836a22c7b564256e06293152f4a3ba7e7b90fa308828e594ec61d5523",
+        "isp2.cfg": "6aa2ab24c0bc168a034a01dcb0cd333149f1a1640928e2d01e56379f48cb2eb2",
+        "r1.cfg": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+        "r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+        "r3.cfg": "684495fc9439ac437b592a7f39e65e3c17cf1b02e60e5c057af30dbb7c773522"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 5.610257812999862,
+      "timeout_seconds": 120,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-native-controls/exact-prefix-override/native/snapshot.json": {
+    "snapshot_sha256": "c3cdb5feec263f857493f4dcea71d509efce474b0b5ca093fba8e6e0ce3864c3",
+    "provenance": {
+      "configs_sha256": {
+        "customer.cfg": "50444940fe0277f2572477a780a2d0791dea9bb3d643f1bdb1c882cf2b2a90bc",
+        "isp1.cfg": "3a127ad836a22c7b564256e06293152f4a3ba7e7b90fa308828e594ec61d5523",
+        "isp2.cfg": "6aa2ab24c0bc168a034a01dcb0cd333149f1a1640928e2d01e56379f48cb2eb2",
+        "r1.cfg": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+        "r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+        "r3.cfg": "968cce18ad78064c5f5cf1b4658f63a2367f3e2f966e307ae95d9db6d144c866"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 6.2598802719999185,
+      "timeout_seconds": 120,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-native-controls/export-prepend/native/snapshot.json": {
+    "snapshot_sha256": "8e93bb6b2f93354f2d3cdd78e654086ff403df33338db081cc1b22d685ee920f",
+    "provenance": {
+      "configs_sha256": {
+        "customer.cfg": "50444940fe0277f2572477a780a2d0791dea9bb3d643f1bdb1c882cf2b2a90bc",
+        "isp1.cfg": "3a127ad836a22c7b564256e06293152f4a3ba7e7b90fa308828e594ec61d5523",
+        "isp2.cfg": "6aa2ab24c0bc168a034a01dcb0cd333149f1a1640928e2d01e56379f48cb2eb2",
+        "r1.cfg": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+        "r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+        "r3.cfg": "f56d8c1aed094ea15b37c97f44beaec749d9f2cd1c4fd5bbf8f7ed0c06fa72e8"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 6.058541498000068,
+      "timeout_seconds": 120,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-native-controls/export-receiver-as-loop/native/snapshot.json": {
+    "snapshot_sha256": "6d70258f2bddc8aace5df49ac0d66474b47478d53c4e0d5c29deac7d6383b612",
+    "provenance": {
+      "configs_sha256": {
+        "customer.cfg": "50444940fe0277f2572477a780a2d0791dea9bb3d643f1bdb1c882cf2b2a90bc",
+        "isp1.cfg": "3a127ad836a22c7b564256e06293152f4a3ba7e7b90fa308828e594ec61d5523",
+        "isp2.cfg": "6aa2ab24c0bc168a034a01dcb0cd333149f1a1640928e2d01e56379f48cb2eb2",
+        "r1.cfg": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+        "r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+        "r3.cfg": "8fcba86a27cd8fa15c3c71430bd852b98329928b5a016cc2ed346a750b56ec21"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 6.474881289999757,
+      "timeout_seconds": 120,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-native-controls/import-prepend-withdraws-ecmp/native/snapshot.json": {
+    "snapshot_sha256": "8088f82830daa5d4165acfdb455d6e5316c254ca14031c2cc869a838fdb0c791",
+    "provenance": {
+      "configs_sha256": {
+        "customer.cfg": "50444940fe0277f2572477a780a2d0791dea9bb3d643f1bdb1c882cf2b2a90bc",
+        "isp1.cfg": "3a127ad836a22c7b564256e06293152f4a3ba7e7b90fa308828e594ec61d5523",
+        "isp2.cfg": "6aa2ab24c0bc168a034a01dcb0cd333149f1a1640928e2d01e56379f48cb2eb2",
+        "r1.cfg": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+        "r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+        "r3.cfg": "1554c32dd6c96b57d068b2fb8e827e5c37a0be63e3baf1b3066b04d074c11433"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 5.896311477999916,
+      "timeout_seconds": 120,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-native-controls/raw-original/native/snapshot.json": {
+    "snapshot_sha256": "39b180800148c89a1039455637942571a6f719068d30731361f9335bca8ce691",
+    "provenance": {
+      "configs_sha256": {
+        "customer.cfg": "8e79b70cce7bfcf40a83ecbb4f4a8babc39cd720c22fae3bbfd2f03c06001387",
+        "isp1.cfg": "ed253336d2b3b2671fbaabc909357772f9eda30094ef0a7238b246e6e3fce87b",
+        "isp2.cfg": "142f1f6638b5b87b883c13c3480a0d7c6cb48e14a2b5f74f339653364f9763e2",
+        "r1.cfg": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+        "r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+        "r3.cfg": "684495fc9439ac437b592a7f39e65e3c17cf1b02e60e5c057af30dbb7c773522"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 5.550727825000195,
+      "timeout_seconds": 120,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-e2e-final/baseline/snapshot.json": {
+    "snapshot_sha256": "b23c08323ae948b5f707ecbaf76e00003da1e6ec9ccf557af582d8cdd58b9291",
+    "provenance": {
+      "configs_sha256": {
+        "customer.cfg": "50444940fe0277f2572477a780a2d0791dea9bb3d643f1bdb1c882cf2b2a90bc",
+        "isp1.cfg": "3a127ad836a22c7b564256e06293152f4a3ba7e7b90fa308828e594ec61d5523",
+        "isp2.cfg": "6aa2ab24c0bc168a034a01dcb0cd333149f1a1640928e2d01e56379f48cb2eb2",
+        "r1.cfg": "603a0a8e4c5e2108f47e6c096e4ee685d1ce9c9528c6c432697fa4b97f13346a",
+        "r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+        "r3.cfg": "684495fc9439ac437b592a7f39e65e3c17cf1b02e60e5c057af30dbb7c773522"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 3.072378684999876,
+      "timeout_seconds": 120,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512",
+        "-Dstarloom.flow.requests=/home/deza/codes/starloom/experiments/ebgp/runs/task1-e2e-final/flow-requests.json"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  },
+  "task1-e2e-final/final/snapshot.json": {
+    "snapshot_sha256": "d1fd679ee5f365b9257b06aa1daae98e5cc7dfeca126e77221a312326d12d534",
+    "provenance": {
+      "configs_sha256": {
+        "customer.cfg": "50444940fe0277f2572477a780a2d0791dea9bb3d643f1bdb1c882cf2b2a90bc",
+        "isp1.cfg": "3a127ad836a22c7b564256e06293152f4a3ba7e7b90fa308828e594ec61d5523",
+        "isp2.cfg": "6aa2ab24c0bc168a034a01dcb0cd333149f1a1640928e2d01e56379f48cb2eb2",
+        "r1.cfg": "413a923c5ff4f1fd4356821f6f45f28c205c7e69ac0f6f821e73f14f4ec641fb",
+        "r2.cfg": "35f310134bd967f3b4edcd87e52be15026478bf7f1ee9e9b416fe2e9a7185599",
+        "r3.cfg": "d603757a43208b5143fbc216bb6db42975d4ca2783dc56a1fecee38d16da1a99"
+      },
+      "runtime_sha256": "1d22fd2b56cf2c562be8a08c7903aae3dd4b9c458a2183fc808ea435b97cabd8",
+      "probe_sha256": "b64969c120e0cb637cddf2159dcab0d8d35544087519e1ef964054ee30d3ce8b",
+      "process_wall_seconds": 4.275791617999857,
+      "timeout_seconds": 120,
+      "observer_options": [
+        "-Dstarloom.trace.limit=512",
+        "-Dstarloom.flow.requests=/home/deza/codes/starloom/experiments/ebgp/runs/task1-e2e-final/flow-requests.json"
+      ],
+      "phase": "fresh full-snapshot native concrete simulation, not incremental configuration repair"
+    }
+  }
+}

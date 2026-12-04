@@ -70,3 +70,9 @@ python3 -m unittest discover -s experiments/ebgp -p 'test_*.py'
 ```
 
 本阶段证据在 `evidence/20261204-boundary/`。这是设备边界探索的第一步；完整 AG 机制仍待建立。
+
+## user-study 扩展的接口边界
+
+[userstudy_task1](USERSTUDY_TASK1.md) 新增可选的 prefix-list predicate 输入和 route-map clause disposition 实现选择。后者是所有调用共享的局部配置参数，artifact 明确标记 `input_kind=implementation-parameter`，不能称为语义 route input。policy relation 的 profile 和缓存身份区分这两种能力开关；可改变 deny/permit 的分支一并参与字段依赖分析。
+
+固定 prepend 用 transient policy effect 传递，协议 envelope 应用到相关 AS-path slots 后清除。ECMP selection 和路径集合能力仍在边界外，policy relation 不是完整 RIB AG。对于一个 projected shape 同时具有不同 AS path 的情况，当前实现明确拒绝，而非破坏路径相关性。

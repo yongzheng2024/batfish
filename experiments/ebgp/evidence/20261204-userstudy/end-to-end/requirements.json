@@ -1,0 +1,76 @@
+{
+  "status": "FUNCTIONAL_REQUIREMENTS_DERIVED",
+  "decisions": {
+    "[\"r1\",\"route-map\",\"R1_OUT_TO_R3\",{\"clause\":100,\"parameter\":\"permit\"}]": false,
+    "[\"r1\",\"route-map\",\"R1_OUT_TO_R3\",{\"clause\":20,\"parameter\":\"permit\"}]": true,
+    "[\"r1\",\"route-map\",\"R1_OUT_TO_R3\",{\"clause\":10,\"parameter\":\"permit\"}]": false,
+    "[\"r3\",\"community-list\",\"400100\",[]]": false,
+    "[\"r3\",\"community-list\",\"500200\",[]]": false,
+    "[\"r3\",\"route-map\",\"R3_IN_FROM_R2\",{\"clause\":100,\"parameter\":\"permit\"}]": false,
+    "[\"r3\",\"route-map\",\"R3_IN_FROM_R2\",{\"clause\":10,\"parameter\":\"permit\"}]": true,
+    "[\"r3\",\"route-map\",\"R3_IN_FROM_R2\",{\"clause\":20,\"parameter\":\"permit\"}]": true,
+    "[\"r2\",\"route-map\",\"R2_OUT_TO_R1\",{\"clause\":10,\"parameter\":\"permit\"}]": true,
+    "[\"r2\",\"prefix-list\",\"isp2_network\",\"203.0.113.0/24\"]": true,
+    "[\"r2\",\"route-map\",\"R2_IN_FROM_ISP2\",{\"clause\":10,\"parameter\":\"permit\"}]": true,
+    "[\"r3\",\"community-list\",\"400100\",[\"500:200\"]]": false,
+    "[\"r3\",\"community-list\",\"500200\",[\"500:200\"]]": true,
+    "[\"r1\",\"route-map\",\"R1_IN_FROM_ISP1\",{\"clause\":10,\"parameter\":\"permit\"}]": true,
+    "[\"r1\",\"route-map\",\"R1_IN_FROM_ISP1\",{\"clause\":100,\"parameter\":\"permit\"}]": false,
+    "[\"r1\",\"community-list\",\"400100\",[\"400:100\"]]": true,
+    "[\"r3\",\"community-list\",\"400100\",[\"400:100\"]]": false,
+    "[\"r3\",\"community-list\",\"500200\",[\"400:100\"]]": true,
+    "[\"r1\",\"prefix-list\",\"isp1_network\",\"198.51.100.0/24\"]": true,
+    "[\"r1\",\"prefix-list\",\"isp1_network\",\"192.0.2.0/24\"]": true,
+    "[\"r2\",\"prefix-list\",\"default_ips\",\"192.0.2.0/24\"]": true,
+    "[\"r2\",\"route-map\",\"R2_OUT_TO_ISP2\",{\"clause\":100,\"parameter\":\"permit\"}]": true,
+    "[\"r2\",\"route-map\",\"R2_OUT_TO_ISP2\",{\"clause\":10,\"parameter\":\"permit\"}]": false,
+    "[\"r2\",\"community-list\",\"400100\",[\"400:100\"]]": true,
+    "[\"r1\",\"community-list\",\"200100\",[]]": false,
+    "[\"r1\",\"route-map\",\"R1_OUT_TO_ISP1\",{\"clause\":100,\"parameter\":\"permit\"}]": true,
+    "[\"r1\",\"route-map\",\"R1_OUT_TO_ISP1\",{\"clause\":20,\"parameter\":\"permit\"}]": false,
+    "[\"r1\",\"route-map\",\"R1_OUT_TO_ISP1\",{\"clause\":10,\"parameter\":\"permit\"}]": false,
+    "[\"r1\",\"community-list\",\"200100\",[\"200:100\"]]": true,
+    "[\"r1\",\"community-list\",\"400100\",[\"200:100\"]]": false,
+    "[\"r3\",\"prefix-list\",\"private_ips\",\"192.168.128.0/24\"]": true,
+    "[\"r3\",\"route-map\",\"R3_IN_FROM_Customer\",{\"clause\":10,\"parameter\":\"permit\"}]": false,
+    "[\"r3\",\"route-map\",\"R3_IN_FROM_Customer\",{\"clause\":100,\"parameter\":\"permit\"}]": true,
+    "[\"r3\",\"prefix-list\",\"private_ips\",\"192.168.129.0/24\"]": false,
+    "[\"r3\",\"prefix-list\",\"default_ips\",\"192.168.129.0/24\"]": false
+  },
+  "stats": {
+    "work": 129,
+    "components": 2,
+    "decisions_tried": 40,
+    "backtracks": 2,
+    "local_checks": 40,
+    "learned_conflicts": 0,
+    "nogood_hits": 0
+  },
+  "events": [
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    },
+    {
+      "kind": "intent_conflict",
+      "intents": [
+        "ecmp-r3-isp2"
+      ]
+    },
+    {
+      "kind": "reselect_witness",
+      "intents": [
+        "property-07"
+      ]
+    }
+  ],
+  "distinct_obligations": 8
+}

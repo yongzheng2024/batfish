@@ -1,0 +1,32 @@
+[
+  {
+    "device": "customer",
+    "before": "ip route 192.168.128.0 255.255.255.0 Null0",
+    "after": "interface Loopback1\n ip address 192.168.128.1 255.255.255.0\n!",
+    "prefix": "192.168.128.0/24"
+  },
+  {
+    "device": "customer",
+    "before": "ip route 192.168.129.0 255.255.255.0 Null0",
+    "after": "interface Loopback2\n ip address 192.168.129.1 255.255.255.0\n!",
+    "prefix": "192.168.129.0/24"
+  },
+  {
+    "device": "isp1",
+    "before": "ip route 192.0.2.0    255.255.255.0 Null0",
+    "after": "interface Loopback1\n ip address 192.0.2.1 255.255.255.0\n!",
+    "prefix": "192.0.2.0/24"
+  },
+  {
+    "device": "isp1",
+    "before": "ip route 198.51.100.0 255.255.255.0 Null0",
+    "after": "interface Loopback2\n ip address 198.51.100.1 255.255.255.0\n!",
+    "prefix": "198.51.100.0/24"
+  },
+  {
+    "device": "isp2",
+    "before": "ip route 203.0.113.0 255.255.255.0 Null0",
+    "after": "interface Loopback1\n ip address 203.0.113.1 255.255.255.0\n!",
+    "prefix": "203.0.113.0/24"
+  }
+]

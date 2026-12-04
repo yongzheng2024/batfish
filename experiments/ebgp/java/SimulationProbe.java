@@ -19,6 +19,11 @@ import org.batfish.datamodel.BgpPeerConfigId;
 import org.batfish.datamodel.BgpSessionProperties;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.DataPlane;
+import org.batfish.datamodel.Flow;
+import org.batfish.datamodel.Ip;
+import org.batfish.datamodel.IpProtocol;
+import org.batfish.datamodel.flow.Trace;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.batfish.datamodel.answers.ConvertConfigurationAnswerElement;
 import org.batfish.datamodel.answers.DataPlaneAnswerElement;
 import org.batfish.datamodel.answers.ParseVendorConfigurationAnswerElement;
@@ -152,6 +157,35 @@ public final class SimulationProbe {
       result.put("route_message_observation", RouteMessageObserver.snapshot());
       result.put("parse_seconds", (parsed - started) / 1e9);
       result.put("simulation_seconds", (simulated - parsed) / 1e9);
+      String requestsPath = System.getProperty("starloom.flow.requests");
+      if (requestsPath != null) {
+        JsonNode requests = BatfishObjectMapper.mapper().readTree(Files.readAllBytes(Paths.get(requestsPath)));
+        Map<Flow, List<String>> identifiers = new TreeMap<>();
+        for (JsonNode request : requests) {
+          Flow flow = Flow.builder().setIngressNode(request.get("source").asText())
+              .setIngressVrf("default").setSrcIp(Ip.parse("10.255.255.254"))
+              .setDstIp(Ip.parse(request.get("destination").asText()))
+              .setIpProtocol(IpProtocol.TCP).setSrcPort(40000).setDstPort(443).build();
+          identifiers.computeIfAbsent(flow, k -> new ArrayList<>()).add(request.get("id").asText());
+        }
+        Map<Flow, List<Trace>> traces = bf.getTracerouteEngine(bf.getSnapshot())
+            .computeTraces(identifiers.keySet(), false);
+        List<Map<String, Object>> records = new ArrayList<>();
+        traces.forEach((flow, pathsForFlow) -> {
+          Map<String, Object> record = new LinkedHashMap<>();
+          record.put("ids", identifiers.get(flow));
+          record.put("source", flow.getIngressNode());
+          record.put("destination", flow.getDstIp().toString());
+          record.put("traces", pathsForFlow.stream().map(trace -> {
+            Map<String, Object> path = new LinkedHashMap<>();
+            path.put("disposition", trace.getDisposition().toString());
+            path.put("hops", trace.getHops().stream().map(hop -> hop.getNode().getName()).collect(Collectors.toList()));
+            return path;
+          }).collect(Collectors.toList()));
+          records.add(record);
+        });
+        result.put("flow_traces", records);
+      }
       Files.write(
           output,
           (BatfishObjectMapper.writePrettyStringRuntimeError(result) + "\n")
