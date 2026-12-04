@@ -1,0 +1,72 @@
+{
+  "properties": [
+    {
+      "description": "USER STUDY TASK 1: ECMP Reachability",
+      "type": "reachability",
+      "ingressNodeRegex": "r3",
+      "finalNodeRegex": "isp2",
+      "dstIps": [
+        "203.0.113.0/24"
+      ]
+    },
+    {
+      "description": "USER STUDY TASK 2: Private Prefix Filtering",
+      "type": "reachability",
+      "ingressNodeRegex": "r3",
+      "finalNodeRegex": "customer",
+      "dstIps": [
+        "192.168.128.0/24"
+      ],
+      "negate": true
+    },
+    {
+      "description": "USER STUDY TASK 2: Private Prefix Filtering",
+      "type": "reachability",
+      "ingressNodeRegex": "r3",
+      "finalNodeRegex": "customer",
+      "dstIps": [
+        "192.168.129.0/24"
+      ],
+      "negate": true
+    },
+    {
+      "description": "USER STUDY TASK 3: Customer Reachability",
+      "type": "reachability",
+      "ingressNodeRegex": "customer",
+      "finalNodeRegex": "isp1",
+      "dstIps": [
+        "198.51.100.0/24"
+      ]
+    },
+    {
+      "description": "USER STUDY TASK 4: No Transit",
+      "type": "reachability",
+      "ingressNodeRegex": "isp2",
+      "finalNodeRegex": "isp1",
+      "dstIps": [
+        "192.0.2.0/24"
+      ],
+      "negate": true
+    },
+    {
+      "description": "USER STUDY TASK 4: No Transit",
+      "type": "reachability",
+      "ingressNodeRegex": "isp2",
+      "finalNodeRegex": "isp1",
+      "dstIps": [
+        "198.51.100.0/24"
+      ],
+      "negate": true
+    },
+    {
+      "description": "USER STUDY TASK 4: No Transit",
+      "type": "reachability",
+      "ingressNodeRegex": "isp1",
+      "finalNodeRegex": "isp2",
+      "dstIps": [
+        "203.0.113.0/24"
+      ],
+      "negate": true
+    }
+  ]
+}
