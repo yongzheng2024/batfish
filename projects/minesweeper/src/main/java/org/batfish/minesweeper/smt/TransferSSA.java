@@ -2063,6 +2063,8 @@ class TransferSSA {
 
       } else if (stmt instanceof PrependAsPath) {
         // TODO: modify metric to aspathLength.
+        // TODO: Model AS sequences and extend the object interface before supporting exact AS-path
+        // or regex requirements; the current abstraction records only the prepend length.
         curP.debug("PrependAsPath");
         PrependAsPath pap = (PrependAsPath) stmt;
 
@@ -2475,6 +2477,9 @@ class TransferSSA {
   }
 
   private void requireProgrammableEbgp() {
+    // TODO: Extend object inputs/results and protocol-specific connections before admitting iBGP
+    // or other protocols. Even for eBGP, unsupported policy operations must remain rejected; add
+    // native-versus-closed equivalence checks with accepting routes when expanding support.
     if (!_proto.isBgp() || _enc.getGraph().peerType(_graphEdge) != Graph.BgpSendType.TO_EBGP) {
       throw new IllegalArgumentException("Programmable objects currently require eBGP call sites");
     }
