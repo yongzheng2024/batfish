@@ -307,10 +307,6 @@ final class ConfigurationObjectFunctions {
   }
 
   private DatatypeSort resultSort(int communityWidth) {
-    // TODO: Extend the bounded route-map result when supporting additional policy effects (e.g.,
-    // next hop or origin), together with native compilation and connection constraints. Currently
-    // only acceptance, AS-path length, MED, local preference, and dictionary-based communities are
-    // programmable; prefix length, admin distance, and auxiliary fields retain native constraints.
     checkArgument(communityWidth > 0, "A route-map requires a nonempty community schema");
     if (_routeResult != null) {
       checkArgument(
