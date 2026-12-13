@@ -9,10 +9,12 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Interface;
+import org.batfish.datamodel.NetworkConfigurations;
 import org.batfish.datamodel.Topology;
 import org.batfish.datamodel.isis.IsisInterfaceLevelSettings;
 import org.batfish.datamodel.isis.IsisInterfaceSettings;
 import org.batfish.datamodel.ospf.OspfInterfaceSettings;
+import org.batfish.datamodel.ospf.OspfTopologyUtils;
 import org.batfish.starloom.model.StarLoomEdit;
 
 /**
@@ -49,7 +51,7 @@ public final class IgpEditApplier implements EditApplier {
         applySetOspfCost(iface, Integer.parseInt(p.get("cost")));
         break;
       case SET_OSPF_PASSIVE:
-        applySetOspfPassive(iface, Boolean.parseBoolean(p.get("passive")));
+        applySetOspfPassive(configs, iface, parseStrictBoolean(p.get("passive"), "passive"));
         break;
       case SET_ISIS_METRIC:
         applySetIsisMetric(iface, p.getOrDefault("level", "both"), Long.parseLong(p.get("metric")));
@@ -59,7 +61,21 @@ public final class IgpEditApplier implements EditApplier {
     }
   }
 
+  private static boolean parseStrictBoolean(@Nullable String raw, String paramName) {
+    checkArgument(raw != null && !raw.trim().isEmpty(), "Missing boolean parameter: %s", paramName);
+    String norm = raw.trim().toLowerCase(Locale.ROOT);
+    if ("true".equals(norm)) {
+      return true;
+    }
+    if ("false".equals(norm)) {
+      return false;
+    }
+    throw new IllegalArgumentException(
+        "Invalid boolean value '" + raw + "' for parameter " + paramName);
+  }
+
   private static void applySetOspfCost(Interface iface, int cost) {
+    checkArgument(cost >= 1 && cost <= 65535, "OSPF cost must be in [1, 65535], got %s", cost);
     OspfInterfaceSettings cur = iface.getOspfSettings();
     checkArgument(
         cur != null,
@@ -69,7 +85,8 @@ public final class IgpEditApplier implements EditApplier {
     cur.setCost(cost);
   }
 
-  private static void applySetOspfPassive(Interface iface, boolean passive) {
+  private static void applySetOspfPassive(
+      SortedMap<String, Configuration> configs, Interface iface, boolean passive) {
     OspfInterfaceSettings cur = iface.getOspfSettings();
     checkArgument(
         cur != null,
@@ -91,24 +108,28 @@ public final class IgpEditApplier implements EditApplier {
             .setProcess(cur.getProcess())
             .build();
     iface.setOspfSettings(updated);
+    OspfTopologyUtils.initNeighborConfigs(NetworkConfigurations.of(configs));
   }
 
   private static void applySetIsisMetric(Interface iface, String level, long metric) {
+    checkArgument(metric >= 1, "IS-IS metric must be >= 1, got %s", metric);
     IsisInterfaceSettings cur = iface.getIsis();
     checkArgument(
         cur != null,
         "IS-IS settings not configured on %s:%s",
         iface.getOwner().getHostname(),
         iface.getName());
-    String norm = level.toLowerCase(Locale.ROOT);
+    String norm = level == null ? "" : level.trim().toLowerCase(Locale.ROOT);
+    boolean updateL1 = "l1".equals(norm) || "level1".equals(norm) || "both".equals(norm);
+    boolean updateL2 = "l2".equals(norm) || "level2".equals(norm) || "both".equals(norm);
+    checkArgument(
+        updateL1 || updateL2,
+        "Invalid IS-IS level '%s'; expected l1, level1, l2, level2, or both",
+        level);
     IsisInterfaceLevelSettings l1 =
-        ("l1".equals(norm) || "level1".equals(norm) || "both".equals(norm))
-            ? withLevelCost(cur.getLevel1(), metric)
-            : cur.getLevel1();
+        updateL1 ? withLevelCost(cur.getLevel1(), metric) : cur.getLevel1();
     IsisInterfaceLevelSettings l2 =
-        ("l2".equals(norm) || "level2".equals(norm) || "both".equals(norm))
-            ? withLevelCost(cur.getLevel2(), metric)
-            : cur.getLevel2();
+        updateL2 ? withLevelCost(cur.getLevel2(), metric) : cur.getLevel2();
     IsisInterfaceSettings updated =
         IsisInterfaceSettings.builder()
             .setBfdLivenessDetectionMinimumInterval(cur.getBfdLivenessDetectionMinimumInterval())

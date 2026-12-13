@@ -30,11 +30,13 @@ import org.batfish.datamodel.routing_policy.RoutingPolicy;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
+import org.batfish.datamodel.routing_policy.expr.CommunitySetExpr;
 import org.batfish.datamodel.routing_policy.expr.Conjunction;
 import org.batfish.datamodel.routing_policy.expr.DestinationNetwork;
 import org.batfish.datamodel.routing_policy.expr.Disjunction;
 import org.batfish.datamodel.routing_policy.expr.ExplicitAs;
 import org.batfish.datamodel.routing_policy.expr.LiteralAsList;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunityConjunction;
 import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.LiteralLong;
 import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
@@ -250,6 +252,31 @@ public final class PolicyEditApplier implements EditApplier {
     while (current != null && !current.isEmpty()) {
       If ifStmt = findFirstIf(current);
       if (ifStmt == null) {
+        if (hasExplicitClauseTerminal(current)) {
+          int seq = parseSeqFromStatements(current, fallbackSeq);
+          If synthetic =
+              new If(
+                  "~" + seq + "~",
+                  BooleanExprs.TRUE,
+                  new ArrayList<>(current),
+                  new ArrayList<>(
+                      Collections.singletonList(
+                          Statements.ReturnLocalDefaultAction.toStaticStatement())));
+          LineAction action = inferClauseAction(synthetic.getTrueStatements());
+          List<Long> prepends = extractPrependAsns(synthetic.getTrueStatements());
+          Long localPref = extractLocalPref(synthetic.getTrueStatements());
+          Long med = extractMed(synthetic.getTrueStatements());
+          clauses.add(
+              new ClauseView(
+                  seq,
+                  synthetic,
+                  action,
+                  Collections.emptyList(),
+                  Collections.emptyList(),
+                  prepends,
+                  localPref,
+                  med));
+        }
         break;
       }
       int seq = parseSeqFromComment(ifStmt.getComment(), fallbackSeq);
@@ -265,6 +292,32 @@ public final class PolicyEditApplier implements EditApplier {
       current = ifStmt.getFalseStatements();
     }
     return clauses;
+  }
+
+  private static boolean hasExplicitClauseTerminal(List<Statement> stmts) {
+    for (Statement s : stmts) {
+      if (isExplicitReturn(s)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isExplicitReturn(Statement s) {
+    return s.equals(Statements.ReturnTrue.toStaticStatement())
+        || s.equals(Statements.ExitAccept.toStaticStatement())
+        || s.equals(Statements.ReturnFalse.toStaticStatement())
+        || s.equals(Statements.ExitReject.toStaticStatement());
+  }
+
+  private static int parseSeqFromStatements(List<Statement> stmts, int fallback) {
+    for (Statement s : stmts) {
+      int parsed = parseSeqFromComment(s.getComment(), -1);
+      if (parsed >= 0) {
+        return parsed;
+      }
+    }
+    return fallback;
   }
 
   @Nullable
@@ -389,6 +442,13 @@ public final class PolicyEditApplier implements EditApplier {
     config.getRouteFilterLists().put(plName, new RouteFilterList(plName, lines));
   }
 
+  private static CommunitySetExpr buildCommunityMatchExpr(List<Community> communities) {
+    checkArgument(!communities.isEmpty(), "Community list entry requires at least one community");
+    return communities.size() == 1
+        ? new LiteralCommunitySet(communities)
+        : new LiteralCommunityConjunction(communities);
+  }
+
   private static void applyCreateCommunityList(
       Configuration config, String clName, LineAction action, List<String> communities) {
     List<CommunityListLine> lines = new ArrayList<>();
@@ -397,7 +457,7 @@ public final class PolicyEditApplier implements EditApplier {
       for (String raw : communities) {
         parsed.add(StandardCommunity.parse(raw));
       }
-      lines.add(new CommunityListLine(action, new LiteralCommunitySet(parsed)));
+      lines.add(new CommunityListLine(action, buildCommunityMatchExpr(parsed)));
     }
     config.getCommunityLists().put(clName, new CommunityList(clName, lines, false));
   }
@@ -445,10 +505,11 @@ public final class PolicyEditApplier implements EditApplier {
   private static void applyAddCommunityListEntry(
       Configuration config, String clName, LineAction action, List<Community> communities) {
     CommunityList existing = config.getCommunityLists().get(clName);
+    boolean invertMatch = existing != null && existing.getInvertMatch();
     List<CommunityListLine> lines =
         existing == null ? new ArrayList<>() : new ArrayList<>(existing.getLines());
-    lines.add(new CommunityListLine(action, new LiteralCommunitySet(communities)));
-    config.getCommunityLists().put(clName, new CommunityList(clName, lines, false));
+    lines.add(new CommunityListLine(action, buildCommunityMatchExpr(communities)));
+    config.getCommunityLists().put(clName, new CommunityList(clName, lines, invertMatch));
   }
 
   private static void applyAddRmClause(
@@ -529,7 +590,8 @@ public final class PolicyEditApplier implements EditApplier {
 
   private static void applyFlipRmClause(Configuration config, String rmName, int seq) {
     RoutingPolicy policy = requirePolicy(config, rmName);
-    ClauseView target = requireClause(policy, rmName, seq);
+    List<ClauseView> clauses = extractClauses(policy);
+    ClauseView target = requireClause(clauses, rmName, seq);
     List<Statement> updated = new ArrayList<>();
     boolean replaced = false;
     for (Statement s : target.ifStmt.getTrueStatements()) {
@@ -552,6 +614,7 @@ public final class PolicyEditApplier implements EditApplier {
               : Statements.ReturnTrue.toStaticStatement());
     }
     target.ifStmt.setTrueStatements(updated);
+    persistClauses(policy, clauses);
   }
 
   private static void applyRebindRmObject(
@@ -562,7 +625,8 @@ public final class PolicyEditApplier implements EditApplier {
       String oldObject,
       String newObject) {
     RoutingPolicy policy = requirePolicy(config, rmName);
-    ClauseView target = requireClause(policy, rmName, seq);
+    List<ClauseView> clauses = extractClauses(policy);
+    ClauseView target = requireClause(clauses, rmName, seq);
     String normType = objectType.toLowerCase(Locale.ROOT);
     if ("prefix_list".equals(normType)) {
       target.ifStmt.setGuard(replaceNamedPrefixSet(target.ifStmt.getGuard(), oldObject, newObject));
@@ -572,12 +636,14 @@ public final class PolicyEditApplier implements EditApplier {
     } else {
       throw new IllegalArgumentException("Unsupported rebind objectType: " + objectType);
     }
+    persistClauses(policy, clauses);
   }
 
   private static void applySetRmAttribute(
       Configuration config, String rmName, int seq, String attribute, @Nullable String value) {
     RoutingPolicy policy = requirePolicy(config, rmName);
-    ClauseView target = requireClause(policy, rmName, seq);
+    List<ClauseView> clauses = extractClauses(policy);
+    ClauseView target = requireClause(clauses, rmName, seq);
     checkArgument(attribute != null && !attribute.isEmpty(), "attribute must be specified");
     String norm = attribute.toLowerCase(Locale.ROOT);
     switch (norm) {
@@ -633,6 +699,15 @@ public final class PolicyEditApplier implements EditApplier {
       default:
         throw new IllegalArgumentException("Unsupported route-map attribute: " + attribute);
     }
+    persistClauses(policy, clauses);
+  }
+
+  private static void persistClauses(RoutingPolicy policy, List<ClauseView> clauses) {
+    List<If> ordered = new ArrayList<>(clauses.size());
+    for (ClauseView cv : clauses) {
+      ordered.add(cv.ifStmt);
+    }
+    rebuildIfChain(policy, ordered);
   }
 
   @Nullable
@@ -650,13 +725,31 @@ public final class PolicyEditApplier implements EditApplier {
   private static void replaceClauseStatement(
       If clause, Class<? extends Statement> stmtClass, @Nullable Statement replacement) {
     List<Statement> updated = new ArrayList<>();
+    int firstMatchIdx = -1;
     for (Statement s : clause.getTrueStatements()) {
-      if (!stmtClass.isInstance(s)) {
+      if (stmtClass.isInstance(s)) {
+        if (firstMatchIdx < 0) {
+          firstMatchIdx = updated.size();
+        }
+      } else {
         updated.add(s);
       }
     }
     if (replacement != null) {
-      updated.add(0, replacement);
+      if (firstMatchIdx >= 0) {
+        updated.add(firstMatchIdx, replacement);
+      } else if (replacement instanceof SetCommunity) {
+        updated.add(0, replacement);
+      } else {
+        int insertAt = updated.size();
+        for (int i = 0; i < updated.size(); i++) {
+          if (isExplicitReturn(updated.get(i))) {
+            insertAt = i;
+            break;
+          }
+        }
+        updated.add(insertAt, replacement);
+      }
     }
     clause.setTrueStatements(updated);
   }
@@ -748,8 +841,8 @@ public final class PolicyEditApplier implements EditApplier {
     return policy;
   }
 
-  private static ClauseView requireClause(RoutingPolicy policy, String rmName, int seq) {
-    for (ClauseView cv : extractClauses(policy)) {
+  private static ClauseView requireClause(List<ClauseView> clauses, String rmName, int seq) {
+    for (ClauseView cv : clauses) {
       if (cv.seq == seq) {
         return cv;
       }

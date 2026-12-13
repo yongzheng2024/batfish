@@ -102,6 +102,9 @@ public final class BatfishConfigEditor {
       cloned.setIpAccessLists(new TreeMap<>(cloned.getIpAccessLists()));
       for (Vrf vrf : cloned.getVrfs().values()) {
         vrf.setStaticRoutes(new TreeSet<>(vrf.getStaticRoutes()));
+        if (vrf.getBgpProcess() != null) {
+          vrf.getBgpProcess().setNeighbors(new TreeMap<>(vrf.getBgpProcess().getActiveNeighbors()));
+        }
       }
       configs.put(entry.getKey(), cloned);
     }

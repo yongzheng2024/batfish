@@ -129,7 +129,13 @@ public final class AclEditApplier implements EditApplier {
     List<AclLine> lines = new ArrayList<>(existing.getLines());
     String indexStr = p.get("index");
     if (indexStr != null && !indexStr.trim().isEmpty()) {
-      int idx = Math.max(0, Math.min(lines.size(), Integer.parseInt(indexStr.trim())));
+      int idx = Integer.parseInt(indexStr.trim());
+      checkArgument(
+          idx >= 0 && idx <= lines.size(),
+          "ACL line insertion index %s out of bounds for %s (size %s)",
+          idx,
+          aclName,
+          lines.size());
       lines.add(idx, newLine);
     } else {
       lines.add(newLine);

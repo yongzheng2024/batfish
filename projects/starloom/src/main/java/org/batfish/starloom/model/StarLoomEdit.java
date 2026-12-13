@@ -3,7 +3,7 @@ package org.batfish.starloom.model;
 import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSortedMap;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -147,7 +147,7 @@ public final class StarLoomEdit {
     _device = requireNonNull(device, "device");
     _targetObject = requireNonNull(targetObject, "targetObject");
     _cost = cost;
-    _params = ImmutableMap.copyOf(params);
+    _params = ImmutableSortedMap.copyOf(params);
     _description = requireNonNull(description, "description");
   }
 

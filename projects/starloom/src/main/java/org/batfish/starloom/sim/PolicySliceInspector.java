@@ -1,6 +1,7 @@
 package org.batfish.starloom.sim;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.graph.EndpointPair;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -15,9 +16,11 @@ import javax.annotation.Nullable;
 import org.batfish.datamodel.AsPath;
 import org.batfish.datamodel.AsSet;
 import org.batfish.datamodel.BgpActivePeerConfig;
+import org.batfish.datamodel.BgpPeerConfigId;
 import org.batfish.datamodel.BgpProcess;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.CommunityList;
+import org.batfish.datamodel.ConcreteInterfaceAddress;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Edge;
 import org.batfish.datamodel.Interface;
@@ -28,6 +31,10 @@ import org.batfish.datamodel.Route;
 import org.batfish.datamodel.RouteFilterList;
 import org.batfish.datamodel.routing_policy.Environment;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.expr.SelfNextHop;
+import org.batfish.datamodel.routing_policy.statement.If;
+import org.batfish.datamodel.routing_policy.statement.SetNextHop;
+import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.starloom.edit.PolicyEditApplier;
 
 /**
@@ -114,6 +121,7 @@ public final class PolicySliceInspector {
 
   @Nonnull private final BatfishSimulationAdapter.SimulationSnapshot _snap;
   @Nonnull private final Map<String, Map<String, BgpActivePeerConfig>> _peerConfigByDev;
+  @Nonnull private final Map<String, Set<String>> _establishedPeersByDev;
   @Nonnull private final Map<String, Map<Prefix, Bgpv4Route>> _bgpBestByDev;
   @Nonnull private final Map<String, Map<Prefix, Map<String, Bgpv4Route>>> _importedByDev;
   @Nonnull private final Map<String, ClauseTrace> _exportTraces;
@@ -124,6 +132,7 @@ public final class PolicySliceInspector {
   public PolicySliceInspector(BatfishSimulationAdapter.SimulationSnapshot snap) {
     _snap = snap;
     _peerConfigByDev = new LinkedHashMap<>();
+    _establishedPeersByDev = new LinkedHashMap<>();
     _bgpBestByDev = new LinkedHashMap<>();
     _importedByDev = new LinkedHashMap<>();
     _exportTraces = new LinkedHashMap<>();
@@ -142,6 +151,7 @@ public final class PolicySliceInspector {
       String host = cfg.getHostname();
       Map<String, BgpActivePeerConfig> map = new LinkedHashMap<>();
       _peerConfigByDev.put(host, map);
+      _establishedPeersByDev.put(host, new LinkedHashSet<>());
       BgpProcess proc = cfg.getDefaultVrf().getBgpProcess();
       if (proc == null) {
         continue;
@@ -156,6 +166,13 @@ public final class PolicySliceInspector {
             map.put(ph, nb);
           }
         }
+      }
+    }
+    for (EndpointPair<BgpPeerConfigId> edge : _snap.getBgpTopology().getGraph().edges()) {
+      String u = edge.source().getHostname();
+      String v = edge.target().getHostname();
+      if (!u.equals(v)) {
+        _establishedPeersByDev.computeIfAbsent(u, k -> new LinkedHashSet<>()).add(v);
       }
     }
   }
@@ -197,8 +214,8 @@ public final class PolicySliceInspector {
         String receiver = pe.getKey();
         BgpActivePeerConfig nbSender = pe.getValue();
         Map<String, BgpActivePeerConfig> rPeers = _peerConfigByDev.get(receiver);
-        if (rPeers == null || !rPeers.containsKey(sender)) {
-          continue; // Not a bidirectional session
+        if (rPeers == null || !rPeers.containsKey(sender) || !isEstablishedPeer(sender, receiver)) {
+          continue;
         }
         BgpActivePeerConfig nbReceiver = rPeers.get(sender);
         Configuration rCfg = _snap.getConfigurations().get(receiver);
@@ -212,9 +229,9 @@ public final class PolicySliceInspector {
         long senderAsn = nbSender.getLocalAs();
         long receiverAsn = nbReceiver.getLocalAs();
         boolean isEbgp = senderAsn != receiverAsn;
-        String exportRm =
-            PolicyEditApplier.extractSourceExportRouteMap(
-                sCfg, nbSender.getIpv4UnicastAddressFamily().getExportPolicy());
+        String rawExportPolicy = nbSender.getIpv4UnicastAddressFamily().getExportPolicy();
+        boolean nextHopSelf = !isEbgp && hasNextHopSelf(sCfg, rawExportPolicy);
+        String exportRm = PolicyEditApplier.extractSourceExportRouteMap(sCfg, rawExportPolicy);
         String importRm = nbReceiver.getIpv4UnicastAddressFamily().getImportPolicy();
 
         for (Map.Entry<Prefix, Bgpv4Route> re : _bgpBestByDev.get(sender).entrySet()) {
@@ -222,15 +239,18 @@ public final class PolicySliceInspector {
           Bgpv4Route best = re.getValue();
 
           Bgpv4Route.Builder prepBuilder =
-              best.toBuilder()
-                  .setReceivedFromIp(nbSender.getLocalIp())
-                  .setNextHopIp(nbSender.getLocalIp());
+              best.toBuilder().setReceivedFromIp(nbSender.getLocalIp());
           if (isEbgp) {
-            // Prepare eBGP outgoing route (+1 sender ASN hop, reset local preference to 100).
+            // Prepare eBGP outgoing route (+1 sender ASN hop, reset LP=100, update next-hop).
             List<AsSet> newAsSets = new ArrayList<>();
             newAsSets.add(AsSet.of(senderAsn));
             newAsSets.addAll(best.getAsPath().getAsSets());
-            prepBuilder.setAsPath(AsPath.of(newAsSets)).setLocalPreference(100L);
+            prepBuilder
+                .setAsPath(AsPath.of(newAsSets))
+                .setLocalPreference(100L)
+                .setNextHopIp(nbSender.getLocalIp());
+          } else if (nextHopSelf) {
+            prepBuilder.setNextHopIp(nbSender.getLocalIp());
           }
           Bgpv4Route prep = prepBuilder.build();
 
@@ -327,37 +347,29 @@ public final class PolicySliceInspector {
     List<PolicyEditApplier.ClauseView> clauses = PolicyEditApplier.extractClauses(policy);
 
     for (PolicyEditApplier.ClauseView cv : clauses) {
-      boolean matched = true;
-      if (!cv.prefixLists.isEmpty()) {
-        boolean anyPl = false;
-        for (String plName : cv.prefixLists) {
-          RouteFilterList rfl = owner.getRouteFilterLists().get(plName);
-          boolean ok = rfl != null && rfl.permits(inputRoute.getNetwork());
-          checkedPls.add(new CheckedPrefixList(cv.seq, plName, ok));
-          if (ok) {
-            anyPl = true;
-          }
-        }
-        if (!anyPl) {
-          matched = false;
-        }
+      for (String plName : cv.prefixLists) {
+        RouteFilterList rfl = owner.getRouteFilterLists().get(plName);
+        boolean ok = rfl != null && rfl.permits(inputRoute.getNetwork());
+        checkedPls.add(new CheckedPrefixList(cv.seq, plName, ok));
+      }
+      for (String clName : cv.communityLists) {
+        CommunityList cl = owner.getCommunityLists().get(clName);
+        boolean ok =
+            cl != null && cl.matchCommunities(null, inputRoute.getCommunities().getCommunities());
+        checkedCls.add(new CheckedCommunityList(cv.seq, clName, ok));
       }
 
-      if (matched && !cv.communityLists.isEmpty()) {
-        boolean anyCl = false;
-        for (String clName : cv.communityLists) {
-          CommunityList cl = owner.getCommunityLists().get(clName);
-          boolean ok =
-              cl != null && cl.matchCommunities(null, inputRoute.getCommunities().getCommunities());
-          checkedCls.add(new CheckedCommunityList(cv.seq, clName, ok));
-          if (ok) {
-            anyCl = true;
-          }
-        }
-        if (!anyCl) {
-          matched = false;
-        }
+      Bgpv4Route.Builder guardOutBuilder = inputRoute.toBuilder();
+      if (envDir == Environment.Direction.OUT) {
+        guardOutBuilder.setNextHopIp(Route.UNSET_ROUTE_NEXT_HOP_IP);
       }
+      Environment guardEnv =
+          Environment.builder(owner)
+              .setOriginalRoute(inputRoute)
+              .setOutputRoute(guardOutBuilder)
+              .setDirection(envDir)
+              .build();
+      boolean matched = cv.ifStmt.getGuard().evaluate(guardEnv).getBooleanValue();
 
       if (matched) {
         if (cv.action == LineAction.DENY) {
@@ -433,15 +445,40 @@ public final class PolicySliceInspector {
     return _snap;
   }
 
+  private boolean isEstablishedPeer(String a, String b) {
+    Set<String> forward = _establishedPeersByDev.get(a);
+    Set<String> reverse = _establishedPeersByDev.get(b);
+    return forward != null && forward.contains(b) && reverse != null && reverse.contains(a);
+  }
+
+  private static boolean hasNextHopSelf(Configuration cfg, @Nullable String exportPolicyName) {
+    if (exportPolicyName == null) {
+      return false;
+    }
+    RoutingPolicy policy = cfg.getRoutingPolicies().get(exportPolicyName);
+    return policy != null && containsSetNextHopSelf(policy.getStatements());
+  }
+
+  private static boolean containsSetNextHopSelf(List<Statement> stmts) {
+    for (Statement s : stmts) {
+      if (s instanceof SetNextHop && ((SetNextHop) s).getExpr() instanceof SelfNextHop) {
+        return true;
+      }
+      if (s instanceof If && containsSetNextHopSelf(((If) s).getTrueStatements())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public List<String> getActivePeerDevices(String device) {
-    Map<String, BgpActivePeerConfig> peers = _peerConfigByDev.get(device);
-    if (peers == null) {
+    Set<String> established = _establishedPeersByDev.get(device);
+    if (established == null || established.isEmpty()) {
       return Collections.emptyList();
     }
     List<String> out = new ArrayList<>();
-    for (String p : peers.keySet()) {
-      Map<String, BgpActivePeerConfig> rev = _peerConfigByDev.get(p);
-      if (rev != null && rev.containsKey(device)) {
+    for (String p : established) {
+      if (isEstablishedPeer(device, p)) {
         out.add(p);
       }
     }
@@ -559,8 +596,11 @@ public final class PolicySliceInspector {
       return result;
     }
     for (Interface iface : cfg.getAllInterfaces().values()) {
-      if (iface.getActive() && iface.getConcreteAddress() != null) {
-        result.put(iface.getConcreteAddress().getPrefix(), iface);
+      if (!iface.getActive()) {
+        continue;
+      }
+      for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
+        result.put(addr.getPrefix(), iface);
       }
     }
     return result;

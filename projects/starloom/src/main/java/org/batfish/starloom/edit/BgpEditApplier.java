@@ -159,6 +159,8 @@ public final class BgpEditApplier implements EditApplier {
       Topology layer3Topology,
       String devAName,
       String devBName) {
+    checkArgument(
+        !devAName.equals(devBName), "Cannot create eBGP peer from %s to itself", devAName);
     Configuration devA = configs.get(devAName);
     Configuration devB = configs.get(devBName);
     checkArgument(devA != null && devB != null, "Missing device: %s / %s", devAName, devBName);
@@ -198,6 +200,8 @@ public final class BgpEditApplier implements EditApplier {
       String devAName,
       String devBName,
       boolean nextHopSelf) {
+    checkArgument(
+        !devAName.equals(devBName), "Cannot create iBGP peer from %s to itself", devAName);
     Configuration devA = configs.get(devAName);
     Configuration devB = configs.get(devBName);
     checkArgument(devA != null && devB != null, "Missing device: %s / %s", devAName, devBName);
@@ -322,14 +326,7 @@ public final class BgpEditApplier implements EditApplier {
                 ? new Conjunction(
                     ImmutableList.of(new CallExpr(commonExport), new CallExpr(routeMapName)))
                 : new CallExpr(routeMapName);
-        List<Statement> acceptStmts = buildPreservedAcceptStatements(wrapper);
-        wrapper.setStatements(
-            new ArrayList<>(
-                Collections.singletonList(
-                    new If(
-                        guard,
-                        acceptStmts,
-                        Collections.singletonList(Statements.ExitReject.toStaticStatement())))));
+        updateExportWrapperStatements(wrapper, guard);
       } else {
         rebuildPeerWithPolicies(bgp, peerPrefix, peer, af.getImportPolicy(), routeMapName);
       }
@@ -368,18 +365,11 @@ public final class BgpEditApplier implements EditApplier {
       if (wrapper != null && exportPolicyName.startsWith("~")) {
         String commonExport =
             Names.generatedBgpCommonExportPolicyName(localCfg.getDefaultVrf().getName());
-        List<Statement> acceptStmts = buildPreservedAcceptStatements(wrapper);
-        if (localCfg.getRoutingPolicies().containsKey(commonExport)) {
-          wrapper.setStatements(
-              new ArrayList<>(
-                  Collections.singletonList(
-                      new If(
-                          new CallExpr(commonExport),
-                          acceptStmts,
-                          Collections.singletonList(Statements.ExitReject.toStaticStatement())))));
-        } else {
-          wrapper.setStatements(acceptStmts);
-        }
+        BooleanExpr guard =
+            localCfg.getRoutingPolicies().containsKey(commonExport)
+                ? new CallExpr(commonExport)
+                : null;
+        updateExportWrapperStatements(wrapper, guard);
       } else {
         rebuildPeerWithPolicies(bgp, peerPrefix, peer, af.getImportPolicy(), null);
       }
@@ -388,6 +378,62 @@ public final class BgpEditApplier implements EditApplier {
     } else {
       throw new IllegalArgumentException("Unsupported direction: " + direction);
     }
+  }
+
+  private static void updateExportWrapperStatements(
+      RoutingPolicy wrapper, @Nullable BooleanExpr regularExportGuard) {
+    List<Statement> preservedPrefix = new ArrayList<>();
+    List<Statement> branchSetNextHop = new ArrayList<>();
+    for (Statement stmt : wrapper.getStatements()) {
+      if (isRegularExportStatement(stmt)) {
+        collectSetNextHopStatements(Collections.singletonList(stmt), branchSetNextHop);
+      } else {
+        preservedPrefix.add(stmt);
+      }
+    }
+    List<Statement> acceptStmts = new ArrayList<>(branchSetNextHop);
+    acceptStmts.add(Statements.ExitAccept.toStaticStatement());
+
+    List<Statement> updated = new ArrayList<>(preservedPrefix);
+    if (regularExportGuard != null) {
+      updated.add(
+          new If(
+              regularExportGuard,
+              acceptStmts,
+              Collections.singletonList(Statements.ExitReject.toStaticStatement())));
+    } else {
+      updated.addAll(acceptStmts);
+    }
+    wrapper.setStatements(updated);
+  }
+
+  private static boolean isRegularExportStatement(Statement stmt) {
+    if (stmt.equals(Statements.ExitAccept.toStaticStatement())
+        || stmt.equals(Statements.ExitReject.toStaticStatement())
+        || stmt.equals(Statements.ReturnTrue.toStaticStatement())
+        || stmt.equals(Statements.ReturnFalse.toStaticStatement())) {
+      return true;
+    }
+    if (stmt instanceof If) {
+      If ifStmt = (If) stmt;
+      return !isDefaultOriginateGuard(ifStmt.getGuard());
+    }
+    return false;
+  }
+
+  private static boolean isDefaultOriginateGuard(BooleanExpr guard) {
+    if (guard instanceof CallExpr) {
+      String called = ((CallExpr) guard).getCalledPolicyName();
+      return called.contains("DEFAULT_ROUTE");
+    }
+    if (guard instanceof Conjunction) {
+      for (BooleanExpr child : ((Conjunction) guard).getConjuncts()) {
+        if (isDefaultOriginateGuard(child)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static void rebuildPeerWithPolicies(
@@ -401,28 +447,31 @@ public final class BgpEditApplier implements EditApplier {
         Ipv4UnicastAddressFamily.builder()
             .setAddressFamilyCapabilities(af.getAddressFamilyCapabilities())
             .setImportPolicy(importPolicy)
+            .setImportPolicySources(af.getImportPolicySources())
             .setExportPolicy(exportPolicy)
+            .setExportPolicySources(af.getExportPolicySources())
             .setRouteReflectorClient(af.getRouteReflectorClient())
             .build();
     BgpActivePeerConfig updatedPeer =
         BgpActivePeerConfig.builder()
+            .setAppliedRibGroup(peer.getAppliedRibGroup())
+            .setAuthenticationSettings(peer.getAuthenticationSettings())
+            .setClusterId(peer.getClusterId())
+            .setConfederation(peer.getConfederationAsn())
+            .setDefaultMetric(peer.getDefaultMetric())
+            .setDescription(peer.getDescription())
+            .setEbgpMultihop(peer.getEbgpMultihop())
+            .setEnforceFirstAs(peer.getEnforceFirstAs())
+            .setEvpnAddressFamily(peer.getEvpnAddressFamily())
+            .setGeneratedRoutes(peer.getGeneratedRoutes())
+            .setGroup(peer.getGroup())
             .setLocalIp(peer.getLocalIp())
             .setLocalAs(peer.getLocalAs())
             .setRemoteAsns(peer.getRemoteAsns())
             .setPeerAddress(peer.getPeerAddress())
             .setIpv4UnicastAddressFamily(newAf)
-            .setClusterId(peer.getClusterId())
-            .setDefaultMetric(peer.getDefaultMetric())
-            .setEbgpMultihop(peer.getEbgpMultihop())
             .build();
     bgp.getActiveNeighbors().put(peerPrefix, updatedPeer);
-  }
-
-  private static List<Statement> buildPreservedAcceptStatements(RoutingPolicy wrapper) {
-    List<Statement> acceptStmts = new ArrayList<>();
-    collectSetNextHopStatements(wrapper.getStatements(), acceptStmts);
-    acceptStmts.add(Statements.ExitAccept.toStaticStatement());
-    return acceptStmts;
   }
 
   private static void collectSetNextHopStatements(List<Statement> stmts, List<Statement> out) {

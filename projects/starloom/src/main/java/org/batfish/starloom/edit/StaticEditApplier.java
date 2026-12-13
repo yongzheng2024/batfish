@@ -41,9 +41,16 @@ public final class StaticEditApplier implements EditApplier {
     Configuration config = configs.get(edit.getDevice());
     checkArgument(config != null, "Unknown device: %s", edit.getDevice());
     Map<String, String> p = edit.getParams();
-    String vrfName = p.getOrDefault("vrf", config.getDefaultVrf().getName());
-    Vrf vrf = config.getVrfs().get(vrfName);
-    checkArgument(vrf != null, "VRF %s not found on %s", vrfName, edit.getDevice());
+    String explicitVrf = p.get("vrf");
+    Vrf vrf =
+        explicitVrf == null || explicitVrf.trim().isEmpty()
+            ? config.getDefaultVrf()
+            : config.getVrfs().get(explicitVrf);
+    checkArgument(
+        vrf != null,
+        "VRF %s not found on %s",
+        explicitVrf == null ? "default" : explicitVrf,
+        edit.getDevice());
 
     SortedSet<StaticRoute> routes = new TreeSet<>(vrf.getStaticRoutes());
     Prefix prefix = Prefix.parse(p.get("prefix"));
@@ -60,11 +67,15 @@ public final class StaticEditApplier implements EditApplier {
               if (!r.getNetwork().equals(prefix)) {
                 return false;
               }
-              if (nextHopIpStr != null && !nextHopIpStr.isEmpty()) {
-                return Ip.parse(nextHopIpStr).equals(r.getNextHopIp());
+              if (nextHopIpStr != null
+                  && !nextHopIpStr.isEmpty()
+                  && !Ip.parse(nextHopIpStr).equals(r.getNextHopIp())) {
+                return false;
               }
-              if (nextHopIface != null && !nextHopIface.isEmpty()) {
-                return nextHopIface.equals(r.getNextHopInterface());
+              if (nextHopIface != null
+                  && !nextHopIface.isEmpty()
+                  && !nextHopIface.equals(r.getNextHopInterface())) {
+                return false;
               }
               return true;
             });
