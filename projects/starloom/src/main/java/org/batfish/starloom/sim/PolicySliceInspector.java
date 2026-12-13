@@ -1,6 +1,7 @@
 package org.batfish.starloom.sim;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSortedSet;
 import com.google.common.graph.EndpointPair;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -10,7 +11,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.AsPath;
@@ -117,6 +121,71 @@ public final class PolicySliceInspector {
     }
   }
 
+  /**
+   * Directional usage record linking a physical configuration object on {@code ownerDevice} to a
+   * specific {@code (vrf, peerDevice, direction, prefix)} traversal.
+   *
+   * <p>Under the 2-stage {@code BEST_ROUTE + FORWARDING} slice boundary, an {@code "export"} usage
+   * on {@code ownerDevice -> peerDevice} belongs to {@code peerDevice}'s slice, whereas an {@code
+   * "import"} or data-plane ACL usage belongs to the enforcing/forwarding device's slice.
+   */
+  public static final class ConfigUsage implements Comparable<ConfigUsage> {
+    @Nonnull public final String ownerDevice;
+    @Nonnull public final String vrf;
+    @Nonnull public final String peerDevice;
+    @Nonnull public final String direction; // "export", "import", "acl_out", "acl_in"
+    @Nonnull public final Prefix prefix;
+
+    ConfigUsage(
+        String ownerDevice, String vrf, String peerDevice, String direction, Prefix prefix) {
+      this.ownerDevice = ownerDevice;
+      this.vrf = vrf;
+      this.peerDevice = peerDevice;
+      this.direction = direction;
+      this.prefix = prefix;
+    }
+
+    /** Returns the device whose 2-stage SpecLens slice consumes this configuration usage. */
+    @Nonnull
+    public String getConsumerDevice() {
+      if ("export".equals(direction) || "acl_in".equals(direction)) {
+        return peerDevice;
+      }
+      return ownerDevice;
+    }
+
+    @Override
+    public int compareTo(@Nonnull ConfigUsage other) {
+      return toString().compareTo(other.toString());
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      if (this == o) {
+        return true;
+      }
+      if (!(o instanceof ConfigUsage)) {
+        return false;
+      }
+      ConfigUsage that = (ConfigUsage) o;
+      return ownerDevice.equals(that.ownerDevice)
+          && vrf.equals(that.vrf)
+          && peerDevice.equals(that.peerDevice)
+          && direction.equals(that.direction)
+          && prefix.equals(that.prefix);
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(ownerDevice, vrf, peerDevice, direction, prefix);
+    }
+
+    @Override
+    public String toString() {
+      return ownerDevice + "|" + vrf + "|" + peerDevice + "|" + direction + "|" + prefix;
+    }
+  }
+
   /** Edge key: (sender, receiver, prefix) for export; (receiver, sender, prefix) for import. */
   public static String traceKey(String a, String b, Prefix prefix) {
     return traceKey(Configuration.DEFAULT_VRF_NAME, a, b, prefix);
@@ -142,10 +211,14 @@ public final class PolicySliceInspector {
   @Nonnull private final Map<String, Map<Prefix, Bgpv4Route>> _bgpBestByDev;
   @Nonnull private final Map<String, Map<Prefix, Bgpv4Route>> _bgpBestByVrfDev;
   @Nonnull private final Map<String, Map<Prefix, Map<String, Bgpv4Route>>> _importedByDev;
+  @Nonnull private final Map<String, Map<Prefix, Map<String, Bgpv4Route>>> _importedByVrfDev;
   @Nonnull private final Map<String, ClauseTrace> _exportTraces;
   @Nonnull private final Map<String, ClauseTrace> _importTraces;
   @Nonnull private final Map<String, Set<Prefix>> _configToPrefixes;
   @Nonnull private final Map<Prefix, Set<String>> _prefixToConfigs;
+  @Nonnull private final Map<String, Set<ConfigUsage>> _configToUsages;
+  @Nonnull private final Map<String, Set<String>> _configToConsumerSlices;
+  @Nonnull private final Map<String, Set<String>> _configToBindings;
 
   public PolicySliceInspector(BatfishSimulationAdapter.SimulationSnapshot snap) {
     _snap = snap;
@@ -156,10 +229,14 @@ public final class PolicySliceInspector {
     _bgpBestByDev = new LinkedHashMap<>();
     _bgpBestByVrfDev = new LinkedHashMap<>();
     _importedByDev = new LinkedHashMap<>();
+    _importedByVrfDev = new LinkedHashMap<>();
     _exportTraces = new LinkedHashMap<>();
     _importTraces = new LinkedHashMap<>();
     _configToPrefixes = new LinkedHashMap<>();
     _prefixToConfigs = new LinkedHashMap<>();
+    _configToUsages = new LinkedHashMap<>();
+    _configToConsumerSlices = new LinkedHashMap<>();
+    _configToBindings = new LinkedHashMap<>();
 
     indexPeers();
     indexBgpBestRoutes();
@@ -303,6 +380,13 @@ public final class PolicySliceInspector {
           String importRm =
               PolicyEditApplier.extractSourceExportRouteMap(
                   rCfg, nbReceiver.getIpv4UnicastAddressFamily().getImportPolicy());
+          // Index structural attachment of export/import policies (and their referenced prefix/
+          // community lists) to consumer slices and policy bindings even if no route currently
+          // traverses the edge.
+          recordStructuralPolicyConsumer(
+              sCfg, sender, exportRm, receiver, receiver, "export", vrfName);
+          recordStructuralPolicyConsumer(
+              rCfg, receiver, importRm, receiver, sender, "import", vrfName);
 
           for (Map.Entry<Prefix, Bgpv4Route> re : senderBest.entrySet()) {
             Prefix pfx = re.getKey();
@@ -323,7 +407,7 @@ public final class PolicySliceInspector {
             ClauseTrace expTrace =
                 traceRouteMap(sCfg, exportRm, prep, receiver, "export", Environment.Direction.OUT);
             _exportTraces.put(traceKey(vrfName, sender, receiver, pfx), expTrace);
-            recordIndices(expTrace);
+            recordIndices(vrfName, expTrace);
 
             if (!expTrace.accepted || expTrace.outputRoute == null) {
               continue;
@@ -348,15 +432,19 @@ public final class PolicySliceInspector {
                 traceRouteMap(
                     rCfg, importRm, transmitted, sender, "import", Environment.Direction.IN);
             _importTraces.put(traceKey(vrfName, receiver, sender, pfx), impTrace);
-            recordIndices(impTrace);
+            recordIndices(vrfName, impTrace);
 
-            if (impTrace.accepted
-                && impTrace.outputRoute != null
-                && Configuration.DEFAULT_VRF_NAME.equals(vrfName)) {
-              _importedByDev
-                  .computeIfAbsent(receiver, k -> new LinkedHashMap<>())
+            if (impTrace.accepted && impTrace.outputRoute != null) {
+              _importedByVrfDev
+                  .computeIfAbsent(vrfDevKey(vrfName, receiver), k -> new LinkedHashMap<>())
                   .computeIfAbsent(pfx, k -> new LinkedHashMap<>())
                   .put(sender, impTrace.outputRoute);
+              if (Configuration.DEFAULT_VRF_NAME.equals(vrfName)) {
+                _importedByDev
+                    .computeIfAbsent(receiver, k -> new LinkedHashMap<>())
+                    .computeIfAbsent(pfx, k -> new LinkedHashMap<>())
+                    .put(sender, impTrace.outputRoute);
+              }
             }
           }
 
@@ -384,14 +472,18 @@ public final class PolicySliceInspector {
                 traceRouteMap(
                     rCfg, importRm, generatedAdv, sender, "import", Environment.Direction.IN);
             _importTraces.put(impKey, impTrace);
-            recordIndices(impTrace);
-            if (impTrace.accepted
-                && impTrace.outputRoute != null
-                && Configuration.DEFAULT_VRF_NAME.equals(vrfName)) {
-              _importedByDev
-                  .computeIfAbsent(receiver, k -> new LinkedHashMap<>())
+            recordIndices(vrfName, impTrace);
+            if (impTrace.accepted && impTrace.outputRoute != null) {
+              _importedByVrfDev
+                  .computeIfAbsent(vrfDevKey(vrfName, receiver), k -> new LinkedHashMap<>())
                   .computeIfAbsent(pfx, k -> new LinkedHashMap<>())
                   .put(sender, impTrace.outputRoute);
+              if (Configuration.DEFAULT_VRF_NAME.equals(vrfName)) {
+                _importedByDev
+                    .computeIfAbsent(receiver, k -> new LinkedHashMap<>())
+                    .computeIfAbsent(pfx, k -> new LinkedHashMap<>())
+                    .put(sender, impTrace.outputRoute);
+              }
             }
           }
         }
@@ -400,10 +492,63 @@ public final class PolicySliceInspector {
   }
 
   /**
-   * Indexes data-plane ACL coupling so prefixes traversing the same outgoing or remote incoming
-   * interface ACL are linked in {@code config <-> prefixes}.
+   * Indexes data-plane ACL coupling both structurally (all active interfaces across all
+   * configurations) and dynamically (all forwarding rows) so prefixes and consumer slices sharing
+   * the same outgoing or remote incoming interface ACL are linked accurately even when traffic is
+   * currently blocked or absent.
    */
   private void indexAcls() {
+    // 1. Structural interface ACL attachment indexing across all active interfaces.
+    for (Configuration cfg : _snap.getConfigurations().values()) {
+      String host = cfg.getHostname();
+      for (Interface iface : cfg.getAllInterfaces().values()) {
+        if (!iface.getActive()) {
+          continue;
+        }
+        String ifaceVrf =
+            iface.getVrfName() == null ? Configuration.DEFAULT_VRF_NAME : iface.getVrfName();
+        if (iface.getOutgoingFilter() != null) {
+          String aclKey = configKey(host, "acl", iface.getOutgoingFilter().getName());
+          String ifaceKey = configKey(host, "iface_acl", iface.getName());
+          String sliceKey = host + "|" + ifaceVrf;
+          String bindingKey = host + "|" + ifaceVrf + "|" + iface.getName() + "|acl_out";
+          _configToConsumerSlices.computeIfAbsent(aclKey, x -> new TreeSet<>()).add(sliceKey);
+          _configToConsumerSlices.computeIfAbsent(ifaceKey, x -> new TreeSet<>()).add(sliceKey);
+          _configToBindings.computeIfAbsent(aclKey, x -> new TreeSet<>()).add(bindingKey);
+          _configToBindings.computeIfAbsent(ifaceKey, x -> new TreeSet<>()).add(bindingKey);
+        }
+        if (iface.getIncomingFilter() != null) {
+          String aclKey = configKey(host, "acl", iface.getIncomingFilter().getName());
+          String ifaceKey = configKey(host, "iface_acl", iface.getName());
+          String bindingKey = host + "|" + ifaceVrf + "|" + iface.getName() + "|acl_in";
+          _configToBindings.computeIfAbsent(aclKey, x -> new TreeSet<>()).add(bindingKey);
+          _configToBindings.computeIfAbsent(ifaceKey, x -> new TreeSet<>()).add(bindingKey);
+          Set<NodeInterfacePair> nbrs =
+              _snap.getLayer3Topology().getNeighbors(NodeInterfacePair.of(host, iface.getName()));
+          if (nbrs.isEmpty()) {
+            String sliceKey = host + "|" + ifaceVrf;
+            _configToConsumerSlices.computeIfAbsent(aclKey, x -> new TreeSet<>()).add(sliceKey);
+            _configToConsumerSlices.computeIfAbsent(ifaceKey, x -> new TreeSet<>()).add(sliceKey);
+          } else {
+            for (NodeInterfacePair nbr : nbrs) {
+              Configuration nbrCfg = _snap.getConfigurations().get(nbr.getHostname());
+              String nbrVrf = Configuration.DEFAULT_VRF_NAME;
+              if (nbrCfg != null) {
+                Interface nbrIface = nbrCfg.getAllInterfaces().get(nbr.getInterface());
+                if (nbrIface != null && nbrIface.getVrfName() != null) {
+                  nbrVrf = nbrIface.getVrfName();
+                }
+              }
+              String sliceKey = nbr.getHostname() + "|" + nbrVrf;
+              _configToConsumerSlices.computeIfAbsent(aclKey, x -> new TreeSet<>()).add(sliceKey);
+              _configToConsumerSlices.computeIfAbsent(ifaceKey, x -> new TreeSet<>()).add(sliceKey);
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Dynamic forwarding-row ACL usage indexing.
     for (BatfishSimulationAdapter.ForwardingRow row : _snap.getForwardingRows()) {
       String egressIface = row.getNextHopInterface();
       if (egressIface == null || egressIface.isEmpty()) {
@@ -418,10 +563,13 @@ public final class PolicySliceInspector {
         continue;
       }
       Prefix pfx = row.getPrefix();
+      String rowVrf = row.getVrf();
       if (iface.getOutgoingFilter() != null) {
-        recordConfigPrefix(
-            configKey(row.getNode(), "acl", iface.getOutgoingFilter().getName()), pfx);
-        recordConfigPrefix(configKey(row.getNode(), "iface_acl", egressIface), pfx);
+        String aclKey = configKey(row.getNode(), "acl", iface.getOutgoingFilter().getName());
+        String ifaceKey = configKey(row.getNode(), "iface_acl", egressIface);
+        ConfigUsage usage = new ConfigUsage(row.getNode(), rowVrf, row.getNode(), "acl_out", pfx);
+        recordConfigUsage(aclKey, usage);
+        recordConfigUsage(ifaceKey, usage);
       }
       for (NodeInterfacePair nbr :
           _snap
@@ -433,34 +581,78 @@ public final class PolicySliceInspector {
         }
         Interface nbrIface = nbrCfg.getAllInterfaces().get(nbr.getInterface());
         if (nbrIface != null && nbrIface.getIncomingFilter() != null) {
-          recordConfigPrefix(
-              configKey(nbr.getHostname(), "acl", nbrIface.getIncomingFilter().getName()), pfx);
-          recordConfigPrefix(configKey(nbr.getHostname(), "iface_acl", nbr.getInterface()), pfx);
+          String aclKey =
+              configKey(nbr.getHostname(), "acl", nbrIface.getIncomingFilter().getName());
+          String ifaceKey = configKey(nbr.getHostname(), "iface_acl", nbr.getInterface());
+          // Incoming ACL on nbr faces row.getNode(), affecting row.getNode()'s forwarding slice.
+          ConfigUsage usage =
+              new ConfigUsage(nbr.getHostname(), rowVrf, row.getNode(), "acl_in", pfx);
+          recordConfigUsage(aclKey, usage);
+          recordConfigUsage(ifaceKey, usage);
         }
       }
     }
   }
 
-  private void recordConfigPrefix(String key, Prefix pfx) {
-    _configToPrefixes.computeIfAbsent(key, x -> new LinkedHashSet<>()).add(pfx);
-    _prefixToConfigs.computeIfAbsent(pfx, x -> new LinkedHashSet<>()).add(key);
+  private void recordStructuralPolicyConsumer(
+      Configuration ownerCfg,
+      String ownerDevice,
+      @Nullable String rmName,
+      String consumerDevice,
+      String peerDevice,
+      String direction,
+      String vrfName) {
+    if (rmName == null) {
+      return;
+    }
+    String sliceKey = consumerDevice + "|" + vrfName;
+    String bindingKey = ownerDevice + "|" + vrfName + "|" + peerDevice + "|" + direction;
+    String rmKey = configKey(ownerDevice, "route_map", rmName);
+    _configToConsumerSlices.computeIfAbsent(rmKey, x -> new TreeSet<>()).add(sliceKey);
+    _configToBindings.computeIfAbsent(rmKey, x -> new TreeSet<>()).add(bindingKey);
+    RoutingPolicy pol = ownerCfg.getRoutingPolicies().get(rmName);
+    if (pol == null) {
+      return;
+    }
+    for (PolicyEditApplier.ClauseView cv : PolicyEditApplier.extractClauses(pol)) {
+      for (String pl : cv.prefixLists) {
+        String plKey = configKey(ownerDevice, "prefix_list", pl);
+        _configToConsumerSlices.computeIfAbsent(plKey, x -> new TreeSet<>()).add(sliceKey);
+        _configToBindings.computeIfAbsent(plKey, x -> new TreeSet<>()).add(bindingKey);
+      }
+      for (String cl : cv.communityLists) {
+        String clKey = configKey(ownerDevice, "community_list", cl);
+        _configToConsumerSlices.computeIfAbsent(clKey, x -> new TreeSet<>()).add(sliceKey);
+        _configToBindings.computeIfAbsent(clKey, x -> new TreeSet<>()).add(bindingKey);
+      }
+      for (String dcl : cv.deleteCommunityLists) {
+        String clKey = configKey(ownerDevice, "community_list", dcl);
+        _configToConsumerSlices.computeIfAbsent(clKey, x -> new TreeSet<>()).add(sliceKey);
+        _configToBindings.computeIfAbsent(clKey, x -> new TreeSet<>()).add(bindingKey);
+      }
+    }
   }
 
-  private void recordIndices(ClauseTrace tr) {
+  private void recordConfigUsage(String key, ConfigUsage usage) {
+    _configToPrefixes.computeIfAbsent(key, x -> new LinkedHashSet<>()).add(usage.prefix);
+    _prefixToConfigs.computeIfAbsent(usage.prefix, x -> new LinkedHashSet<>()).add(key);
+    _configToUsages.computeIfAbsent(key, x -> new TreeSet<>()).add(usage);
+    _configToConsumerSlices
+        .computeIfAbsent(key, x -> new TreeSet<>())
+        .add(usage.getConsumerDevice() + "|" + usage.vrf);
+  }
+
+  private void recordIndices(String vrfName, ClauseTrace tr) {
+    ConfigUsage usage =
+        new ConfigUsage(tr.ownerDevice, vrfName, tr.peerDevice, tr.direction, tr.prefix);
     if (tr.policyName != null) {
-      String k = configKey(tr.ownerDevice, "route_map", tr.policyName);
-      _configToPrefixes.computeIfAbsent(k, x -> new LinkedHashSet<>()).add(tr.prefix);
-      _prefixToConfigs.computeIfAbsent(tr.prefix, x -> new LinkedHashSet<>()).add(k);
+      recordConfigUsage(configKey(tr.ownerDevice, "route_map", tr.policyName), usage);
     }
     for (CheckedPrefixList pl : tr.checkedPrefixLists) {
-      String k = configKey(tr.ownerDevice, "prefix_list", pl.name);
-      _configToPrefixes.computeIfAbsent(k, x -> new LinkedHashSet<>()).add(tr.prefix);
-      _prefixToConfigs.computeIfAbsent(tr.prefix, x -> new LinkedHashSet<>()).add(k);
+      recordConfigUsage(configKey(tr.ownerDevice, "prefix_list", pl.name), usage);
     }
     for (CheckedCommunityList cl : tr.checkedCommunityLists) {
-      String k = configKey(tr.ownerDevice, "community_list", cl.name);
-      _configToPrefixes.computeIfAbsent(k, x -> new LinkedHashSet<>()).add(tr.prefix);
-      _prefixToConfigs.computeIfAbsent(tr.prefix, x -> new LinkedHashSet<>()).add(k);
+      recordConfigUsage(configKey(tr.ownerDevice, "community_list", cl.name), usage);
     }
   }
 
@@ -656,7 +848,12 @@ public final class PolicySliceInspector {
 
   @Nullable
   public BgpActivePeerConfig getPeerConfig(String device, String peerDevice) {
-    Map<String, BgpActivePeerConfig> peers = _peerConfigByDev.get(device);
+    return getPeerConfig(Configuration.DEFAULT_VRF_NAME, device, peerDevice);
+  }
+
+  @Nullable
+  public BgpActivePeerConfig getPeerConfig(String vrf, String device, String peerDevice) {
+    Map<String, BgpActivePeerConfig> peers = _peerConfigByVrfDev.get(vrfDevKey(vrf, device));
     return peers == null ? null : peers.get(peerDevice);
   }
 
@@ -672,20 +869,29 @@ public final class PolicySliceInspector {
     return sorted;
   }
 
-  /** Returns the local BGP ASN of {@code device}, or {@code null} if none is configured. */
+  /** Returns the local BGP ASN of {@code device} in default VRF, or {@code null} if none. */
   @Nullable
   public Long getDeviceAsn(String device) {
+    return getDeviceAsn(Configuration.DEFAULT_VRF_NAME, device);
+  }
+
+  /** Returns the local BGP ASN of {@code device} in {@code vrf}, or {@code null} if none. */
+  @Nullable
+  public Long getDeviceAsn(String vrf, String device) {
     Configuration cfg = _snap.getConfigurations().get(device);
-    if (cfg == null || cfg.getDefaultVrf().getBgpProcess() == null) {
+    if (cfg == null) {
       return null;
     }
-    for (BgpActivePeerConfig peer :
-        cfg.getDefaultVrf().getBgpProcess().getActiveNeighbors().values()) {
+    Vrf vrfObj = cfg.getVrfs().get(vrf);
+    if (vrfObj == null || vrfObj.getBgpProcess() == null) {
+      return null;
+    }
+    for (BgpActivePeerConfig peer : vrfObj.getBgpProcess().getActiveNeighbors().values()) {
       if (peer.getLocalAs() != null) {
         return peer.getLocalAs();
       }
     }
-    return BatfishSimulationAdapter.getStoredBgpAsn(cfg, cfg.getDefaultVrf().getName());
+    return BatfishSimulationAdapter.getStoredBgpAsn(cfg, vrf);
   }
 
   /**
@@ -693,17 +899,21 @@ public final class PolicySliceInspector {
    * have an active bidirectional BGP session (valid candidates for missing eBGP peer creation).
    */
   public List<String> getCandidateEbgpNeighbors(String device) {
-    Long localAsn = getDeviceAsn(device);
+    return getCandidateEbgpNeighbors(Configuration.DEFAULT_VRF_NAME, device);
+  }
+
+  public List<String> getCandidateEbgpNeighbors(String vrf, String device) {
+    Long localAsn = getDeviceAsn(vrf, device);
     if (localAsn == null) {
       return Collections.emptyList();
     }
-    Set<String> active = new LinkedHashSet<>(getActivePeerDevices(device));
+    Set<String> active = new LinkedHashSet<>(getActivePeerDevices(vrf, device));
     List<String> candidates = new ArrayList<>();
     for (String nbr : getPhysicalL3Neighbors(device)) {
       if (active.contains(nbr)) {
         continue;
       }
-      Long nbrAsn = getDeviceAsn(nbr);
+      Long nbrAsn = getDeviceAsn(vrf, nbr);
       if (nbrAsn != null && !localAsn.equals(nbrAsn)) {
         candidates.add(nbr);
       }
@@ -717,17 +927,21 @@ public final class PolicySliceInspector {
    * device} (candidates for missing iBGP peer creation).
    */
   public List<String> getCandidateIbgpNeighbors(String device) {
-    Long localAsn = getDeviceAsn(device);
+    return getCandidateIbgpNeighbors(Configuration.DEFAULT_VRF_NAME, device);
+  }
+
+  public List<String> getCandidateIbgpNeighbors(String vrf, String device) {
+    Long localAsn = getDeviceAsn(vrf, device);
     if (localAsn == null) {
       return Collections.emptyList();
     }
-    Set<String> active = new LinkedHashSet<>(getActivePeerDevices(device));
+    Set<String> active = new LinkedHashSet<>(getActivePeerDevices(vrf, device));
     List<String> candidates = new ArrayList<>();
     for (String other : _snap.getConfigurations().keySet()) {
       if (other.equals(device) || active.contains(other)) {
         continue;
       }
-      Long otherAsn = getDeviceAsn(other);
+      Long otherAsn = getDeviceAsn(vrf, other);
       if (localAsn.equals(otherAsn)) {
         candidates.add(other);
       }
@@ -742,9 +956,15 @@ public final class PolicySliceInspector {
    */
   public List<BatfishSimulationAdapter.ForwardingRow> getAclBlockedRows(
       String device, Prefix prefix) {
+    return getAclBlockedRows(Configuration.DEFAULT_VRF_NAME, device, prefix);
+  }
+
+  public List<BatfishSimulationAdapter.ForwardingRow> getAclBlockedRows(
+      String vrf, String device, Prefix prefix) {
     List<BatfishSimulationAdapter.ForwardingRow> blocked = new ArrayList<>();
     for (BatfishSimulationAdapter.ForwardingRow row : _snap.getForwardingRows()) {
       if (row.getNode().equals(device)
+          && row.getVrf().equals(vrf)
           && row.getPrefix().equals(prefix)
           && row.getAction().toLowerCase(Locale.ROOT).startsWith("forwarded_blocked")) {
         blocked.add(row);
@@ -758,6 +978,10 @@ public final class PolicySliceInspector {
    * origination.
    */
   public Map<Prefix, Interface> getBackingConnectedPrefixes(String device) {
+    return getBackingConnectedPrefixes(Configuration.DEFAULT_VRF_NAME, device);
+  }
+
+  public Map<Prefix, Interface> getBackingConnectedPrefixes(String vrf, String device) {
     Configuration cfg = _snap.getConfigurations().get(device);
     Map<Prefix, Interface> result = new LinkedHashMap<>();
     if (cfg == null) {
@@ -765,6 +989,11 @@ public final class PolicySliceInspector {
     }
     for (Interface iface : cfg.getAllInterfaces().values()) {
       if (!iface.getActive()) {
+        continue;
+      }
+      String ifaceVrf =
+          iface.getVrfName() == null ? Configuration.DEFAULT_VRF_NAME : iface.getVrfName();
+      if (!vrf.equals(ifaceVrf)) {
         continue;
       }
       for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
@@ -775,25 +1004,46 @@ public final class PolicySliceInspector {
   }
 
   public boolean hasBgpOrigination(String device, Prefix prefix) {
+    return hasBgpOrigination(Configuration.DEFAULT_VRF_NAME, device, prefix);
+  }
+
+  public boolean hasBgpOrigination(String vrf, String device, Prefix prefix) {
     Configuration cfg = _snap.getConfigurations().get(device);
-    if (cfg == null || cfg.getDefaultVrf().getBgpProcess() == null) {
+    if (cfg == null) {
       return false;
     }
-    return cfg.getDefaultVrf().getBgpProcess().getOriginationSpace().containsPrefix(prefix);
+    Vrf vrfObj = cfg.getVrfs().get(vrf);
+    if (vrfObj == null || vrfObj.getBgpProcess() == null) {
+      return false;
+    }
+    return vrfObj.getBgpProcess().getOriginationSpace().containsPrefix(prefix);
   }
 
   @Nullable
   public Bgpv4Route getBgpBest(String device, Prefix prefix) {
-    Map<Prefix, Bgpv4Route> map = _bgpBestByDev.get(device);
+    return getBgpBest(Configuration.DEFAULT_VRF_NAME, device, prefix);
+  }
+
+  @Nullable
+  public Bgpv4Route getBgpBest(String vrf, String device, Prefix prefix) {
+    Map<Prefix, Bgpv4Route> map = _bgpBestByVrfDev.get(vrfDevKey(vrf, device));
     return map == null ? null : map.get(prefix);
   }
 
   public Map<Prefix, Bgpv4Route> getAllBgpBest(String device) {
-    return _bgpBestByDev.getOrDefault(device, Collections.emptyMap());
+    return getAllBgpBest(Configuration.DEFAULT_VRF_NAME, device);
+  }
+
+  public Map<Prefix, Bgpv4Route> getAllBgpBest(String vrf, String device) {
+    return _bgpBestByVrfDev.getOrDefault(vrfDevKey(vrf, device), Collections.emptyMap());
   }
 
   public Map<String, Bgpv4Route> getImportedRoutes(String device, Prefix prefix) {
-    Map<Prefix, Map<String, Bgpv4Route>> byPfx = _importedByDev.get(device);
+    return getImportedRoutes(Configuration.DEFAULT_VRF_NAME, device, prefix);
+  }
+
+  public Map<String, Bgpv4Route> getImportedRoutes(String vrf, String device, Prefix prefix) {
+    Map<Prefix, Map<String, Bgpv4Route>> byPfx = _importedByVrfDev.get(vrfDevKey(vrf, device));
     if (byPfx == null) {
       return Collections.emptyMap();
     }
@@ -836,7 +1086,36 @@ public final class PolicySliceInspector {
   }
 
   public Set<Prefix> getPrefixesForConfig(String configKey) {
-    return _configToPrefixes.getOrDefault(configKey, Collections.emptySet());
+    return _configToPrefixes.getOrDefault(configKey.replace(':', '|'), Collections.emptySet());
+  }
+
+  /** Returns all directional {@link ConfigUsage}s that traversed {@code configKey}. */
+  @Nonnull
+  public SortedSet<ConfigUsage> getUsagesForConfig(String configKey) {
+    Set<ConfigUsage> usages = _configToUsages.get(configKey.replace(':', '|'));
+    return usages == null ? ImmutableSortedSet.of() : ImmutableSortedSet.copyOf(usages);
+  }
+
+  /**
+   * Returns all 2-stage consumer slice keys ({@code consumerDevice|vrf}) that structurally attach
+   * or dynamically traverse {@code configKey}.
+   */
+  @Nonnull
+  public SortedSet<String> getAffectedConsumerSlicesForConfig(String configKey) {
+    Set<String> slices = _configToConsumerSlices.get(configKey.replace(':', '|'));
+    return slices == null ? ImmutableSortedSet.of() : ImmutableSortedSet.copyOf(slices);
+  }
+
+  /**
+   * Returns all distinct structural policy/ACL bindings ({@code owner|vrf|peerOrIface|direction})
+   * referencing {@code configKey}. Unlike {@link #getAffectedConsumerSlicesForConfig(String)},
+   * multiple peer bindings on the same consumer slice (e.g. two import bindings on the same router)
+   * remain distinct here so per-peer route-map splitting can tune one peer independently.
+   */
+  @Nonnull
+  public SortedSet<String> getPolicyBindingsForConfig(String configKey) {
+    Set<String> bindings = _configToBindings.get(configKey.replace(':', '|'));
+    return bindings == null ? ImmutableSortedSet.of() : ImmutableSortedSet.copyOf(bindings);
   }
 
   public Set<String> getConfigsForPrefix(Prefix prefix) {

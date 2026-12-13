@@ -116,16 +116,15 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       ReactiveMessenger messenger,
       Map<String, Option> outOptions) {
     // 1. Local BGP network origination when device owns a backing connected prefix.
-    if (Configuration.DEFAULT_VRF_NAME.equals(vrf)
-        && ctx.getInspector().getBackingConnectedPrefixes(device).containsKey(prefix)
-        && !ctx.getInspector().hasBgpOrigination(device, prefix)
+    if (ctx.getInspector().getBackingConnectedPrefixes(vrf, device).containsKey(prefix)
+        && !ctx.getInspector().hasBgpOrigination(vrf, device, prefix)
         && ctx.hasBgpProcess(device, vrf)) {
       StarLoomEdit orig =
           new StarLoomEdit(
               StarLoomEdit.Kind.ADD_BGP_NETWORK,
               device,
               "bgp",
-              ImmutableMap.of("prefix", prefix.toString()),
+              ImmutableMap.of("vrf", vrf, "prefix", prefix.toString()),
               "originate " + prefix + " in BGP on " + device);
       String bgpObj = ReactiveContext.objectId(device, "bgp", vrf);
       ctx.recordOption(
@@ -147,9 +146,9 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
 
     // 3. Active BGP peers: unblock export/import, originate on peer if backing connected route
     // exists, or dispatch recursive REQUEST upstream.
-    Long localAsn = ctx.getInspector().getDeviceAsn(device);
-    for (String peer : ctx.getInspector().getActivePeerDevices(device)) {
-      Bgpv4Route peerBest = ctx.getInspector().getBgpBest(peer, prefix);
+    Long localAsn = ctx.getInspector().getDeviceAsn(vrf, device);
+    for (String peer : ctx.getInspector().getActivePeerDevices(vrf, device)) {
+      Bgpv4Route peerBest = ctx.getInspector().getBgpBest(vrf, peer, prefix);
       if (peerBest != null) {
         if (localAsn != null && PolicySliceInspector.containsAsn(peerBest.getAsPath(), localAsn)) {
           continue;
@@ -160,26 +159,25 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
                 ConstraintOp.EQ,
                 ConstraintValue.ofBool(true));
 
-        ClauseTrace expTrace = ctx.getInspector().getExportTrace(peer, device, prefix);
+        ClauseTrace expTrace = ctx.getInspector().getExportTrace(vrf, peer, device, prefix);
         if (expTrace != null && !expTrace.accepted) {
           PolicyObjectRepairHelper.proposeUnblockPolicyEdits(
               peer, device, "out", expTrace, prefix, peerPresent, goal, ctx, outOptions);
         }
-        ClauseTrace impTrace = ctx.getInspector().getImportTrace(device, peer, prefix);
+        ClauseTrace impTrace = ctx.getInspector().getImportTrace(vrf, device, peer, prefix);
         if (impTrace != null && !impTrace.accepted) {
           PolicyObjectRepairHelper.proposeUnblockPolicyEdits(
               device, peer, "in", impTrace, prefix, peerPresent, goal, ctx, outOptions);
         }
-      } else if (Configuration.DEFAULT_VRF_NAME.equals(vrf)
-          && ctx.getInspector().getBackingConnectedPrefixes(peer).containsKey(prefix)
-          && !ctx.getInspector().hasBgpOrigination(peer, prefix)
+      } else if (ctx.getInspector().getBackingConnectedPrefixes(vrf, peer).containsKey(prefix)
+          && !ctx.getInspector().hasBgpOrigination(vrf, peer, prefix)
           && ctx.hasBgpProcess(peer, vrf)) {
         StarLoomEdit peerOrig =
             new StarLoomEdit(
                 StarLoomEdit.Kind.ADD_BGP_NETWORK,
                 peer,
                 "bgp",
-                ImmutableMap.of("prefix", prefix.toString()),
+                ImmutableMap.of("vrf", vrf, "prefix", prefix.toString()),
                 "originate " + prefix + " in BGP on " + peer);
         Set<SymbolicConstraint> connectedAssume =
             ImmutableSet.of(
@@ -257,14 +255,14 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       ReactiveContext ctx,
       ReactiveMessenger messenger,
       Map<String, Option> outOptions) {
-    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(device, prefix);
+    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(vrf, device, prefix);
     if (imported.isEmpty()) {
       return;
     }
     for (Map.Entry<String, Bgpv4Route> e : imported.entrySet()) {
       String peer = e.getKey();
       Bgpv4Route route = e.getValue();
-      if (!isIbgpSession(peer, device, ctx) && route.getProtocol() != RoutingProtocol.IBGP) {
+      if (!isIbgpSession(vrf, peer, device, ctx) && route.getProtocol() != RoutingProtocol.IBGP) {
         continue;
       }
       Ip nhIp = route.getNextHopIp();
@@ -341,7 +339,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       ReactiveContext ctx,
       ReactiveMessenger messenger,
       Map<String, Option> outOptions) {
-    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(device, prefix);
+    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(vrf, device, prefix);
     if (imported.isEmpty()) {
       return;
     }
@@ -350,16 +348,14 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
 
     if (peers.size() == 1) {
       String sole = peers.get(0);
-      Option inOpt =
-          PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
-              device, sole, "in", vrf, prefix, ImmutableList.of(), goal, ctx);
-      if (inOpt != null) {
+      for (Option inOpt :
+          PolicyObjectRepairHelper.buildDenyPeerPrefixOptions(
+              device, sole, "in", vrf, prefix, ImmutableList.of(), goal, ctx)) {
         ctx.recordOption(outOptions, inOpt);
       }
-      Option outOpt =
-          PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
-              sole, device, "out", vrf, prefix, ImmutableList.of(), goal, ctx);
-      if (outOpt != null) {
+      for (Option outOpt :
+          PolicyObjectRepairHelper.buildDenyPeerPrefixOptions(
+              sole, device, "out", vrf, prefix, ImmutableList.of(), goal, ctx)) {
         ctx.recordOption(outOptions, outOpt);
       }
     } else {
@@ -428,16 +424,14 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
                     ConstraintValue.ofBool(false)));
           }
         }
-        Option inOpt =
-            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
-                device, p, "in", vrf, prefix, otherAbsent, goal, ctx);
-        if (inOpt != null) {
+        for (Option inOpt :
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOptions(
+                device, p, "in", vrf, prefix, otherAbsent, goal, ctx)) {
           ctx.recordOption(outOptions, inOpt);
         }
-        Option outOpt =
-            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
-                p, device, "out", vrf, prefix, otherAbsent, goal, ctx);
-        if (outOpt != null) {
+        for (Option outOpt :
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOptions(
+                p, device, "out", vrf, prefix, otherAbsent, goal, ctx)) {
           ctx.recordOption(outOptions, outOpt);
         }
       }
@@ -512,7 +506,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       return;
     }
 
-    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(device, prefix);
+    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(vrf, device, prefix);
     Set<String> wpPeers = new LinkedHashSet<>();
     Set<String> bypassPeers = new LinkedHashSet<>();
     for (String peer : imported.keySet()) {
@@ -602,7 +596,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       wantExactK = goal.getOp() == ConstraintOp.EQ || goal.getOp() == ConstraintOp.GE;
     }
 
-    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(device, prefix);
+    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(vrf, device, prefix);
     if (!wantExactK) {
       for (String peer : imported.keySet()) {
         proposeBgpPreferenceOptions(
@@ -616,10 +610,9 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
             goal,
             ctx,
             outOptions);
-        Option deny =
-            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
-                device, peer, "in", vrf, prefix, ImmutableList.of(), goal, ctx);
-        if (deny != null) {
+        for (Option deny :
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOptions(
+                device, peer, "in", vrf, prefix, ImmutableList.of(), goal, ctx)) {
           ctx.recordOption(outOptions, deny);
         }
       }
@@ -658,7 +651,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       ReactiveMessenger messenger,
       Map<String, Option> outOptions) {
     ConstraintOp op = goal.getOp();
-    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(device, prefix);
+    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(vrf, device, prefix);
     if (op == ConstraintOp.DISJOINT_FROM || op == ConstraintOp.NOT_CONTAINS) {
       Set<String> forbidden =
           op == ConstraintOp.NOT_CONTAINS
@@ -732,7 +725,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       ReactiveContext ctx,
       ReactiveMessenger messenger,
       Map<String, Option> outOptions) {
-    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(device, prefix);
+    Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(vrf, device, prefix);
     if (imported.isEmpty()) {
       proposeReachability(query, device, vrf, prefix, goal, ctx, messenger, outOptions);
       return;
@@ -824,14 +817,14 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     Collections.sort(sortedPeers);
     for (String peer : sortedPeers) {
       Bgpv4Route r = imported.get(peer);
-      ClauseTrace expTrace = ctx.getInspector().getExportTrace(peer, device, prefix);
-      ClauseTrace impTrace = ctx.getInspector().getImportTrace(device, peer, prefix);
+      ClauseTrace expTrace = ctx.getInspector().getExportTrace(vrf, peer, device, prefix);
+      ClauseTrace impTrace = ctx.getInspector().getImportTrace(vrf, device, peer, prefix);
       ClauseView expCv = PolicyObjectRepairHelper.resolveMatchedClause(peer, expTrace, ctx);
       ClauseView impCv = PolicyObjectRepairHelper.resolveMatchedClause(device, impTrace, ctx);
       int expPrep = expCv == null ? 0 : expCv.prependAsns.size();
       int impPrep = impCv == null ? 0 : impCv.prependAsns.size();
       int curPrepend = expPrep + impPrep;
-      boolean isIbgp = isIbgpSession(peer, device, ctx);
+      boolean isIbgp = isIbgpSession(vrf, peer, device, ctx);
       // Prepending peerAsn on an iBGP session introduces receiver's own ASN (AS-loop drop),
       // so iBGP peers can only clear an existing prepend (curPrepend > 0 -> 0).
       boolean tunablePrepend = !isIbgp || curPrepend > 0;
@@ -874,11 +867,11 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       effectivePrepends.putAll(sol.getPrependCounts());
 
       boolean valid = true;
-      Long receiverAsn = ctx.getInspector().getDeviceAsn(device);
+      Long receiverAsn = ctx.getInspector().getDeviceAsn(vrf, device);
       for (Map.Entry<String, Integer> e : sol.getPrependCounts().entrySet()) {
         String peer = e.getKey();
         int newPrep = e.getValue();
-        Long peerAsn = ctx.getInspector().getDeviceAsn(peer);
+        Long peerAsn = ctx.getInspector().getDeviceAsn(vrf, peer);
         if (peerAsn == null) {
           valid = false;
           break;
@@ -1094,6 +1087,26 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
               goal,
               ctx,
               outOptions);
+          Long peerAsn = ctx.getInspector().getDeviceAsn(vrf, p);
+          Long impSafeAsn =
+              peerAsn == null
+                  ? null
+                  : chooseSafePrependAsn(impClauseViews.get(p), peerAsn, receiverAsn);
+          int targetImp = newPrep - expP;
+          if (targetImp == 0 || impSafeAsn != null) {
+            PolicyObjectRepairHelper.proposeSharedRouteMapAttributeSplit(
+                device,
+                p,
+                "in",
+                vrf,
+                "asPathPrepend",
+                targetImp == 0 ? "" : repeatAsn(impSafeAsn, targetImp),
+                importTraces.get(p),
+                assumes,
+                goal,
+                ctx,
+                outOptions);
+          }
         }
         if (newPrep >= impP) {
           PolicyObjectRepairHelper.proposeUnmatchedSpecializedClauseRedirect(
@@ -1108,6 +1121,26 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
               goal,
               ctx,
               outOptions);
+          Long peerAsn = ctx.getInspector().getDeviceAsn(vrf, p);
+          Long expSafeAsn =
+              peerAsn == null
+                  ? null
+                  : chooseSafePrependAsn(expClauseViews.get(p), peerAsn, receiverAsn);
+          int targetExp = newPrep - impP;
+          if (targetExp == 0 || expSafeAsn != null) {
+            PolicyObjectRepairHelper.proposeSharedRouteMapAttributeSplit(
+                p,
+                device,
+                "out",
+                vrf,
+                "asPathPrepend",
+                targetExp == 0 ? "" : repeatAsn(expSafeAsn, targetExp),
+                exportTraces.get(p),
+                assumes,
+                goal,
+                ctx,
+                outOptions);
+          }
         }
       } else if (sol.getLocalPrefs().size() == 1 && sol.getPrependCounts().isEmpty()) {
         Map.Entry<String, Long> le = sol.getLocalPrefs().entrySet().iterator().next();
@@ -1119,6 +1152,18 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
             prefix,
             null,
             le.getValue(),
+            assumes,
+            goal,
+            ctx,
+            outOptions);
+        PolicyObjectRepairHelper.proposeSharedRouteMapAttributeSplit(
+            device,
+            le.getKey(),
+            "in",
+            vrf,
+            "localPref",
+            Long.toString(le.getValue()),
+            importTraces.get(le.getKey()),
             assumes,
             goal,
             ctx,
@@ -1332,9 +1377,10 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     }
   }
 
-  private static boolean isIbgpSession(String peerA, String peerB, ReactiveContext ctx) {
-    Long asnA = ctx.getInspector().getDeviceAsn(peerA);
-    Long asnB = ctx.getInspector().getDeviceAsn(peerB);
+  private static boolean isIbgpSession(
+      String vrf, String peerA, String peerB, ReactiveContext ctx) {
+    Long asnA = ctx.getInspector().getDeviceAsn(vrf, peerA);
+    Long asnB = ctx.getInspector().getDeviceAsn(vrf, peerB);
     return asnA != null && asnA.equals(asnB);
   }
 

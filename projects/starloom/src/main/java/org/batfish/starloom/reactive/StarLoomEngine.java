@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.Configuration;
@@ -255,6 +256,7 @@ public final class StarLoomEngine {
     @Nonnull private final ImmutableList<DerivationStep> _derivationSteps;
     private final boolean _contractsWitnessed;
     @Nonnull private final ImmutableList<String> _contractWitnessErrors;
+    @Nonnull private final ImmutableSortedMap<String, SortedSet<String>> _sharedObjectSliceOverlaps;
 
     RepairSolution(
         List<StarLoomEdit> normalizedEdits,
@@ -264,7 +266,8 @@ public final class StarLoomEngine {
         Map<String, DeviceContract> contracts,
         List<DerivationStep> derivationSteps,
         boolean contractsWitnessed,
-        List<String> contractWitnessErrors) {
+        List<String> contractWitnessErrors,
+        Map<String, SortedSet<String>> sharedObjectSliceOverlaps) {
       _normalizedEdits = ImmutableList.copyOf(normalizedEdits);
       _totalCost = totalCost;
       _bundleKey = bundleKey;
@@ -273,6 +276,7 @@ public final class StarLoomEngine {
       _derivationSteps = ImmutableList.copyOf(derivationSteps);
       _contractsWitnessed = contractsWitnessed;
       _contractWitnessErrors = ImmutableList.copyOf(contractWitnessErrors);
+      _sharedObjectSliceOverlaps = ImmutableSortedMap.copyOf(sharedObjectSliceOverlaps);
     }
 
     @Nonnull
@@ -312,6 +316,16 @@ public final class StarLoomEngine {
     @Nonnull
     public List<String> getContractWitnessErrors() {
       return _contractWitnessErrors;
+    }
+
+    /**
+     * Modified physical objects shared across two or more 2-stage consumer slices ({@code
+     * consumerDevice|vrf}), flagging which downstream slices must be synthesized jointly (or split)
+     * rather than independently.
+     */
+    @Nonnull
+    public SortedMap<String, SortedSet<String>> getSharedObjectSliceOverlaps() {
+      return _sharedObjectSliceOverlaps;
     }
   }
 
@@ -492,7 +506,8 @@ public final class StarLoomEngine {
               emptySyn.getContracts(),
               Collections.emptyList(),
               emptySyn.isAllWitnessed(),
-              emptySyn.getWitnessErrors());
+              emptySyn.getWitnessErrors(),
+              emptySyn.getSharedObjectSliceOverlaps());
       return new StarLoomResult(
           ImmutableList.of(noop),
           true,
@@ -606,7 +621,8 @@ public final class StarLoomEngine {
                 syn.getContracts(),
                 node.steps,
                 syn.isAllWitnessed(),
-                syn.getWitnessErrors()));
+                syn.getWitnessErrors(),
+                syn.getSharedObjectSliceOverlaps()));
         if (bestCost == null || node.cost < bestCost) {
           bestCost = node.cost;
         }

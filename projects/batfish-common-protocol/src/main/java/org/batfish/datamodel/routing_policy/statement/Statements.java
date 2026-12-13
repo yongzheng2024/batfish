@@ -2,6 +2,7 @@ package org.batfish.datamodel.routing_policy.statement;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.google.common.collect.ImmutableSet;
 import org.batfish.datamodel.AbstractRoute;
 import org.batfish.datamodel.BgpRoute;
 import org.batfish.datamodel.BgpRoute.Builder;
@@ -63,7 +64,17 @@ public enum Statements {
               .build();
 
         case DeleteAllCommunities:
-          break;
+          {
+            if (environment.getOutputRoute() instanceof BgpRoute.Builder<?, ?>) {
+              ((BgpRoute.Builder<?, ?>) environment.getOutputRoute())
+                  .setCommunities(ImmutableSet.of());
+            }
+            if (environment.getWriteToIntermediateBgpAttributes()
+                && environment.getIntermediateBgpAttributes() != null) {
+              environment.getIntermediateBgpAttributes().setCommunities(ImmutableSet.of());
+            }
+            break;
+          }
 
         case ExitAccept:
           return Result.builder().setExit(true).setBooleanValue(true).build();

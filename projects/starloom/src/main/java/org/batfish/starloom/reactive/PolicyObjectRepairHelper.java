@@ -5,6 +5,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -40,6 +41,7 @@ import org.batfish.starloom.sim.PolicySliceInspector;
 import org.batfish.starloom.sim.PolicySliceInspector.CheckedCommunityList;
 import org.batfish.starloom.sim.PolicySliceInspector.CheckedPrefixList;
 import org.batfish.starloom.sim.PolicySliceInspector.ClauseTrace;
+import org.batfish.starloom.sim.PolicySliceInspector.ConfigUsage;
 
 /**
  * Policy-object repair helper extracted from {@link BgpPolicyRepairContributor}.
@@ -93,6 +95,26 @@ final class PolicyObjectRepairHelper {
           ctx,
           outOptions);
       return;
+    }
+
+    // If rmName is shared across multiple consumer slices (e.g., export route-map attached to
+    // multiple downstream peers), also offer a dedicated per-peer route-map clone permitting
+    // prefix so sibling peers keep the untouched shared route-map.
+    if (isSharedAcrossPolicyBindings(rmObj, ctx)) {
+      proposeSharedRouteMapUnblockSplit(
+          owner,
+          ownerCfg,
+          peer,
+          direction,
+          rmName,
+          rmObj,
+          clauses,
+          null,
+          prefix,
+          peerAssume,
+          goal,
+          ctx,
+          outOptions);
     }
 
     // Implicit deny: inspect checked prefix-lists with shared-object conflict protection.
@@ -192,6 +214,7 @@ final class PolicyObjectRepairHelper {
       Map<String, Option> outOptions) {
     boolean protectsIsolation =
         isDenyClauseProtectingIsolation(owner, rmName, denySeq, peer, direction, prefix, ctx);
+    boolean sharedAcrossPeers = isSharedAcrossPolicyBindings(rmObj, ctx);
     if (!protectsIsolation) {
       StarLoomEdit del =
           new StarLoomEdit(
@@ -228,6 +251,23 @@ final class PolicyObjectRepairHelper {
               ImmutableList.of(rmObj),
               ImmutableList.of(rmObj),
               ImmutableList.of()));
+    }
+
+    if (sharedAcrossPeers) {
+      proposeSharedRouteMapUnblockSplit(
+          owner,
+          ownerCfg,
+          peer,
+          direction,
+          rmName,
+          rmObj,
+          clauses,
+          denySeq,
+          prefix,
+          peerAssume,
+          goal,
+          ctx,
+          outOptions);
     }
 
     Integer beforeSeq = findFreeSeqBefore(clauses, denySeq);
@@ -549,9 +589,13 @@ final class PolicyObjectRepairHelper {
     }
   }
 
-  /** Builds a single-peer deny Option (with explicit {@code assumes} for soundness). */
-  @Nullable
-  static Option buildDenyPeerPrefixOption(
+  /**
+   * Builds one or more single-peer deny Options (with explicit {@code assumes} for soundness). When
+   * the attached route-map is shared across multiple 2-stage consumer slices, emits both the
+   * orthogonal per-peer route-map clone/split option and the in-place deny option so search can
+   * pick the cheapest valid repair without breaking sibling consumers.
+   */
+  static List<Option> buildDenyPeerPrefixOptions(
       String owner,
       String peer,
       String direction,
@@ -562,20 +606,17 @@ final class PolicyObjectRepairHelper {
       ReactiveContext ctx) {
     Configuration ownerCfg = ctx.getSnapshot().getConfigurations().get(owner);
     if (ownerCfg == null) {
-      return null;
+      return ImmutableList.of();
     }
-    BgpActivePeerConfig peerCfg = ctx.getInspector().getPeerConfig(owner, peer);
+    BgpActivePeerConfig peerCfg = ctx.getInspector().getPeerConfig(vrf, owner, peer);
     if (peerCfg == null || peerCfg.getIpv4UnicastAddressFamily() == null) {
-      return null;
+      return ImmutableList.of();
     }
     String rawPolicy =
         "out".equals(direction)
             ? peerCfg.getIpv4UnicastAddressFamily().getExportPolicy()
             : peerCfg.getIpv4UnicastAddressFamily().getImportPolicy();
-    String rmName =
-        "out".equals(direction)
-            ? PolicyEditApplier.extractSourceExportRouteMap(ownerCfg, rawPolicy)
-            : rawPolicy;
+    String rmName = PolicyEditApplier.extractSourceExportRouteMap(ownerCfg, rawPolicy);
 
     String denyPl =
         ReactiveContext.uniquePrefixListName(
@@ -589,30 +630,83 @@ final class PolicyObjectRepairHelper {
             "create match prefix-list " + denyPl + " for denying " + prefix);
 
     if (rmName != null && ownerCfg.getRoutingPolicies().containsKey(rmName)) {
+      List<Option> results = new ArrayList<>();
       List<ClauseView> clauses =
           PolicyEditApplier.extractClauses(ownerCfg.getRoutingPolicies().get(rmName));
+      String rmObj = ReactiveContext.objectId(owner, "route_map", rmName);
+      if (isSharedAcrossPolicyBindings(rmObj, ctx)) {
+        // Clone shared route-map onto a dedicated per-peer route-map with DENY prefix prepended
+        // so sibling peers sharing rmName are never impacted.
+        String newRm =
+            ReactiveContext.uniqueRouteMapName(
+                ownerCfg, rmName + "_" + peer.toUpperCase(Locale.ROOT));
+        List<StarLoomEdit> splitEdits = new ArrayList<>();
+        splitEdits.add(createDenyPl);
+        splitEdits.add(
+            new StarLoomEdit(
+                StarLoomEdit.Kind.CREATE_ROUTE_MAP,
+                owner,
+                newRm,
+                ImmutableMap.of(),
+                "clone shared route-map " + rmName + " -> " + newRm + " for " + peer));
+        splitEdits.add(
+            new StarLoomEdit(
+                StarLoomEdit.Kind.ATTACH_PEER_POLICY,
+                owner,
+                newRm,
+                ImmutableMap.of(
+                    "vrf", vrf, "peerDevice", peer, "direction", direction, "routeMap", newRm),
+                "attach " + newRm + " " + direction + " to " + peer + " on " + owner));
+        int denySeq = 5;
+        int offset = 0;
+        if (!clauses.isEmpty() && clauses.get(0).seq <= denySeq) {
+          offset = 10;
+        }
+        splitEdits.add(
+            new StarLoomEdit(
+                StarLoomEdit.Kind.ADD_RM_CLAUSE,
+                owner,
+                newRm,
+                ImmutableMap.of(
+                    "seq", Integer.toString(denySeq), "action", "DENY", "matchPrefixLists", denyPl),
+                "deny " + prefix + " in " + newRm));
+        appendClonedClauseEdits(owner, newRm, clauses, offset, null, null, null, null, splitEdits);
+        String bgpObj = ReactiveContext.objectId(owner, "bgp", vrf);
+        results.add(
+            new Option(
+                ctx.nextTrialId("split_deny_rm"),
+                assumes,
+                ImmutableList.of(goal),
+                splitEdits,
+                ImmutableList.of(rmObj, bgpObj),
+                ImmutableList.of(
+                    ReactiveContext.objectId(owner, "prefix_list", denyPl),
+                    ReactiveContext.objectId(owner, "route_map", newRm),
+                    bgpObj),
+                ImmutableList.of()));
+      }
       int firstSeq = clauses.isEmpty() ? 10 : clauses.get(0).seq;
       int denySeq = firstSeq > 1 ? Math.max(1, firstSeq - 5) : 1;
-      if (hasClauseSeq(clauses, denySeq)) {
-        return null;
+      if (!hasClauseSeq(clauses, denySeq)) {
+        StarLoomEdit addDeny =
+            new StarLoomEdit(
+                StarLoomEdit.Kind.ADD_RM_CLAUSE,
+                owner,
+                rmName,
+                ImmutableMap.of(
+                    "seq", Integer.toString(denySeq), "action", "DENY", "matchPrefixLists", denyPl),
+                "insert deny clause " + denySeq + " for " + prefix + " in " + owner + ":" + rmName);
+        results.add(
+            new Option(
+                ctx.nextTrialId("deny_rm"),
+                assumes,
+                ImmutableList.of(goal),
+                ImmutableList.of(createDenyPl, addDeny),
+                ImmutableList.of(rmObj),
+                ImmutableList.of(rmObj, ReactiveContext.objectId(owner, "prefix_list", denyPl)),
+                ImmutableList.of()));
       }
-      StarLoomEdit addDeny =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.ADD_RM_CLAUSE,
-              owner,
-              rmName,
-              ImmutableMap.of(
-                  "seq", Integer.toString(denySeq), "action", "DENY", "matchPrefixLists", denyPl),
-              "insert deny clause " + denySeq + " for " + prefix + " in " + owner + ":" + rmName);
-      String rmObj = ReactiveContext.objectId(owner, "route_map", rmName);
-      return new Option(
-          ctx.nextTrialId("deny_rm"),
-          assumes,
-          ImmutableList.of(goal),
-          ImmutableList.of(createDenyPl, addDeny),
-          ImmutableList.of(rmObj),
-          ImmutableList.of(rmObj, ReactiveContext.objectId(owner, "prefix_list", denyPl)),
-          ImmutableList.of());
+      return results;
     }
 
     String newRm =
@@ -648,17 +742,34 @@ final class PolicyObjectRepairHelper {
             ImmutableMap.of("seq", "20", "action", "PERMIT"),
             "permit remaining prefixes in " + newRm);
     String bgpObj = ReactiveContext.objectId(owner, "bgp", vrf);
-    return new Option(
-        ctx.nextTrialId("create_deny_rm"),
-        assumes,
-        ImmutableList.of(goal),
-        ImmutableList.of(createDenyPl, createRm, attach, denyClause, permitAll),
-        ImmutableList.of(bgpObj),
-        ImmutableList.of(
-            ReactiveContext.objectId(owner, "prefix_list", denyPl),
-            ReactiveContext.objectId(owner, "route_map", newRm),
-            bgpObj),
-        ImmutableList.of());
+    return ImmutableList.of(
+        new Option(
+            ctx.nextTrialId("create_deny_rm"),
+            assumes,
+            ImmutableList.of(goal),
+            ImmutableList.of(createDenyPl, createRm, attach, denyClause, permitAll),
+            ImmutableList.of(bgpObj),
+            ImmutableList.of(
+                ReactiveContext.objectId(owner, "prefix_list", denyPl),
+                ReactiveContext.objectId(owner, "route_map", newRm),
+                bgpObj),
+            ImmutableList.of()));
+  }
+
+  /** Builds a single-peer deny Option (preferring orthogonal split when route-map is shared). */
+  @Nullable
+  static Option buildDenyPeerPrefixOption(
+      String owner,
+      String peer,
+      String direction,
+      String vrf,
+      Prefix prefix,
+      Collection<SymbolicConstraint> assumes,
+      SymbolicConstraint goal,
+      ReactiveContext ctx) {
+    List<Option> opts =
+        buildDenyPeerPrefixOptions(owner, peer, direction, vrf, prefix, assumes, goal, ctx);
+    return opts.isEmpty() ? null : opts.get(0);
   }
 
   /** Builds edits setting a route-map attribute on an existing or newly synthesized peer policy. */
@@ -756,6 +867,478 @@ final class PolicyObjectRepairHelper {
     return ImmutableList.of(createPl, createRm, attach, clause, setAttr, permitRest);
   }
 
+  /**
+   * When {@code trace.policyName} is shared across multiple policy bindings, proposes dedicated
+   * per-peer route-map clones applying {@code attribute = value} on {@code trace.matchedSeq} (both
+   * whole-clause and exact-prefix specialized so other prefixes matching the same clause on {@code
+   * peer} retain their original attributes) while keeping the original shared route-map untouched
+   * for sibling peers.
+   */
+  static void proposeSharedRouteMapAttributeSplit(
+      String owner,
+      String peer,
+      String direction,
+      String vrf,
+      String attribute,
+      String value,
+      @Nullable ClauseTrace trace,
+      Collection<SymbolicConstraint> assumes,
+      SymbolicConstraint goal,
+      ReactiveContext ctx,
+      Map<String, Option> outOptions) {
+    if (trace == null || trace.policyName == null || trace.matchedSeq == null) {
+      return;
+    }
+    String rmName = trace.policyName;
+    String rmObj = ReactiveContext.objectId(owner, "route_map", rmName);
+    if (!isSharedAcrossPolicyBindings(rmObj, ctx)) {
+      return;
+    }
+    Configuration ownerCfg = ctx.getSnapshot().getConfigurations().get(owner);
+    if (ownerCfg == null) {
+      return;
+    }
+    RoutingPolicy policy = ownerCfg.getRoutingPolicies().get(rmName);
+    if (policy == null) {
+      return;
+    }
+    List<ClauseView> clauses = PolicyEditApplier.extractClauses(policy);
+    String newRm =
+        ReactiveContext.uniqueRouteMapName(ownerCfg, rmName + "_" + peer.toUpperCase(Locale.ROOT));
+    List<StarLoomEdit> splitEdits = new ArrayList<>();
+    splitEdits.add(
+        new StarLoomEdit(
+            StarLoomEdit.Kind.CREATE_ROUTE_MAP,
+            owner,
+            newRm,
+            ImmutableMap.of(),
+            "clone shared route-map " + rmName + " -> " + newRm + " for " + peer));
+    splitEdits.add(
+        new StarLoomEdit(
+            StarLoomEdit.Kind.ATTACH_PEER_POLICY,
+            owner,
+            newRm,
+            ImmutableMap.of(
+                "vrf", vrf, "peerDevice", peer, "direction", direction, "routeMap", newRm),
+            "attach " + newRm + " " + direction + " to " + peer + " on " + owner));
+    appendClonedClauseEdits(
+        owner, newRm, clauses, 0, null, trace.matchedSeq, attribute, value, splitEdits);
+    String bgpObj = ReactiveContext.objectId(owner, "bgp", vrf);
+    ctx.recordOption(
+        outOptions,
+        new Option(
+            ctx.nextTrialId("split_attr_rm"),
+            assumes,
+            ImmutableList.of(goal),
+            splitEdits,
+            ImmutableList.of(rmObj, bgpObj),
+            ImmutableList.of(ReactiveContext.objectId(owner, "route_map", newRm), bgpObj),
+            ImmutableList.of()));
+
+    // Also offer a prefix-specialized dedicated clone so tuning trace.prefix does not alter other
+    // prefixes matching the same clause on `peer`.
+    int matchedIdx = findClauseIndex(clauses, trace.matchedSeq);
+    if (matchedIdx >= 0) {
+      ClauseView matchedCv = clauses.get(matchedIdx);
+      String specPl =
+          ReactiveContext.uniquePrefixListName(
+              ownerCfg, "SL_SPEC_" + ReactiveContext.sanitize(trace.prefix.toString()));
+      List<StarLoomEdit> specEdits = new ArrayList<>();
+      specEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.CREATE_PREFIX_LIST,
+              owner,
+              specPl,
+              ImmutableMap.of("action", "PERMIT", "prefixes", trace.prefix.toString()),
+              "create prefix-list " + specPl + " for " + trace.prefix));
+      specEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.CREATE_ROUTE_MAP,
+              owner,
+              newRm,
+              ImmutableMap.of(),
+              "clone shared route-map " + rmName + " -> " + newRm + " for " + peer));
+      specEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.ATTACH_PEER_POLICY,
+              owner,
+              newRm,
+              ImmutableMap.of(
+                  "vrf", vrf, "peerDevice", peer, "direction", direction, "routeMap", newRm),
+              "attach " + newRm + " " + direction + " to " + peer + " on " + owner));
+      int[] seqPlan = computeInsertionSeqAndTailOffset(clauses, matchedIdx);
+      int specSeq = seqPlan[0];
+      int tailOffset = seqPlan[1];
+      appendClonedClauseEdits(
+          owner, newRm, clauses.subList(0, matchedIdx), 0, null, null, null, null, specEdits);
+      Map<String, String> specParams = new LinkedHashMap<>();
+      specParams.put("seq", Integer.toString(specSeq));
+      specParams.put("action", matchedCv.action.name());
+      specParams.put("matchPrefixLists", specPl);
+      if (!matchedCv.communityLists.isEmpty()) {
+        specParams.put("matchCommunityLists", String.join(",", matchedCv.communityLists));
+      }
+      specEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.ADD_RM_CLAUSE,
+              owner,
+              newRm,
+              specParams,
+              "specialize clause " + specSeq + " for " + trace.prefix + " in " + newRm));
+      appendPreservedClauseAttributes(
+          owner, newRm, specSeq, matchedCv, attribute, value, specEdits);
+      appendClonedClauseEdits(
+          owner,
+          newRm,
+          clauses.subList(matchedIdx, clauses.size()),
+          tailOffset,
+          null,
+          null,
+          null,
+          null,
+          specEdits);
+      ctx.recordOption(
+          outOptions,
+          new Option(
+              ctx.nextTrialId("split_spec_attr_rm"),
+              assumes,
+              ImmutableList.of(goal),
+              specEdits,
+              ImmutableList.of(rmObj, bgpObj),
+              ImmutableList.of(
+                  ReactiveContext.objectId(owner, "prefix_list", specPl),
+                  ReactiveContext.objectId(owner, "route_map", newRm),
+                  bgpObj),
+              ImmutableList.of()));
+    }
+  }
+
+  private static void proposeSharedRouteMapUnblockSplit(
+      String owner,
+      Configuration ownerCfg,
+      String peer,
+      String direction,
+      String rmName,
+      String rmObj,
+      List<ClauseView> clauses,
+      @Nullable Integer skipDenySeq,
+      Prefix prefix,
+      SymbolicConstraint peerAssume,
+      SymbolicConstraint goal,
+      ReactiveContext ctx,
+      Map<String, Option> outOptions) {
+    String vrf = goal.getLhs().getVrf();
+    String newRm =
+        ReactiveContext.uniqueRouteMapName(ownerCfg, rmName + "_" + peer.toUpperCase(Locale.ROOT));
+    List<StarLoomEdit> splitEdits = new ArrayList<>();
+    Set<String> writtenObjs = new LinkedHashSet<>();
+    String bgpObj = ReactiveContext.objectId(owner, "bgp", vrf);
+    writtenObjs.add(ReactiveContext.objectId(owner, "route_map", newRm));
+    writtenObjs.add(bgpObj);
+
+    splitEdits.add(
+        new StarLoomEdit(
+            StarLoomEdit.Kind.CREATE_ROUTE_MAP,
+            owner,
+            newRm,
+            ImmutableMap.of(),
+            "clone shared route-map " + rmName + " -> " + newRm + " for " + peer));
+    splitEdits.add(
+        new StarLoomEdit(
+            StarLoomEdit.Kind.ATTACH_PEER_POLICY,
+            owner,
+            newRm,
+            ImmutableMap.of(
+                "vrf", vrf, "peerDevice", peer, "direction", direction, "routeMap", newRm),
+            "attach " + newRm + " " + direction + " to " + peer + " on " + owner));
+
+    // Preserve ALL existing clauses on the dedicated per-peer route-map and insert an exact-prefix
+    // PERMIT exception ahead of the blocking deny (or at the head for implicit deny). This
+    // guarantees
+    // exact-prefix admission while keeping unrelated prefixes denied and preserving sibling routes.
+    String newPl =
+        ReactiveContext.uniquePrefixListName(
+            ownerCfg, "SL_PERMIT_" + ReactiveContext.sanitize(prefix.toString()));
+    writtenObjs.add(ReactiveContext.objectId(owner, "prefix_list", newPl));
+    splitEdits.add(
+        new StarLoomEdit(
+            StarLoomEdit.Kind.CREATE_PREFIX_LIST,
+            owner,
+            newPl,
+            ImmutableMap.of("action", "PERMIT", "prefixes", prefix.toString()),
+            "create permit prefix-list " + newPl + " for " + prefix));
+    int insertIdx = skipDenySeq == null ? 0 : Math.max(0, findClauseIndex(clauses, skipDenySeq));
+    int[] seqPlan = computeInsertionSeqAndTailOffset(clauses, insertIdx);
+    int permitSeq = seqPlan[0];
+    int tailOffset = seqPlan[1];
+    appendClonedClauseEdits(
+        owner, newRm, clauses.subList(0, insertIdx), 0, null, null, null, null, splitEdits);
+    splitEdits.add(
+        new StarLoomEdit(
+            StarLoomEdit.Kind.ADD_RM_CLAUSE,
+            owner,
+            newRm,
+            ImmutableMap.of(
+                "seq", Integer.toString(permitSeq), "action", "PERMIT", "matchPrefixLists", newPl),
+            "permit " + prefix + " in dedicated " + newRm));
+    appendClonedClauseEdits(
+        owner,
+        newRm,
+        clauses.subList(insertIdx, clauses.size()),
+        tailOffset,
+        null,
+        null,
+        null,
+        null,
+        splitEdits);
+
+    ctx.recordOption(
+        outOptions,
+        new Option(
+            ctx.nextTrialId("split_unblock_rm"),
+            ImmutableList.of(peerAssume),
+            ImmutableList.of(goal),
+            splitEdits,
+            ImmutableList.of(rmObj, bgpObj),
+            writtenObjs,
+            ImmutableList.of()));
+  }
+
+  private static int findClauseIndex(List<ClauseView> clauses, int seq) {
+    for (int i = 0; i < clauses.size(); i++) {
+      if (clauses.get(i).seq == seq) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Computes {@code [insertSeq, tailOffset]} so inserting a new clause immediately before {@code
+   * clauses.get(insertIdx)} produces strictly increasing, collision-free sequence numbers while
+   * keeping all clauses prior to {@code insertIdx} at their original sequence numbers.
+   */
+  private static int[] computeInsertionSeqAndTailOffset(List<ClauseView> clauses, int insertIdx) {
+    if (clauses.isEmpty() || insertIdx >= clauses.size()) {
+      int nextSeq = clauses.isEmpty() ? 10 : clauses.get(clauses.size() - 1).seq + 10;
+      return new int[] {nextSeq, 0};
+    }
+    int targetSeq = clauses.get(insertIdx).seq;
+    if (insertIdx == 0) {
+      int insertSeq = 5;
+      int offset = targetSeq <= insertSeq ? Math.max(10, insertSeq - targetSeq + 5) : 0;
+      return new int[] {insertSeq, offset};
+    }
+    int prevSeq = clauses.get(insertIdx - 1).seq;
+    if (targetSeq - prevSeq > 1) {
+      return new int[] {prevSeq + 1, 0};
+    }
+    int insertSeq = prevSeq + 5;
+    int offset = insertSeq - targetSeq + 5;
+    return new int[] {insertSeq, offset};
+  }
+
+  private static boolean appendClonedClauseEdits(
+      String owner,
+      String targetRm,
+      List<ClauseView> clauses,
+      int seqOffset,
+      @Nullable Integer skipSeq,
+      @Nullable Integer overrideSeq,
+      @Nullable String overrideAttr,
+      @Nullable String overrideValue,
+      List<StarLoomEdit> outEdits) {
+    boolean addedAny = false;
+    for (ClauseView cv : clauses) {
+      if (skipSeq != null && cv.seq == skipSeq) {
+        continue;
+      }
+      int seq = cv.seq + seqOffset;
+      Map<String, String> params = new LinkedHashMap<>();
+      params.put("seq", Integer.toString(seq));
+      params.put("action", cv.action.name());
+      if (!cv.prefixLists.isEmpty()) {
+        params.put("matchPrefixLists", String.join(",", cv.prefixLists));
+      }
+      if (!cv.communityLists.isEmpty()) {
+        params.put("matchCommunityLists", String.join(",", cv.communityLists));
+      }
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.ADD_RM_CLAUSE,
+              owner,
+              targetRm,
+              params,
+              "clone clause " + seq + " into " + targetRm));
+      addedAny = true;
+
+      boolean overridingThis = overrideSeq != null && cv.seq == overrideSeq && overrideAttr != null;
+      appendPreservedClauseAttributes(
+          owner,
+          targetRm,
+          seq,
+          cv,
+          overridingThis ? overrideAttr : null,
+          overridingThis ? overrideValue : null,
+          outEdits);
+    }
+    return addedAny;
+  }
+
+  private static void appendPreservedClauseAttributes(
+      String owner,
+      String targetRm,
+      int seq,
+      ClauseView cv,
+      @Nullable String overrideAttr,
+      @Nullable String overrideValue,
+      List<StarLoomEdit> outEdits) {
+    boolean overriding = overrideAttr != null;
+    if (!cv.prependAsns.isEmpty()
+        && !(overriding && "asPathPrepend".equalsIgnoreCase(overrideAttr))) {
+      StringBuilder sb = new StringBuilder();
+      for (int i = 0; i < cv.prependAsns.size(); i++) {
+        if (i > 0) {
+          sb.append(' ');
+        }
+        sb.append(cv.prependAsns.get(i));
+      }
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+              owner,
+              targetRm,
+              ImmutableMap.of(
+                  "seq",
+                  Integer.toString(seq),
+                  "attribute",
+                  "asPathPrepend",
+                  "value",
+                  sb.toString()),
+              "preserve prepend on cloned clause " + seq));
+    }
+    if (cv.localPref != null && !(overriding && "localPref".equalsIgnoreCase(overrideAttr))) {
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+              owner,
+              targetRm,
+              ImmutableMap.of(
+                  "seq",
+                  Integer.toString(seq),
+                  "attribute",
+                  "localPref",
+                  "value",
+                  Long.toString(cv.localPref)),
+              "preserve localPref on cloned clause " + seq));
+    }
+    if (cv.med != null && !(overriding && "med".equalsIgnoreCase(overrideAttr))) {
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+              owner,
+              targetRm,
+              ImmutableMap.of(
+                  "seq", Integer.toString(seq), "attribute", "med", "value", Long.toString(cv.med)),
+              "preserve med on cloned clause " + seq));
+    }
+    if (cv.deleteAllCommunities
+        && !(overriding && "deleteAllCommunities".equalsIgnoreCase(overrideAttr))) {
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+              owner,
+              targetRm,
+              ImmutableMap.of(
+                  "seq",
+                  Integer.toString(seq),
+                  "attribute",
+                  "deleteAllCommunities",
+                  "value",
+                  "true"),
+              "preserve deleteAllCommunities on cloned clause " + seq));
+    }
+    if (!cv.setCommunities.isEmpty()
+        && !(overriding && "setCommunity".equalsIgnoreCase(overrideAttr))) {
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+              owner,
+              targetRm,
+              ImmutableMap.of(
+                  "seq",
+                  Integer.toString(seq),
+                  "attribute",
+                  "setCommunity",
+                  "value",
+                  String.join(",", cv.setCommunities)),
+              "preserve setCommunity on cloned clause " + seq));
+    }
+    if (!cv.addCommunities.isEmpty()
+        && !(overriding && "addCommunity".equalsIgnoreCase(overrideAttr))) {
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+              owner,
+              targetRm,
+              ImmutableMap.of(
+                  "seq",
+                  Integer.toString(seq),
+                  "attribute",
+                  "addCommunity",
+                  "value",
+                  String.join(",", cv.addCommunities)),
+              "preserve addCommunity on cloned clause " + seq));
+    }
+    if (!cv.deleteCommunities.isEmpty()
+        && !(overriding && "deleteCommunity".equalsIgnoreCase(overrideAttr))) {
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+              owner,
+              targetRm,
+              ImmutableMap.of(
+                  "seq",
+                  Integer.toString(seq),
+                  "attribute",
+                  "deleteCommunity",
+                  "value",
+                  String.join(",", cv.deleteCommunities)),
+              "preserve deleteCommunity on cloned clause " + seq));
+    }
+    if (!cv.deleteCommunityLists.isEmpty()
+        && !(overriding && "deleteCommunityList".equalsIgnoreCase(overrideAttr))) {
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+              owner,
+              targetRm,
+              ImmutableMap.of(
+                  "seq",
+                  Integer.toString(seq),
+                  "attribute",
+                  "deleteCommunityList",
+                  "value",
+                  String.join(",", cv.deleteCommunityLists)),
+              "preserve deleteCommunityList on cloned clause " + seq));
+    }
+    if (overriding && overrideValue != null) {
+      outEdits.add(
+          new StarLoomEdit(
+              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+              owner,
+              targetRm,
+              ImmutableMap.of(
+                  "seq", Integer.toString(seq), "attribute", overrideAttr, "value", overrideValue),
+              "set " + overrideAttr + "=" + overrideValue + " on cloned clause " + seq));
+    }
+  }
+
+  static boolean isSharedAcrossPolicyBindings(String configObj, ReactiveContext ctx) {
+    return ctx.getInspector().getPolicyBindingsForConfig(configObj).size() > 1
+        || ctx.getInspector().getAffectedConsumerSlicesForConfig(configObj).size() > 1;
+  }
+
   static void proposeSetPeerAttribute(
       String owner,
       String peer,
@@ -776,8 +1359,8 @@ final class PolicyObjectRepairHelper {
             ConstraintValue.ofBool(true));
     ClauseTrace trace =
         "out".equals(direction)
-            ? ctx.getInspector().getExportTrace(owner, peer, prefix)
-            : ctx.getInspector().getImportTrace(owner, peer, prefix);
+            ? ctx.getInspector().getExportTrace(vrf, owner, peer, prefix)
+            : ctx.getInspector().getImportTrace(vrf, owner, peer, prefix);
     Set<String> readObjs = new LinkedHashSet<>();
     Set<String> writtenObjs = new LinkedHashSet<>();
     List<StarLoomEdit> edits =
@@ -805,6 +1388,18 @@ final class PolicyObjectRepairHelper {
               writtenObjs,
               ImmutableList.of()));
     }
+    proposeSharedRouteMapAttributeSplit(
+        owner,
+        peer,
+        direction,
+        vrf,
+        attribute,
+        value,
+        trace,
+        ImmutableList.of(presentAssume),
+        goal,
+        ctx,
+        outOptions);
   }
 
   private static SharedObjectVerdict checkPrefixListEditability(
@@ -946,24 +1541,34 @@ final class PolicyObjectRepairHelper {
       String direction,
       Prefix targetPrefix,
       ReactiveContext ctx) {
-    String receiverDev = "out".equals(direction) ? peer : owner;
-    for (NetworkIntent intact : ctx.getIntactIntents()) {
-      if (!"isolation".equals(intact.getCategory())) {
-        continue;
-      }
-      // Only treat this deny clause as protecting intact's isolation if intact.getDevice() is
-      // reachable from the receiving side of this edge in the L3 topology.
-      if (!isLayer3Connected(receiverDev, intact.getDevice(), ctx)) {
-        continue;
-      }
-      for (Prefix p : intact.getTarget().getMembers()) {
-        if (p.equals(targetPrefix)) {
+    // Check ALL directional usages of rmName on owner across all VRFs and both in/out directions:
+    // - on the target edge: protects isolation for any OTHER prefix p != targetPrefix;
+    // - on any sibling edge sharing rmName: protects isolation for ANY prefix (including
+    //   targetPrefix itself!).
+    String rmKey = PolicySliceInspector.configKey(owner, "route_map", rmName);
+    for (ConfigUsage usage : ctx.getInspector().getUsagesForConfig(rmKey)) {
+      String uDir = "export".equals(usage.direction) ? "out" : "in";
+      String receiverDev = usage.getConsumerDevice();
+      boolean sameEdge = usage.peerDevice.equals(peer) && uDir.equals(direction);
+      for (NetworkIntent intact : ctx.getIntactIntents()) {
+        if (!"isolation".equals(intact.getCategory()) || !intact.getVrf().equals(usage.vrf)) {
+          continue;
+        }
+        if (!intact.getTarget().getMembers().contains(usage.prefix)) {
+          continue;
+        }
+        if (sameEdge && usage.prefix.equals(targetPrefix)) {
+          continue;
+        }
+        if (!isLayer3Connected(receiverDev, intact.getDevice(), ctx)) {
           continue;
         }
         ClauseTrace tr =
-            "out".equals(direction)
-                ? ctx.getInspector().getExportTrace(owner, peer, p)
-                : ctx.getInspector().getImportTrace(owner, peer, p);
+            "export".equals(usage.direction)
+                ? ctx.getInspector()
+                    .getExportTrace(usage.vrf, owner, usage.peerDevice, usage.prefix)
+                : ctx.getInspector()
+                    .getImportTrace(usage.vrf, owner, usage.peerDevice, usage.prefix);
         if (tr != null
             && !tr.accepted
             && rmName.equals(tr.policyName)

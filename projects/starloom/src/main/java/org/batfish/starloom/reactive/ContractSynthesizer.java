@@ -4,6 +4,7 @@ import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSortedMap;
+import com.google.common.collect.ImmutableSortedSet;
 import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.Collections;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import javax.annotation.Nonnull;
@@ -22,6 +24,7 @@ import org.batfish.datamodel.AbstractRoute;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.CommunityList;
 import org.batfish.datamodel.Configuration;
+import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RoutingProtocol;
@@ -43,6 +46,7 @@ import org.batfish.starloom.sim.ForwardingGraph;
 import org.batfish.starloom.sim.PolicySliceInspector;
 import org.batfish.starloom.sim.PolicySliceInspector.CheckedCommunityList;
 import org.batfish.starloom.sim.PolicySliceInspector.ClauseTrace;
+import org.batfish.starloom.sim.PolicySliceInspector.ConfigUsage;
 
 /**
  * Pure-Java symbolic Assume-Guarantee contract aggregator and backward compositional closure
@@ -109,16 +113,23 @@ public final class ContractSynthesizer {
     private final boolean _allWitnessed;
     private final boolean _dependencyGraphAcyclic;
     @Nonnull private final ImmutableList<String> _witnessErrors;
+    @Nonnull private final ImmutableSortedMap<String, SortedSet<String>> _sharedObjectSliceOverlaps;
 
     SynthesisResult(
         Map<String, DeviceContract> contracts,
         boolean allWitnessed,
         boolean dependencyGraphAcyclic,
-        List<String> witnessErrors) {
+        List<String> witnessErrors,
+        Map<String, SortedSet<String>> sharedObjectSliceOverlaps) {
       _contracts = ImmutableSortedMap.copyOf(contracts);
       _allWitnessed = allWitnessed;
       _dependencyGraphAcyclic = dependencyGraphAcyclic;
       _witnessErrors = ImmutableList.copyOf(witnessErrors);
+      Map<String, SortedSet<String>> frozen = new TreeMap<>();
+      for (Map.Entry<String, SortedSet<String>> e : sharedObjectSliceOverlaps.entrySet()) {
+        frozen.put(e.getKey(), ImmutableSortedSet.copyOf(e.getValue()));
+      }
+      _sharedObjectSliceOverlaps = ImmutableSortedMap.copyOf(frozen);
     }
 
     /** Contracts keyed by {@link DeviceContract#contractKey(String, String)}. */
@@ -146,6 +157,20 @@ public final class ContractSynthesizer {
     @Nonnull
     public List<String> getWitnessErrors() {
       return _witnessErrors;
+    }
+
+    /**
+     * Maps each modified physical configuration object (e.g., {@code r2|route_map|RM_SHARED} or
+     * {@code r2|prefix_list|PL_SHARED}) that is shared across two or more 2-stage consumer slices
+     * ({@code consumerDevice|vrf}) to the sorted set of overlapping consumer slice keys.
+     *
+     * <p>Downstream single-device synthesis must synthesize objects appearing in this map jointly
+     * against all listed consumer contracts (or split the object per consumer) so overlapping
+     * 2-stage slices never silently overwrite each other.
+     */
+    @Nonnull
+    public SortedMap<String, SortedSet<String>> getSharedObjectSliceOverlaps() {
+      return _sharedObjectSliceOverlaps;
     }
   }
 
@@ -223,11 +248,14 @@ public final class ContractSynthesizer {
     Set<NetworkIntent> violatedSet = new HashSet<>(initiallyViolatedIntents);
 
     // 1. Record touched objects from applied edits and writtenObjects metadata (supporting both
-    // canonical '|' keys and legacy ':' keys, resolving the actual VRF owning the written object).
+    // canonical '|' keys and legacy ':' keys, resolving the actual VRF(s) bound to each object).
     for (StarLoomEdit edit : appliedEdits) {
-      String vrf = edit.getParams().getOrDefault("vrf", Configuration.DEFAULT_VRF_NAME);
-      MutableContract mc = getOrCreate(builders, edit.getDevice(), vrf);
-      mc.repairedObjects.add(editObjectKey(edit));
+      String objKey = editObjectKey(edit);
+      for (String vrf :
+          resolveEditVrfs(edit, objKey, repairedSnapshot, repairedInspector, derivationSteps)) {
+        MutableContract mc = getOrCreate(builders, edit.getDevice(), vrf);
+        mc.repairedObjects.add(objKey);
+      }
     }
     for (DerivationStep step : derivationSteps) {
       for (String written : step.getOption().getWrittenObjects()) {
@@ -333,17 +361,19 @@ public final class ContractSynthesizer {
     runBackwardClosure(
         builders, repairedSnapshot, repairedInspector, eval, worklist, visitedClosure);
 
-    // 8. Build immutable contracts and run full witness, compositional coverage, and explicit DAG
-    // acyclicity checks.
+    // 8. Build immutable contracts, compute cross-slice shared-object overlaps, and run full
+    // witness, compositional coverage, and explicit DAG acyclicity checks.
     Map<String, DeviceContract> built = new TreeMap<>();
     for (Map.Entry<String, MutableContract> e : builders.entrySet()) {
       built.put(e.getKey(), e.getValue().build());
     }
+    Map<String, SortedSet<String>> overlaps =
+        computeSharedObjectSliceOverlaps(built, repairedInspector);
     List<String> witnessErrors = verifyContracts(built, eval);
     List<String> cycleErrors = verifyDependencyGraphAcyclic(built);
     boolean acyclic = cycleErrors.isEmpty();
     witnessErrors.addAll(cycleErrors);
-    return new SynthesisResult(built, witnessErrors.isEmpty(), acyclic, witnessErrors);
+    return new SynthesisResult(built, witnessErrors.isEmpty(), acyclic, witnessErrors, overlaps);
   }
 
   private static void registerUpstreamFromAssumption(
@@ -440,19 +470,78 @@ public final class ContractSynthesizer {
       ConstraintEvaluator eval,
       Deque<ClosureItem> worklist,
       Set<String> visitedClosure) {
-    Map<String, Set<Prefix>> coupledByDevice = new LinkedHashMap<>();
-    for (MutableContract mc : builders.values()) {
+    Set<Prefix> intactPrefixes = new TreeSet<>();
+    for (NetworkIntent intent : allIntents) {
+      if (!violatedSet.contains(intent)) {
+        intactPrefixes.addAll(intent.getTarget().getMembers());
+      }
+    }
+
+    Map<String, Set<Prefix>> coupledBySlice = new LinkedHashMap<>();
+    List<MutableContract> initialBuilders = new java.util.ArrayList<>(builders.values());
+    for (MutableContract mc : initialBuilders) {
       if (mc.repairedObjects.isEmpty()) {
         continue;
       }
-      Set<Prefix> coupled = coupledByDevice.computeIfAbsent(mc.device, k -> new TreeSet<>());
+      Set<Prefix> ownerCoupled =
+          coupledBySlice.computeIfAbsent(
+              DeviceContract.contractKey(mc.device, mc.vrf), k -> new TreeSet<>());
       for (String obj : mc.repairedObjects) {
-        coupled.addAll(inspector.getPrefixesForConfig(obj));
-        // Also query pipe-delimited PolicySliceInspector configKey form when obj uses ':'.
         String pipeKey = obj.replace(':', '|');
-        coupled.addAll(inspector.getPrefixesForConfig(pipeKey));
+        ownerCoupled.addAll(inspector.getPrefixesForConfig(obj));
+        ownerCoupled.addAll(inspector.getPrefixesForConfig(pipeKey));
+
+        // Cross-neighbor shared-object coupling: when a modified object on `mc.device` (e.g., a
+        // shared export route-map, prefix-list, community-list, or interface ACL) is traversed by
+        // sibling consumer slices `consumerDev|vrf`, register those consumer slices' coupled
+        // prefixes so their intact guardrails are preserved and closed.
+        for (ConfigUsage usage : inspector.getUsagesForConfig(pipeKey)) {
+          String consumerDev = usage.getConsumerDevice();
+          String consumerVrf = usage.vrf;
+          if (!snap.getConfigurations().containsKey(consumerDev)) {
+            continue;
+          }
+          String consumerKey = DeviceContract.contractKey(consumerDev, consumerVrf);
+          coupledBySlice.computeIfAbsent(consumerKey, k -> new TreeSet<>()).add(usage.prefix);
+          // If a sibling consumer acts as an active transit router for an intact prefix (carrying
+          // a live best route for it), protect its best-route presence even when the intact intent
+          // itself is declared further downstream.
+          if (intactPrefixes.contains(usage.prefix)
+              && eval.findOverallBestRoute(consumerDev, consumerVrf, usage.prefix) != null) {
+            MutableContract consumerMc = getOrCreate(builders, consumerDev, consumerVrf);
+            if (!consumerMc.repairPrefixes.contains(usage.prefix)) {
+              consumerMc.protectedPrefixes.add(usage.prefix);
+              SymbolicConstraint bestPresent =
+                  new SymbolicConstraint(
+                      ObservationPoint.bestRoute(
+                          consumerVrf,
+                          consumerDev,
+                          PrefixTarget.of(usage.prefix),
+                          RouteField.PRESENT),
+                      ConstraintOp.EQ,
+                      ConstraintValue.ofBool(true));
+              if (eval.evaluate(bestPresent)) {
+                consumerMc.guarantees.add(bestPresent);
+              }
+            }
+          }
+        }
+        // Also map structurally attached sibling consumer slices to prefixes touching `pipeKey`,
+        // so intact intents (including isolation intents where no route currently reaches the
+        // sibling) are captured in the intent loop below without creating empty contracts.
+        for (String sliceKey : inspector.getAffectedConsumerSlicesForConfig(pipeKey)) {
+          int sep = sliceKey.indexOf('|');
+          if (sep > 0) {
+            String cDev = sliceKey.substring(0, sep);
+            if (snap.getConfigurations().containsKey(cDev)) {
+              coupledBySlice
+                  .computeIfAbsent(sliceKey, k -> new TreeSet<>())
+                  .addAll(inspector.getPrefixesForConfig(pipeKey));
+            }
+          }
+        }
       }
-      for (Prefix p : coupled) {
+      for (Prefix p : ownerCoupled) {
         if (!mc.repairPrefixes.contains(p)) {
           mc.protectedPrefixes.add(p);
           // Preserve best-route presence for coupled intact prefixes on modified transit routers.
@@ -475,22 +564,24 @@ public final class ContractSynthesizer {
       }
       String key = DeviceContract.contractKey(intent.getDevice(), intent.getVrf());
       MutableContract mc = builders.get(key);
-      if (mc == null) {
+      Set<Prefix> coupled = coupledBySlice.getOrDefault(key, Collections.emptySet());
+      if (mc == null && coupled.isEmpty()) {
         continue;
       }
-      Set<Prefix> coupled =
-          coupledByDevice.getOrDefault(intent.getDevice(), Collections.emptySet());
       boolean touchesRelevant = false;
       for (Prefix member : intent.getTarget().getMembers()) {
         if (coupled.contains(member)
-            || mc.repairPrefixes.contains(member)
-            || mc.protectedPrefixes.contains(member)) {
+            || (mc != null
+                && (mc.repairPrefixes.contains(member) || mc.protectedPrefixes.contains(member)))) {
           touchesRelevant = true;
           break;
         }
       }
       if (!touchesRelevant) {
         continue;
+      }
+      if (mc == null) {
+        mc = getOrCreate(builders, intent.getDevice(), intent.getVrf());
       }
       for (Prefix member : intent.getTarget().getMembers()) {
         if (!mc.repairPrefixes.contains(member)) {
@@ -504,18 +595,44 @@ public final class ContractSynthesizer {
       }
     }
 
-    // Seed neighbor BEST_ROUTE assumptions for coupled protected prefixes on every modified device
-    // so the PrefixBundle (repaired + protected) is closed against its environment.
+    // Seed neighbor BEST_ROUTE assumptions for coupled protected prefixes on every modified or
+    // shared-object consumer device so the PrefixBundle (repaired + protected) is closed.
     List<MutableContract> snapshotContracts = new java.util.ArrayList<>(builders.values());
     for (MutableContract mc : snapshotContracts) {
       if (mc.protectedPrefixes.isEmpty()) {
         continue;
       }
       for (Prefix p : new java.util.ArrayList<>(mc.protectedPrefixes)) {
-        seedForwardingNeighborAssumptions(
-            mc, p, true, snap, eval, builders, worklist, visitedClosure);
+        if (eval.findOverallBestRoute(mc.device, mc.vrf, p) == null) {
+          enqueueClosure(worklist, visitedClosure, mc.device, mc.vrf, p, RouteField.PRESENT, true);
+        } else {
+          seedForwardingNeighborAssumptions(
+              mc, p, true, snap, eval, builders, worklist, visitedClosure);
+        }
       }
     }
+  }
+
+  /**
+   * Computes modified physical configuration objects whose 2-stage SpecLens consumer slices overlap
+   * across two or more {@code consumerDevice|vrf} contracts.
+   */
+  private static Map<String, SortedSet<String>> computeSharedObjectSliceOverlaps(
+      Map<String, DeviceContract> contracts, PolicySliceInspector inspector) {
+    Map<String, SortedSet<String>> overlaps = new TreeMap<>();
+    Set<String> modifiedObjects = new TreeSet<>();
+    for (DeviceContract c : contracts.values()) {
+      for (String obj : c.getRepairedObjects()) {
+        modifiedObjects.add(obj.replace(':', '|'));
+      }
+    }
+    for (String obj : modifiedObjects) {
+      SortedSet<String> consumers = inspector.getAffectedConsumerSlicesForConfig(obj);
+      if (consumers.size() > 1) {
+        overlaps.put(obj, consumers);
+      }
+    }
+    return overlaps;
   }
 
   /**
@@ -1206,6 +1323,71 @@ public final class ContractSynthesizer {
     return new java.util.ArrayList<>(
         Collections.singletonList(
             "Circular Assume-Guarantee dependency cycle detected among: " + cycleNodes));
+  }
+
+  private static Set<String> resolveEditVrfs(
+      StarLoomEdit edit,
+      String objKey,
+      SimulationSnapshot snap,
+      PolicySliceInspector inspector,
+      List<DerivationStep> derivationSteps) {
+    String explicitVrf = edit.getParams().get("vrf");
+    if (explicitVrf != null && !explicitVrf.trim().isEmpty()) {
+      return Collections.singleton(explicitVrf.trim());
+    }
+    Configuration devCfg = snap.getConfigurations().get(edit.getDevice());
+    Set<String> resolved = new TreeSet<>();
+    String pipeKey = objKey.replace(':', '|');
+
+    // 1. Resolve from structural policy / ACL bindings on the repaired snapshot.
+    for (String binding : inspector.getPolicyBindingsForConfig(pipeKey)) {
+      String[] parts = binding.split("\\|", 4);
+      if (parts.length >= 2 && (devCfg == null || devCfg.getVrfs().containsKey(parts[1]))) {
+        resolved.add(parts[1]);
+      }
+    }
+    // 2. Resolve from affected consumer slices (for objects bound to cross-device consumers).
+    if (resolved.isEmpty()) {
+      for (String sliceKey : inspector.getAffectedConsumerSlicesForConfig(pipeKey)) {
+        int sep = sliceKey.indexOf('|');
+        if (sep > 0) {
+          String vrf = sliceKey.substring(sep + 1);
+          if (devCfg == null || devCfg.getVrfs().containsKey(vrf)) {
+            resolved.add(vrf);
+          }
+        }
+      }
+    }
+    // 3. Resolve from derivation steps that produced this edit or wrote objKey.
+    for (DerivationStep step : derivationSteps) {
+      boolean matchesStep = step.getOption().getEdits().contains(edit);
+      if (!matchesStep) {
+        for (String written : step.getOption().getWrittenObjects()) {
+          if (pipeKey.equals(written.replace(':', '|'))) {
+            matchesStep = true;
+            break;
+          }
+        }
+      }
+      if (matchesStep && (devCfg == null || devCfg.getVrfs().containsKey(step.getTriggerVrf()))) {
+        resolved.add(step.getTriggerVrf());
+      }
+    }
+    // 4. Resolve from interface VRF for interface-scoped edits (ACL/IGP/interface).
+    if (resolved.isEmpty() && devCfg != null) {
+      String ifaceName = edit.getParams().get("interface");
+      if (ifaceName == null) {
+        ifaceName = edit.getTargetObject();
+      }
+      Interface iface = devCfg.getAllInterfaces().get(ifaceName);
+      if (iface != null && iface.getVrfName() != null) {
+        resolved.add(iface.getVrfName());
+      }
+    }
+    if (resolved.isEmpty()) {
+      resolved.add(Configuration.DEFAULT_VRF_NAME);
+    }
+    return resolved;
   }
 
   private static void recordWrittenObject(

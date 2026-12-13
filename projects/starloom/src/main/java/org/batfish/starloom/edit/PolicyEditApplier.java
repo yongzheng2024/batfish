@@ -34,8 +34,10 @@ import org.batfish.datamodel.routing_policy.expr.CommunitySetExpr;
 import org.batfish.datamodel.routing_policy.expr.Conjunction;
 import org.batfish.datamodel.routing_policy.expr.DestinationNetwork;
 import org.batfish.datamodel.routing_policy.expr.Disjunction;
+import org.batfish.datamodel.routing_policy.expr.EmptyCommunitySetExpr;
 import org.batfish.datamodel.routing_policy.expr.ExplicitAs;
 import org.batfish.datamodel.routing_policy.expr.LiteralAsList;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
 import org.batfish.datamodel.routing_policy.expr.LiteralCommunityConjunction;
 import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.LiteralLong;
@@ -75,6 +77,11 @@ public final class PolicyEditApplier implements EditApplier {
     @Nonnull public final List<Long> prependAsns;
     @Nullable public final Long localPref;
     @Nullable public final Long med;
+    @Nonnull public final List<String> setCommunities;
+    @Nonnull public final List<String> addCommunities;
+    @Nonnull public final List<String> deleteCommunities;
+    @Nonnull public final List<String> deleteCommunityLists;
+    public final boolean deleteAllCommunities;
 
     ClauseView(
         int seq,
@@ -84,7 +91,12 @@ public final class PolicyEditApplier implements EditApplier {
         List<String> communityLists,
         List<Long> prependAsns,
         @Nullable Long localPref,
-        @Nullable Long med) {
+        @Nullable Long med,
+        List<String> setCommunities,
+        List<String> addCommunities,
+        List<String> deleteCommunities,
+        List<String> deleteCommunityLists,
+        boolean deleteAllCommunities) {
       this.seq = seq;
       this.ifStmt = ifStmt;
       this.action = action;
@@ -93,6 +105,11 @@ public final class PolicyEditApplier implements EditApplier {
       this.prependAsns = ImmutableList.copyOf(prependAsns);
       this.localPref = localPref;
       this.med = med;
+      this.setCommunities = ImmutableList.copyOf(setCommunities);
+      this.addCommunities = ImmutableList.copyOf(addCommunities);
+      this.deleteCommunities = ImmutableList.copyOf(deleteCommunities);
+      this.deleteCommunityLists = ImmutableList.copyOf(deleteCommunityLists);
+      this.deleteAllCommunities = deleteAllCommunities;
     }
 
     public boolean isCatchAll() {
@@ -266,6 +283,11 @@ public final class PolicyEditApplier implements EditApplier {
           List<Long> prepends = extractPrependAsns(synthetic.getTrueStatements());
           Long localPref = extractLocalPref(synthetic.getTrueStatements());
           Long med = extractMed(synthetic.getTrueStatements());
+          List<String> setComms = extractCommunities(synthetic.getTrueStatements(), "set");
+          List<String> addComms = extractCommunities(synthetic.getTrueStatements(), "add");
+          List<String> delComms = extractCommunities(synthetic.getTrueStatements(), "delete");
+          List<String> delCommLists = extractDeleteCommunityLists(synthetic.getTrueStatements());
+          boolean delAllComms = hasDeleteAllCommunities(synthetic.getTrueStatements());
           clauses.add(
               new ClauseView(
                   seq,
@@ -275,7 +297,12 @@ public final class PolicyEditApplier implements EditApplier {
                   Collections.emptyList(),
                   prepends,
                   localPref,
-                  med));
+                  med,
+                  setComms,
+                  addComms,
+                  delComms,
+                  delCommLists,
+                  delAllComms));
         }
         break;
       }
@@ -288,7 +315,26 @@ public final class PolicyEditApplier implements EditApplier {
       List<Long> prepends = extractPrependAsns(ifStmt.getTrueStatements());
       Long localPref = extractLocalPref(ifStmt.getTrueStatements());
       Long med = extractMed(ifStmt.getTrueStatements());
-      clauses.add(new ClauseView(seq, ifStmt, action, pls, cls, prepends, localPref, med));
+      List<String> setComms = extractCommunities(ifStmt.getTrueStatements(), "set");
+      List<String> addComms = extractCommunities(ifStmt.getTrueStatements(), "add");
+      List<String> delComms = extractCommunities(ifStmt.getTrueStatements(), "delete");
+      List<String> delCommLists = extractDeleteCommunityLists(ifStmt.getTrueStatements());
+      boolean delAllComms = hasDeleteAllCommunities(ifStmt.getTrueStatements());
+      clauses.add(
+          new ClauseView(
+              seq,
+              ifStmt,
+              action,
+              pls,
+              cls,
+              prepends,
+              localPref,
+              med,
+              setComms,
+              addComms,
+              delComms,
+              delCommLists,
+              delAllComms));
       current = ifStmt.getFalseStatements();
     }
     return clauses;
@@ -428,6 +474,54 @@ public final class PolicyEditApplier implements EditApplier {
       }
     }
     return null;
+  }
+
+  private static List<String> extractCommunities(List<Statement> stmts, String mode) {
+    List<String> out = new ArrayList<>();
+    for (Statement s : stmts) {
+      CommunitySetExpr expr = null;
+      if ("set".equals(mode) && s instanceof SetCommunity) {
+        expr = ((SetCommunity) s).getExpr();
+      } else if ("add".equals(mode) && s instanceof AddCommunity) {
+        expr = ((AddCommunity) s).getExpr();
+      } else if ("delete".equals(mode) && s instanceof DeleteCommunity) {
+        expr = ((DeleteCommunity) s).getExpr();
+      }
+      if (expr instanceof LiteralCommunitySet) {
+        for (Community c : ((LiteralCommunitySet) expr).getCommunities()) {
+          out.add(c.matchString());
+        }
+      } else if (expr instanceof LiteralCommunity) {
+        out.add(((LiteralCommunity) expr).getCommunity().matchString());
+      }
+    }
+    return out;
+  }
+
+  private static List<String> extractDeleteCommunityLists(List<Statement> stmts) {
+    List<String> out = new ArrayList<>();
+    for (Statement s : stmts) {
+      if (s instanceof DeleteCommunity) {
+        CommunitySetExpr expr = ((DeleteCommunity) s).getExpr();
+        if (expr instanceof NamedCommunitySet) {
+          out.add(((NamedCommunitySet) expr).getName());
+        }
+      }
+    }
+    return out;
+  }
+
+  private static boolean hasDeleteAllCommunities(List<Statement> stmts) {
+    for (Statement s : stmts) {
+      if (s.equals(Statements.DeleteAllCommunities.toStaticStatement())) {
+        return true;
+      }
+      if (s instanceof SetCommunity
+          && ((SetCommunity) s).getExpr() instanceof EmptyCommunitySetExpr) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static void applyCreatePrefixList(
@@ -696,6 +790,15 @@ public final class PolicyEditApplier implements EditApplier {
                 ? null
                 : new DeleteCommunity(new LiteralCommunitySet(parseCommunities(value))));
         break;
+      case "deletecommunitylist":
+      case "delete_community_list":
+        replaceNamedDeleteCommunities(target.ifStmt, parseStringList(value));
+        break;
+      case "deleteallcommunities":
+      case "delete_all_communities":
+        replaceDeleteAllCommunities(
+            target.ifStmt, "true".equalsIgnoreCase(value == null ? "" : value.trim()));
+        break;
       default:
         throw new IllegalArgumentException("Unsupported route-map attribute: " + attribute);
     }
@@ -750,6 +853,44 @@ public final class PolicyEditApplier implements EditApplier {
         }
         updated.add(insertAt, replacement);
       }
+    }
+    clause.setTrueStatements(updated);
+  }
+
+  private static void replaceNamedDeleteCommunities(If clause, List<String> listNames) {
+    List<Statement> updated = new ArrayList<>();
+    for (Statement s : clause.getTrueStatements()) {
+      if (s instanceof DeleteCommunity
+          && ((DeleteCommunity) s).getExpr() instanceof NamedCommunitySet) {
+        continue;
+      }
+      updated.add(s);
+    }
+    if (!listNames.isEmpty()) {
+      int insertAt = updated.size();
+      for (int i = 0; i < updated.size(); i++) {
+        if (isExplicitReturn(updated.get(i))) {
+          insertAt = i;
+          break;
+        }
+      }
+      for (int i = listNames.size() - 1; i >= 0; i--) {
+        updated.add(insertAt, new DeleteCommunity(new NamedCommunitySet(listNames.get(i))));
+      }
+    }
+    clause.setTrueStatements(updated);
+  }
+
+  private static void replaceDeleteAllCommunities(If clause, boolean enabled) {
+    List<Statement> updated = new ArrayList<>();
+    for (Statement s : clause.getTrueStatements()) {
+      if (s.equals(Statements.DeleteAllCommunities.toStaticStatement())) {
+        continue;
+      }
+      updated.add(s);
+    }
+    if (enabled) {
+      updated.add(0, Statements.DeleteAllCommunities.toStaticStatement());
     }
     clause.setTrueStatements(updated);
   }
