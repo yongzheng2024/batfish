@@ -1,0 +1,683 @@
+package org.batfish.starloom.sim;
+
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
+import java.util.stream.LongStream;
+import java.util.stream.Stream;
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import org.apache.commons.lang3.SerializationUtils;
+import org.batfish.common.BatfishLogger;
+import org.batfish.common.NetworkSnapshot;
+import org.batfish.common.topology.IpOwners;
+import org.batfish.config.Settings;
+import org.batfish.datamodel.AbstractRoute;
+import org.batfish.datamodel.AnnotatedRoute;
+import org.batfish.datamodel.Bgpv4Route;
+import org.batfish.datamodel.Configuration;
+import org.batfish.datamodel.DataPlane;
+import org.batfish.datamodel.Flow;
+import org.batfish.datamodel.ForwardingAnalysis;
+import org.batfish.datamodel.GenericRib;
+import org.batfish.datamodel.Interface;
+import org.batfish.datamodel.Ip;
+import org.batfish.datamodel.IpAccessList;
+import org.batfish.datamodel.IpSpace;
+import org.batfish.datamodel.LineAction;
+import org.batfish.datamodel.Prefix;
+import org.batfish.datamodel.Route;
+import org.batfish.datamodel.RoutingProtocol;
+import org.batfish.datamodel.Topology;
+import org.batfish.datamodel.bgp.BgpTopology;
+import org.batfish.datamodel.collections.NodeInterfacePair;
+import org.batfish.datamodel.route.nh.NextHopDiscard;
+import org.batfish.datamodel.route.nh.NextHopVrf;
+import org.batfish.dataplane.ibdp.IncrementalDataPlane;
+import org.batfish.dataplane.ibdp.IncrementalDataPlanePlugin;
+import org.batfish.identifiers.NetworkId;
+import org.batfish.identifiers.SnapshotId;
+import org.batfish.identifiers.StorageBasedIdResolver;
+import org.batfish.main.Batfish;
+import org.batfish.starloom.model.SpecPredicate;
+import org.batfish.storage.FileBasedStorage;
+
+/**
+ * Native Batfish IBDP simulation adapter for StarLoom.
+ *
+ * <p>Loads vendor configurations (or mutated in-memory {@link Configuration} snapshots), runs
+ * Batfish's real incremental data-plane engine, extracts Cornetto-faithful per-prefix forwarding
+ * graphs {@code G_P}, and exposes native RIB/BGP/topology/prefix-tracer facts for reactive
+ * analysis.
+ */
+public final class BatfishSimulationAdapter {
+
+  private static final Comparator<AbstractRoute> CORNETTO_ROUTE_ORDER =
+      Comparator.comparing(AbstractRoute::getNetwork)
+          .thenComparing(
+              BatfishSimulationAdapter::nullableNextHopInterface,
+              Comparator.nullsFirst(Comparator.naturalOrder()))
+          .thenComparing(
+              AbstractRoute::getNextHopIp, Comparator.nullsFirst(Comparator.naturalOrder()))
+          .thenComparing(r -> r.getProtocol().protocolName());
+
+  private static final Set<String> BLOCKING_ACTIONS =
+      ImmutableSet.of("denied", "denied_in", "denied_out", "drop", "dropped", "null_routed");
+
+  public static final class ForwardingRow {
+    @Nonnull private final String _node;
+    @Nonnull private final String _vrf;
+    @Nonnull private final Prefix _prefix;
+    @Nonnull private final String _action;
+    @Nullable private final String _nextHopInterface;
+    @Nullable private final Ip _nextHopIp;
+
+    public ForwardingRow(
+        @Nonnull String node,
+        @Nonnull String vrf,
+        @Nonnull Prefix prefix,
+        @Nonnull String action,
+        @Nullable String nextHopInterface,
+        @Nullable Ip nextHopIp) {
+      _node = node;
+      _vrf = vrf;
+      _prefix = prefix;
+      _action = action;
+      _nextHopInterface = nextHopInterface;
+      _nextHopIp = nextHopIp;
+    }
+
+    @Nonnull
+    public String getNode() {
+      return _node;
+    }
+
+    @Nonnull
+    public String getVrf() {
+      return _vrf;
+    }
+
+    @Nonnull
+    public Prefix getPrefix() {
+      return _prefix;
+    }
+
+    @Nonnull
+    public String getAction() {
+      return _action;
+    }
+
+    @Nullable
+    public String getNextHopInterface() {
+      return _nextHopInterface;
+    }
+
+    @Nullable
+    public Ip getNextHopIp() {
+      return _nextHopIp;
+    }
+  }
+
+  public static final class SimulationSnapshot {
+    @Nonnull private final SortedMap<String, Configuration> _configurations;
+    @Nonnull private final IncrementalDataPlane _dataPlane;
+    @Nonnull private final Topology _layer3Topology;
+    @Nonnull private final BgpTopology _bgpTopology;
+    @Nonnull private final Map<Prefix, ForwardingGraph> _forwardingGraphs;
+    @Nonnull private final List<ForwardingRow> _forwardingRows;
+    @Nonnull private final Map<Ip, Set<String>> _ipOwners;
+
+    SimulationSnapshot(
+        SortedMap<String, Configuration> configurations,
+        IncrementalDataPlane dataPlane,
+        Topology layer3Topology,
+        BgpTopology bgpTopology,
+        Map<Prefix, ForwardingGraph> forwardingGraphs,
+        List<ForwardingRow> forwardingRows,
+        Map<Ip, Set<String>> ipOwners) {
+      _configurations = configurations;
+      _dataPlane = dataPlane;
+      _layer3Topology = layer3Topology;
+      _bgpTopology = bgpTopology;
+      _forwardingGraphs = forwardingGraphs;
+      _forwardingRows = forwardingRows;
+      _ipOwners = ipOwners;
+    }
+
+    @Nonnull
+    public SortedMap<String, Configuration> getConfigurations() {
+      return _configurations;
+    }
+
+    /** Deep-clone all Batfish Configuration objects for immutable candidate branching. */
+    @Nonnull
+    public SortedMap<String, Configuration> cloneConfigurations() {
+      SortedMap<String, Configuration> copy = new TreeMap<>();
+      for (Map.Entry<String, Configuration> entry : _configurations.entrySet()) {
+        copy.put(entry.getKey(), SerializationUtils.clone(entry.getValue()));
+      }
+      return copy;
+    }
+
+    @Nonnull
+    public IncrementalDataPlane getDataPlane() {
+      return _dataPlane;
+    }
+
+    @Nonnull
+    public Topology getLayer3Topology() {
+      return _layer3Topology;
+    }
+
+    @Nonnull
+    public BgpTopology getBgpTopology() {
+      return _bgpTopology;
+    }
+
+    @Nonnull
+    public Map<Prefix, ForwardingGraph> getForwardingGraphs() {
+      return _forwardingGraphs;
+    }
+
+    @Nonnull
+    public List<ForwardingRow> getForwardingRows() {
+      return _forwardingRows;
+    }
+
+    @Nonnull
+    public Set<Bgpv4Route> getBgpRoutes(String hostname, String vrf) {
+      Set<Bgpv4Route> routes = _dataPlane.getBgpRoutesAll().get(hostname, vrf);
+      return routes == null ? Collections.emptySet() : routes;
+    }
+
+    @Nonnull
+    public Map<Ip, Set<String>> getIpOwners() {
+      return _ipOwners;
+    }
+
+    public boolean evaluatePredicate(SpecPredicate pred) {
+      ForwardingGraph graph = _forwardingGraphs.get(pred.getPrefix());
+      if (graph == null) {
+        return pred.getType() == SpecPredicate.Type.ISOLATION
+            && _configurations.containsKey(pred.getNode());
+      }
+      return graph.evaluate(pred, _configurations.keySet());
+    }
+  }
+
+  private BatfishSimulationAdapter() {}
+
+  /** Load vendor configuration files from {@code configsDir} and run Batfish IBDP. */
+  public static SimulationSnapshot simulateFromConfigsDir(Path configsDir) throws IOException {
+    Map<String, byte[]> files = new LinkedHashMap<>();
+    try (Stream<Path> stream = Files.list(configsDir)) {
+      List<Path> cfgPaths =
+          stream.filter(p -> p.toString().endsWith(".cfg")).sorted().collect(Collectors.toList());
+      for (Path p : cfgPaths) {
+        files.put(p.getFileName().toString(), Files.readAllBytes(p));
+      }
+    }
+    if (files.isEmpty()) {
+      throw new IllegalArgumentException("No .cfg files found in " + configsDir);
+    }
+
+    Path storageRoot = Files.createTempDirectory("starloom-bf-");
+    try {
+      NetworkSnapshot snapshot =
+          new NetworkSnapshot(new NetworkId("starloom"), new SnapshotId("current"));
+      Settings settings = new Settings(new String[0]);
+      settings.setLogger(new BatfishLogger("warn", false));
+      settings.setStorageBase(storageRoot);
+      settings.setContainer(snapshot.getNetwork().getId());
+      settings.setTestrig(snapshot.getSnapshot().getId());
+      settings.setSnapshotName("current");
+
+      FileBasedStorage storage = new FileBasedStorage(storageRoot, settings.getLogger());
+      for (Map.Entry<String, byte[]> entry : files.entrySet()) {
+        storage.storeSnapshotInputObject(
+            new ByteArrayInputStream(entry.getValue()), "configs/" + entry.getKey(), snapshot);
+      }
+
+      Batfish batfish =
+          new Batfish(
+              settings,
+              CacheBuilder.newBuilder().softValues().maximumSize(5).build(),
+              CacheBuilder.newBuilder().softValues().maximumSize(5).build(),
+              Collections.synchronizedMap(new HashMap<>()),
+              CacheBuilder.newBuilder().softValues().maximumSize(5).build(),
+              storage,
+              new StorageBasedIdResolver(storage));
+      new IncrementalDataPlanePlugin().initialize(batfish);
+      return computeSnapshot(batfish, snapshot);
+    } finally {
+      deleteDirectoryQuietly(storageRoot);
+    }
+  }
+
+  /** Run Batfish IBDP directly on an in-memory map of Batfish {@link Configuration} objects. */
+  public static SimulationSnapshot simulateFromConfigurations(
+      SortedMap<String, Configuration> configurations) throws IOException {
+    Path storageRoot = Files.createTempDirectory("starloom-bf-mem-");
+    try {
+      NetworkSnapshot snapshot =
+          new NetworkSnapshot(new NetworkId("starloom"), new SnapshotId("current"));
+      Settings settings = new Settings(new String[0]);
+      settings.setLogger(new BatfishLogger("warn", false));
+      settings.setStorageBase(storageRoot);
+      settings.setContainer(snapshot.getNetwork().getId());
+      settings.setTestrig(snapshot.getSnapshot().getId());
+      settings.setSnapshotName("current");
+
+      Cache<NetworkSnapshot, SortedMap<String, Configuration>> testrigs =
+          CacheBuilder.newBuilder().softValues().maximumSize(5).build();
+      testrigs.put(snapshot, configurations);
+
+      FileBasedStorage storage = new FileBasedStorage(storageRoot, settings.getLogger());
+      Batfish batfish =
+          new Batfish(
+              settings,
+              testrigs,
+              CacheBuilder.newBuilder().softValues().maximumSize(5).build(),
+              Collections.synchronizedMap(new HashMap<>()),
+              CacheBuilder.newBuilder().softValues().maximumSize(5).build(),
+              storage,
+              new StorageBasedIdResolver(storage));
+      new IncrementalDataPlanePlugin().initialize(batfish);
+      return computeSnapshot(batfish, snapshot);
+    } finally {
+      deleteDirectoryQuietly(storageRoot);
+    }
+  }
+
+  private static void deleteDirectoryQuietly(Path root) {
+    try (Stream<Path> walk = Files.walk(root)) {
+      walk.sorted(Comparator.reverseOrder())
+          .forEach(
+              p -> {
+                try {
+                  Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                  // best-effort cleanup of temp storage
+                }
+              });
+    } catch (IOException ignored) {
+      // best-effort cleanup
+    }
+  }
+
+  private static SimulationSnapshot computeSnapshot(Batfish batfish, NetworkSnapshot snapshot) {
+    SortedMap<String, Configuration> configs = batfish.loadConfigurations(snapshot);
+    batfish.computeDataPlane(snapshot);
+    DataPlane dp = batfish.loadDataPlane(snapshot);
+    if (!(dp instanceof IncrementalDataPlane)) {
+      throw new IllegalStateException("Expected IncrementalDataPlane, got " + dp.getClass());
+    }
+    IncrementalDataPlane idp = (IncrementalDataPlane) dp;
+    Topology l3 = batfish.getTopologyProvider().getLayer3Topology(snapshot);
+    BgpTopology bgpTopo = batfish.getTopologyProvider().getBgpTopology(snapshot);
+
+    // Build IP -> owning device hostnames map (matching Batfish IpOwners)
+    IpOwners ipOwnersObj = new IpOwners(configs);
+    Map<Ip, Set<String>> ipOwners = new HashMap<>();
+    ipOwnersObj
+        .getActiveDeviceOwnedIps()
+        .forEach((ip, byHost) -> ipOwners.put(ip, ImmutableSet.copyOf(byHost.keySet())));
+
+    // Build interface adjacency map from Layer 3 topology
+    Map<NodeInterfacePair, Set<String>> l3NeighborsByIface = new HashMap<>();
+    l3.getEdges()
+        .forEach(
+            edge ->
+                l3NeighborsByIface
+                    .computeIfAbsent(edge.getTail(), k -> new LinkedHashSet<>())
+                    .add(edge.getNode2()));
+
+    List<ForwardingRow> rows = collectCornettoRows(configs, idp, l3);
+    Map<Prefix, ForwardingGraph> graphs =
+        buildCornettoForwardingGraphs(rows, l3NeighborsByIface, ipOwners);
+
+    return new SimulationSnapshot(
+        configs,
+        idp,
+        l3,
+        bgpTopo,
+        ImmutableMap.copyOf(graphs),
+        ImmutableList.copyOf(rows),
+        ImmutableMap.copyOf(ipOwners));
+  }
+
+  private static List<ForwardingRow> collectCornettoRows(
+      SortedMap<String, Configuration> configs, IncrementalDataPlane dp, Topology l3) {
+    ForwardingAnalysis fa = dp.getForwardingAnalysis();
+    List<ForwardingRow> rows = new ArrayList<>();
+
+    for (Configuration config : configs.values()) {
+      String node = config.getHostname();
+      SortedMap<String, GenericRib<AnnotatedRoute<AbstractRoute>>> vrfRibs = dp.getRibs().get(node);
+      if (vrfRibs == null) {
+        continue;
+      }
+      for (Map.Entry<String, GenericRib<AnnotatedRoute<AbstractRoute>>> entry :
+          new TreeMap<>(vrfRibs).entrySet()) {
+        String vrf = entry.getKey();
+        GenericRib<AnnotatedRoute<AbstractRoute>> rib = entry.getValue();
+        List<AbstractRoute> sortedRoutes =
+            rib.getRoutes().stream().sorted(CORNETTO_ROUTE_ORDER).collect(Collectors.toList());
+        for (AbstractRoute route : sortedRoutes) {
+          String iface = resolveInterface(route, rib);
+          List<Ip> samples = sampleDestinations(route.getNetwork());
+          String action = filterAction(config, iface, samples, configs, l3);
+          if (action == null) {
+            action = routeAction(node, vrf, route, iface, samples, fa, config.getIpSpaces());
+          }
+          rows.add(
+              new ForwardingRow(
+                  node, vrf, route.getNetwork(), action, iface, route.getNextHopIp()));
+        }
+      }
+    }
+    return rows;
+  }
+
+  private static Map<Prefix, ForwardingGraph> buildCornettoForwardingGraphs(
+      List<ForwardingRow> rows,
+      Map<NodeInterfacePair, Set<String>> l3NeighborsByIface,
+      Map<Ip, Set<String>> ipOwners) {
+    Map<Prefix, List<ForwardingRow>> byPrefix = new LinkedHashMap<>();
+    for (ForwardingRow row : rows) {
+      byPrefix.computeIfAbsent(row.getPrefix(), k -> new ArrayList<>()).add(row);
+    }
+
+    Map<Prefix, ForwardingGraph> graphs = new LinkedHashMap<>();
+    for (Map.Entry<Prefix, List<ForwardingRow>> entry : byPrefix.entrySet()) {
+      Prefix prefix = entry.getKey();
+      String sink = "prefix:" + prefix;
+      Set<ForwardingGraph.Edge> edges = new LinkedHashSet<>();
+      Set<String> blockedNodes = new HashSet<>();
+
+      for (ForwardingRow row : entry.getValue()) {
+        String node = row.getNode();
+        String action = row.getAction();
+        String norm = action.toLowerCase(Locale.ROOT);
+        String iface = row.getNextHopInterface();
+        Ip nhIp = row.getNextHopIp();
+        String nhIpStr = (nhIp == null || Ip.AUTO.equals(nhIp)) ? null : nhIp.toString();
+
+        if ("forwarded".equals(norm)) {
+          Set<String> targets =
+              resolveForwardTargets(node, iface, nhIp, l3NeighborsByIface, ipOwners);
+          for (String target : targets) {
+            edges.add(new ForwardingGraph.Edge(node, target, action, iface, nhIpStr));
+          }
+        } else {
+          String terminal = "accepted".equals(norm) ? sink : "terminal:" + norm;
+          edges.add(new ForwardingGraph.Edge(node, terminal, action, iface, nhIpStr));
+          if (BLOCKING_ACTIONS.contains(norm) || norm.startsWith("forwarded_blocked")) {
+            blockedNodes.add(node);
+          }
+        }
+      }
+
+      if (!blockedNodes.isEmpty()) {
+        edges.removeIf(
+            e -> "forwarded".equalsIgnoreCase(e.getAction()) && blockedNodes.contains(e.getSrc()));
+      }
+
+      if (!edges.isEmpty()) {
+        graphs.put(prefix, new ForwardingGraph(prefix, edges));
+      }
+    }
+    return graphs;
+  }
+
+  private static Set<String> resolveForwardTargets(
+      String node,
+      @Nullable String iface,
+      @Nullable Ip nextHopIp,
+      Map<NodeInterfacePair, Set<String>> l3NeighborsByIface,
+      Map<Ip, Set<String>> ipOwners) {
+    Set<String> targets = new LinkedHashSet<>();
+    if (nextHopIp != null && !Ip.AUTO.equals(nextHopIp)) {
+      Set<String> owners = ipOwners.get(nextHopIp);
+      if (owners != null) {
+        for (String owner : owners) {
+          if (!owner.equals(node)) {
+            targets.add(owner);
+          }
+        }
+      }
+    }
+    if (targets.isEmpty() && iface != null) {
+      Set<String> peers = l3NeighborsByIface.get(NodeInterfacePair.of(node, iface));
+      if (peers != null) {
+        for (String peer : peers) {
+          if (!peer.equals(node)) {
+            targets.add(peer);
+          }
+        }
+      }
+    }
+    if (targets.isEmpty()) {
+      if (iface != null) {
+        targets.add("interface:" + node + ":" + iface);
+      } else if (nextHopIp != null && !Ip.AUTO.equals(nextHopIp)) {
+        targets.add("next-hop:" + nextHopIp);
+      } else {
+        targets.add("unknown-next-hop");
+      }
+    }
+    return targets;
+  }
+
+  @Nullable
+  private static String nullableNextHopInterface(AbstractRoute route) {
+    String name = route.getNextHopInterface();
+    return Route.UNSET_NEXT_HOP_INTERFACE.equals(name) ? null : name;
+  }
+
+  @Nullable
+  private static String resolveInterface(
+      AbstractRoute route, GenericRib<AnnotatedRoute<AbstractRoute>> rib) {
+    String iface = nullableNextHopInterface(route);
+    Ip address = route.getNextHopIp();
+    Set<Ip> seen = new HashSet<>();
+    while (iface == null
+        && address != null
+        && !Ip.AUTO.equals(address)
+        && seen.size() < 10
+        && seen.add(address)) {
+      List<AbstractRoute> matches =
+          rib.longestPrefixMatch(address).stream()
+              .map(AnnotatedRoute::getRoute)
+              .sorted(CORNETTO_ROUTE_ORDER)
+              .collect(Collectors.toList());
+      iface =
+          matches.stream()
+              .map(BatfishSimulationAdapter::nullableNextHopInterface)
+              .filter(Objects::nonNull)
+              .findFirst()
+              .orElse(null);
+      address =
+          matches.stream()
+              .map(AbstractRoute::getNextHopIp)
+              .filter(ip -> ip != null && !Ip.AUTO.equals(ip))
+              .findFirst()
+              .orElse(null);
+    }
+    return iface;
+  }
+
+  private static List<Ip> sampleDestinations(Prefix prefix) {
+    long lo = prefix.getStartIp().asLong();
+    long hi = prefix.getEndIp().asLong();
+    return LongStream.of(lo, Math.min(hi, lo + 1), Math.max(lo, hi - 1), lo + (hi - lo + 1) / 2, hi)
+        .distinct()
+        .mapToObj(Ip::create)
+        .collect(Collectors.toList());
+  }
+
+  private static boolean containsAny(
+      @Nullable IpSpace space, List<Ip> samples, Map<String, IpSpace> namedSpaces) {
+    if (space == null) {
+      return false;
+    }
+    for (Ip ip : samples) {
+      if (space.containsIp(ip, namedSpaces)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String routeAction(
+      String node,
+      String vrf,
+      AbstractRoute route,
+      @Nullable String iface,
+      List<Ip> samples,
+      ForwardingAnalysis fa,
+      Map<String, IpSpace> namedSpaces) {
+    if (route.getNextHop() instanceof NextHopVrf) {
+      return "delegated_to_vrf";
+    }
+    if (route.getNextHop() instanceof NextHopDiscard) {
+      return "null_routed";
+    }
+    String lowerIface = iface == null ? "" : iface.toLowerCase(Locale.ROOT);
+    if (lowerIface.startsWith("loopback")) {
+      return "accepted";
+    }
+    if (lowerIface.startsWith("null")) {
+      return "null_routed";
+    }
+    if (route.getProtocol() == RoutingProtocol.LOCAL) {
+      return "accepted";
+    }
+    if (route.getProtocol() == RoutingProtocol.CONNECTED) {
+      return "delivered_to_subnet";
+    }
+    if (iface != null) {
+      IpSpace delivered = lookupIfaceSpace(fa.getDeliveredToSubnet(), node, vrf, iface);
+      if (containsAny(delivered, samples, namedSpaces)) {
+        return "delivered_to_subnet";
+      }
+      IpSpace accepted = lookupIfaceSpace(fa.getAcceptsIps(), node, vrf, iface);
+      if (containsAny(accepted, samples, namedSpaces)) {
+        return "accepted";
+      }
+      IpSpace exits = lookupIfaceSpace(fa.getExitsNetwork(), node, vrf, iface);
+      if (containsAny(exits, samples, namedSpaces)) {
+        return "forwarded";
+      }
+      IpSpace insuff = lookupIfaceSpace(fa.getInsufficientInfo(), node, vrf, iface);
+      if (containsAny(insuff, samples, namedSpaces)) {
+        return "insufficient_info";
+      }
+      IpSpace unreach = lookupIfaceSpace(fa.getNeighborUnreachable(), node, vrf, iface);
+      if (containsAny(unreach, samples, namedSpaces)) {
+        return "neighbor_unreachable";
+      }
+    }
+    IpSpace nullRouted = lookupVrfSpace(fa.getNullRoutedIps(), node, vrf);
+    if (containsAny(nullRouted, samples, namedSpaces)) {
+      return "null_routed";
+    }
+    IpSpace routable = lookupVrfSpace(fa.getRoutableIps(), node, vrf);
+    if (routable != null && !containsAny(routable, samples, namedSpaces)) {
+      return "no_route";
+    }
+    return iface == null ? "unknown" : "forwarded";
+  }
+
+  @Nullable
+  private static IpSpace lookupIfaceSpace(
+      Map<String, Map<String, Map<String, IpSpace>>> table, String node, String vrf, String iface) {
+    Map<String, Map<String, IpSpace>> byVrf = table.get(node);
+    if (byVrf == null) {
+      return null;
+    }
+    Map<String, IpSpace> byIface = byVrf.get(vrf);
+    return byIface == null ? null : byIface.get(iface);
+  }
+
+  @Nullable
+  private static IpSpace lookupVrfSpace(
+      Map<String, Map<String, IpSpace>> table, String node, String vrf) {
+    Map<String, IpSpace> byVrf = table.get(node);
+    return byVrf == null ? null : byVrf.get(vrf);
+  }
+
+  private static boolean deniesAll(
+      Interface port, @Nullable IpAccessList acl, Ip source, List<Ip> samples) {
+    if (acl == null) {
+      return false;
+    }
+    Configuration config = port.getOwner();
+    for (Ip dst : samples) {
+      Flow flow =
+          Flow.builder()
+              .setIngressNode(config.getHostname())
+              .setIngressInterface(port.getName())
+              .setSrcIp(source)
+              .setDstIp(dst)
+              .build();
+      if (acl.filter(flow, port.getName(), config.getIpAccessLists(), config.getIpSpaces())
+              .getAction()
+          == LineAction.PERMIT) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @Nullable
+  private static String filterAction(
+      Configuration config,
+      @Nullable String iface,
+      List<Ip> samples,
+      Map<String, Configuration> configs,
+      Topology l3) {
+    if (iface == null) {
+      return null;
+    }
+    Interface output = config.getAllInterfaces().get(iface);
+    if (output == null) {
+      return null;
+    }
+    Ip source = output.getConcreteAddress() == null ? Ip.ZERO : output.getConcreteAddress().getIp();
+    if (deniesAll(output, output.getOutgoingFilter(), source, samples)) {
+      return "forwarded_blocked_outgoing_filter";
+    }
+    Set<NodeInterfacePair> peers =
+        l3.getNeighbors(NodeInterfacePair.of(config.getHostname(), iface));
+    for (NodeInterfacePair peer : peers) {
+      Configuration remote = configs.get(peer.getHostname());
+      Interface input = remote == null ? null : remote.getAllInterfaces().get(peer.getInterface());
+      if (input == null || !deniesAll(input, input.getIncomingFilter(), source, samples)) {
+        return null;
+      }
+    }
+    return peers.isEmpty() ? null : "forwarded_blocked_incoming_filter";
+  }
+}
