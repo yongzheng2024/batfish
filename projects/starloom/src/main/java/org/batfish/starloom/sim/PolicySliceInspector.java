@@ -1,0 +1,628 @@
+package org.batfish.starloom.sim;
+
+import com.google.common.collect.ImmutableList;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import org.batfish.datamodel.AsPath;
+import org.batfish.datamodel.AsSet;
+import org.batfish.datamodel.BgpActivePeerConfig;
+import org.batfish.datamodel.BgpProcess;
+import org.batfish.datamodel.Bgpv4Route;
+import org.batfish.datamodel.CommunityList;
+import org.batfish.datamodel.Configuration;
+import org.batfish.datamodel.Edge;
+import org.batfish.datamodel.Interface;
+import org.batfish.datamodel.Ip;
+import org.batfish.datamodel.LineAction;
+import org.batfish.datamodel.Prefix;
+import org.batfish.datamodel.Route;
+import org.batfish.datamodel.RouteFilterList;
+import org.batfish.datamodel.routing_policy.Environment;
+import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.starloom.edit.PolicyEditApplier;
+
+/**
+ * Inspects a Batfish {@link BatfishSimulationAdapter.SimulationSnapshot} at the device-slice level:
+ * active peers, physical L3 candidate peers, backing Loopback/connected routes, per-prefix export
+ * and import clause-level policy traces, and dynamic {@code config <-> prefixes} indices.
+ */
+public final class PolicySliceInspector {
+
+  public static final class ClauseTrace {
+    @Nonnull public final String ownerDevice;
+    @Nonnull public final String peerDevice;
+    @Nonnull public final String direction; // "export" or "import"
+    @Nullable public final String policyName; // Unwrapped source route-map name
+    @Nonnull public final Prefix prefix;
+    @Nonnull public final Bgpv4Route inputRoute;
+    public final boolean accepted;
+    @Nullable public final Bgpv4Route outputRoute;
+    @Nullable public final Integer matchedSeq;
+    @Nonnull public final String matchedAction; // permit, deny, implicit_deny, implicit_permit
+    @Nonnull public final List<CheckedPrefixList> checkedPrefixLists;
+    @Nonnull public final List<CheckedCommunityList> checkedCommunityLists;
+
+    ClauseTrace(
+        String ownerDevice,
+        String peerDevice,
+        String direction,
+        @Nullable String policyName,
+        Prefix prefix,
+        Bgpv4Route inputRoute,
+        boolean accepted,
+        @Nullable Bgpv4Route outputRoute,
+        @Nullable Integer matchedSeq,
+        String matchedAction,
+        List<CheckedPrefixList> checkedPrefixLists,
+        List<CheckedCommunityList> checkedCommunityLists) {
+      this.ownerDevice = ownerDevice;
+      this.peerDevice = peerDevice;
+      this.direction = direction;
+      this.policyName = policyName;
+      this.prefix = prefix;
+      this.inputRoute = inputRoute;
+      this.accepted = accepted;
+      this.outputRoute = outputRoute;
+      this.matchedSeq = matchedSeq;
+      this.matchedAction = matchedAction;
+      this.checkedPrefixLists = ImmutableList.copyOf(checkedPrefixLists);
+      this.checkedCommunityLists = ImmutableList.copyOf(checkedCommunityLists);
+    }
+  }
+
+  public static final class CheckedPrefixList {
+    public final int seq;
+    @Nonnull public final String name;
+    public final boolean matched;
+
+    CheckedPrefixList(int seq, String name, boolean matched) {
+      this.seq = seq;
+      this.name = name;
+      this.matched = matched;
+    }
+  }
+
+  public static final class CheckedCommunityList {
+    public final int seq;
+    @Nonnull public final String name;
+    public final boolean matched;
+
+    CheckedCommunityList(int seq, String name, boolean matched) {
+      this.seq = seq;
+      this.name = name;
+      this.matched = matched;
+    }
+  }
+
+  /** Edge key: (sender, receiver, prefix) for export; (receiver, sender, prefix) for import. */
+  public static String traceKey(String a, String b, Prefix prefix) {
+    return a + "|" + b + "|" + prefix;
+  }
+
+  public static String configKey(String device, String kind, String name) {
+    return device + "|" + kind + "|" + name;
+  }
+
+  @Nonnull private final BatfishSimulationAdapter.SimulationSnapshot _snap;
+  @Nonnull private final Map<String, Map<String, BgpActivePeerConfig>> _peerConfigByDev;
+  @Nonnull private final Map<String, Map<Prefix, Bgpv4Route>> _bgpBestByDev;
+  @Nonnull private final Map<String, Map<Prefix, Map<String, Bgpv4Route>>> _importedByDev;
+  @Nonnull private final Map<String, ClauseTrace> _exportTraces;
+  @Nonnull private final Map<String, ClauseTrace> _importTraces;
+  @Nonnull private final Map<String, Set<Prefix>> _configToPrefixes;
+  @Nonnull private final Map<Prefix, Set<String>> _prefixToConfigs;
+
+  public PolicySliceInspector(BatfishSimulationAdapter.SimulationSnapshot snap) {
+    _snap = snap;
+    _peerConfigByDev = new LinkedHashMap<>();
+    _bgpBestByDev = new LinkedHashMap<>();
+    _importedByDev = new LinkedHashMap<>();
+    _exportTraces = new LinkedHashMap<>();
+    _importTraces = new LinkedHashMap<>();
+    _configToPrefixes = new LinkedHashMap<>();
+    _prefixToConfigs = new LinkedHashMap<>();
+
+    indexPeers();
+    indexBgpBestRoutes();
+    traceAllEdges();
+  }
+
+  private void indexPeers() {
+    Map<Ip, Set<String>> owners = _snap.getIpOwners();
+    for (Configuration cfg : _snap.getConfigurations().values()) {
+      String host = cfg.getHostname();
+      Map<String, BgpActivePeerConfig> map = new LinkedHashMap<>();
+      _peerConfigByDev.put(host, map);
+      BgpProcess proc = cfg.getDefaultVrf().getBgpProcess();
+      if (proc == null) {
+        continue;
+      }
+      for (BgpActivePeerConfig nb : proc.getActiveNeighbors().values()) {
+        if (nb.getPeerAddress() == null) {
+          continue;
+        }
+        Set<String> peerHosts = owners.getOrDefault(nb.getPeerAddress(), Collections.emptySet());
+        for (String ph : peerHosts) {
+          if (!ph.equals(host)) {
+            map.put(ph, nb);
+          }
+        }
+      }
+    }
+  }
+
+  private void indexBgpBestRoutes() {
+    for (Configuration cfg : _snap.getConfigurations().values()) {
+      String host = cfg.getHostname();
+      Map<Prefix, Bgpv4Route> bestMap = new LinkedHashMap<>();
+      _bgpBestByDev.put(host, bestMap);
+
+      Set<Bgpv4Route> routes = _snap.getBgpRoutes(host, cfg.getDefaultVrf().getName());
+      Map<Prefix, List<Bgpv4Route>> byPrefix = new LinkedHashMap<>();
+      for (Bgpv4Route r : routes) {
+        byPrefix.computeIfAbsent(r.getNetwork(), k -> new ArrayList<>()).add(r);
+      }
+      for (Map.Entry<Prefix, List<Bgpv4Route>> e : byPrefix.entrySet()) {
+        // Deterministic BGP best-path tie-break: highest LP, shortest AS path, lowest MED, peer IP.
+        List<Bgpv4Route> list = e.getValue();
+        list.sort(
+            Comparator.comparingLong(Bgpv4Route::getLocalPreference)
+                .reversed()
+                .thenComparingInt(r -> r.getAsPath().length())
+                .thenComparingLong(Bgpv4Route::getMetric)
+                .thenComparing(
+                    r -> r.getReceivedFromIp() == null ? Ip.ZERO : r.getReceivedFromIp()));
+        bestMap.put(e.getKey(), list.get(0));
+      }
+    }
+  }
+
+  private void traceAllEdges() {
+    for (String sender : _snap.getConfigurations().keySet()) {
+      Configuration sCfg = _snap.getConfigurations().get(sender);
+      Map<String, BgpActivePeerConfig> sPeers = _peerConfigByDev.get(sender);
+      if (sPeers == null) {
+        continue;
+      }
+      for (Map.Entry<String, BgpActivePeerConfig> pe : sPeers.entrySet()) {
+        String receiver = pe.getKey();
+        BgpActivePeerConfig nbSender = pe.getValue();
+        Map<String, BgpActivePeerConfig> rPeers = _peerConfigByDev.get(receiver);
+        if (rPeers == null || !rPeers.containsKey(sender)) {
+          continue; // Not a bidirectional session
+        }
+        BgpActivePeerConfig nbReceiver = rPeers.get(sender);
+        Configuration rCfg = _snap.getConfigurations().get(receiver);
+
+        if (nbSender.getLocalAs() == null
+            || nbReceiver.getLocalAs() == null
+            || nbSender.getIpv4UnicastAddressFamily() == null
+            || nbReceiver.getIpv4UnicastAddressFamily() == null) {
+          continue;
+        }
+        long senderAsn = nbSender.getLocalAs();
+        long receiverAsn = nbReceiver.getLocalAs();
+        boolean isEbgp = senderAsn != receiverAsn;
+        String exportRm =
+            PolicyEditApplier.extractSourceExportRouteMap(
+                sCfg, nbSender.getIpv4UnicastAddressFamily().getExportPolicy());
+        String importRm = nbReceiver.getIpv4UnicastAddressFamily().getImportPolicy();
+
+        for (Map.Entry<Prefix, Bgpv4Route> re : _bgpBestByDev.get(sender).entrySet()) {
+          Prefix pfx = re.getKey();
+          Bgpv4Route best = re.getValue();
+
+          Bgpv4Route.Builder prepBuilder =
+              best.toBuilder()
+                  .setReceivedFromIp(nbSender.getLocalIp())
+                  .setNextHopIp(nbSender.getLocalIp());
+          if (isEbgp) {
+            // Prepare eBGP outgoing route (+1 sender ASN hop, reset local preference to 100).
+            List<AsSet> newAsSets = new ArrayList<>();
+            newAsSets.add(AsSet.of(senderAsn));
+            newAsSets.addAll(best.getAsPath().getAsSets());
+            prepBuilder.setAsPath(AsPath.of(newAsSets)).setLocalPreference(100L);
+          }
+          Bgpv4Route prep = prepBuilder.build();
+
+          ClauseTrace expTrace =
+              traceRouteMap(sCfg, exportRm, prep, receiver, "export", Environment.Direction.OUT);
+          _exportTraces.put(traceKey(sender, receiver, pfx), expTrace);
+          recordIndices(expTrace);
+
+          if (!expTrace.accepted || expTrace.outputRoute == null) {
+            continue;
+          }
+          // Apply eBGP AS-path loop prevention at receiver.
+          if (isEbgp && containsAsn(expTrace.outputRoute.getAsPath(), receiverAsn)) {
+            continue;
+          }
+
+          ClauseTrace impTrace =
+              traceRouteMap(
+                  rCfg, importRm, expTrace.outputRoute, sender, "import", Environment.Direction.IN);
+          _importTraces.put(traceKey(receiver, sender, pfx), impTrace);
+          recordIndices(impTrace);
+
+          if (impTrace.accepted && impTrace.outputRoute != null) {
+            _importedByDev
+                .computeIfAbsent(receiver, k -> new LinkedHashMap<>())
+                .computeIfAbsent(pfx, k -> new LinkedHashMap<>())
+                .put(sender, impTrace.outputRoute);
+          }
+        }
+      }
+    }
+  }
+
+  private void recordIndices(ClauseTrace tr) {
+    if (tr.policyName != null) {
+      String k = configKey(tr.ownerDevice, "route_map", tr.policyName);
+      _configToPrefixes.computeIfAbsent(k, x -> new LinkedHashSet<>()).add(tr.prefix);
+      _prefixToConfigs.computeIfAbsent(tr.prefix, x -> new LinkedHashSet<>()).add(k);
+    }
+    for (CheckedPrefixList pl : tr.checkedPrefixLists) {
+      String k = configKey(tr.ownerDevice, "prefix_list", pl.name);
+      _configToPrefixes.computeIfAbsent(k, x -> new LinkedHashSet<>()).add(tr.prefix);
+      _prefixToConfigs.computeIfAbsent(tr.prefix, x -> new LinkedHashSet<>()).add(k);
+    }
+    for (CheckedCommunityList cl : tr.checkedCommunityLists) {
+      String k = configKey(tr.ownerDevice, "community_list", cl.name);
+      _configToPrefixes.computeIfAbsent(k, x -> new LinkedHashSet<>()).add(tr.prefix);
+      _prefixToConfigs.computeIfAbsent(tr.prefix, x -> new LinkedHashSet<>()).add(k);
+    }
+  }
+
+  /** Clause-by-clause trace of a Batfish {@link RoutingPolicy} using Batfish's own matchers. */
+  public static ClauseTrace traceRouteMap(
+      Configuration owner,
+      @Nullable String rmName,
+      Bgpv4Route inputRoute,
+      String peerDevice,
+      String direction,
+      Environment.Direction envDir) {
+    if (rmName == null) {
+      return new ClauseTrace(
+          owner.getHostname(),
+          peerDevice,
+          direction,
+          null,
+          inputRoute.getNetwork(),
+          inputRoute,
+          true,
+          inputRoute,
+          null,
+          "implicit_permit",
+          Collections.emptyList(),
+          Collections.emptyList());
+    }
+    RoutingPolicy policy = owner.getRoutingPolicies().get(rmName);
+    if (policy == null) {
+      return new ClauseTrace(
+          owner.getHostname(),
+          peerDevice,
+          direction,
+          rmName,
+          inputRoute.getNetwork(),
+          inputRoute,
+          false,
+          null,
+          null,
+          "implicit_deny",
+          Collections.emptyList(),
+          Collections.emptyList());
+    }
+
+    List<CheckedPrefixList> checkedPls = new ArrayList<>();
+    List<CheckedCommunityList> checkedCls = new ArrayList<>();
+    List<PolicyEditApplier.ClauseView> clauses = PolicyEditApplier.extractClauses(policy);
+
+    for (PolicyEditApplier.ClauseView cv : clauses) {
+      boolean matched = true;
+      if (!cv.prefixLists.isEmpty()) {
+        boolean anyPl = false;
+        for (String plName : cv.prefixLists) {
+          RouteFilterList rfl = owner.getRouteFilterLists().get(plName);
+          boolean ok = rfl != null && rfl.permits(inputRoute.getNetwork());
+          checkedPls.add(new CheckedPrefixList(cv.seq, plName, ok));
+          if (ok) {
+            anyPl = true;
+          }
+        }
+        if (!anyPl) {
+          matched = false;
+        }
+      }
+
+      if (matched && !cv.communityLists.isEmpty()) {
+        boolean anyCl = false;
+        for (String clName : cv.communityLists) {
+          CommunityList cl = owner.getCommunityLists().get(clName);
+          boolean ok =
+              cl != null && cl.matchCommunities(null, inputRoute.getCommunities().getCommunities());
+          checkedCls.add(new CheckedCommunityList(cv.seq, clName, ok));
+          if (ok) {
+            anyCl = true;
+          }
+        }
+        if (!anyCl) {
+          matched = false;
+        }
+      }
+
+      if (matched) {
+        if (cv.action == LineAction.DENY) {
+          return new ClauseTrace(
+              owner.getHostname(),
+              peerDevice,
+              direction,
+              rmName,
+              inputRoute.getNetwork(),
+              inputRoute,
+              false,
+              null,
+              cv.seq,
+              "deny",
+              checkedPls,
+              checkedCls);
+        }
+
+        // Execute Batfish RoutingPolicy.process(...) to obtain exact output route attributes.
+        Bgpv4Route.Builder outBuilder = inputRoute.toBuilder();
+        Ip savedNextHop = inputRoute.getNextHopIp();
+        if (envDir == Environment.Direction.OUT) {
+          outBuilder.setNextHopIp(Route.UNSET_ROUTE_NEXT_HOP_IP);
+        }
+        boolean accepted = policy.process(inputRoute, outBuilder, envDir);
+        if (accepted
+            && envDir == Environment.Direction.OUT
+            && Route.UNSET_ROUTE_NEXT_HOP_IP.equals(outBuilder.getNextHopIp())) {
+          outBuilder.setNextHopIp(savedNextHop);
+        }
+        Bgpv4Route outRoute = accepted ? outBuilder.build() : null;
+        return new ClauseTrace(
+            owner.getHostname(),
+            peerDevice,
+            direction,
+            rmName,
+            inputRoute.getNetwork(),
+            inputRoute,
+            accepted,
+            outRoute,
+            cv.seq,
+            accepted ? "permit" : "deny",
+            checkedPls,
+            checkedCls);
+      }
+    }
+
+    return new ClauseTrace(
+        owner.getHostname(),
+        peerDevice,
+        direction,
+        rmName,
+        inputRoute.getNetwork(),
+        inputRoute,
+        false,
+        null,
+        null,
+        "implicit_deny",
+        checkedPls,
+        checkedCls);
+  }
+
+  public static boolean containsAsn(AsPath asPath, long asn) {
+    for (AsSet set : asPath.getAsSets()) {
+      if (set.containsAs(asn)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public BatfishSimulationAdapter.SimulationSnapshot getSnapshot() {
+    return _snap;
+  }
+
+  public List<String> getActivePeerDevices(String device) {
+    Map<String, BgpActivePeerConfig> peers = _peerConfigByDev.get(device);
+    if (peers == null) {
+      return Collections.emptyList();
+    }
+    List<String> out = new ArrayList<>();
+    for (String p : peers.keySet()) {
+      Map<String, BgpActivePeerConfig> rev = _peerConfigByDev.get(p);
+      if (rev != null && rev.containsKey(device)) {
+        out.add(p);
+      }
+    }
+    Collections.sort(out);
+    return out;
+  }
+
+  @Nullable
+  public BgpActivePeerConfig getPeerConfig(String device, String peerDevice) {
+    Map<String, BgpActivePeerConfig> peers = _peerConfigByDev.get(device);
+    return peers == null ? null : peers.get(peerDevice);
+  }
+
+  public List<String> getPhysicalL3Neighbors(String device) {
+    Set<String> nbrs = new LinkedHashSet<>();
+    for (Edge e : _snap.getLayer3Topology().getEdges()) {
+      if (e.getNode1().equals(device) && !e.getNode2().equals(device)) {
+        nbrs.add(e.getNode2());
+      }
+    }
+    List<String> sorted = new ArrayList<>(nbrs);
+    Collections.sort(sorted);
+    return sorted;
+  }
+
+  /** Returns the local BGP ASN of {@code device}, or {@code null} if none is configured. */
+  @Nullable
+  public Long getDeviceAsn(String device) {
+    Configuration cfg = _snap.getConfigurations().get(device);
+    if (cfg == null || cfg.getDefaultVrf().getBgpProcess() == null) {
+      return null;
+    }
+    for (BgpActivePeerConfig peer :
+        cfg.getDefaultVrf().getBgpProcess().getActiveNeighbors().values()) {
+      if (peer.getLocalAs() != null) {
+        return peer.getLocalAs();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns physical L3 neighbors of {@code device} that belong to a different AS and do not yet
+   * have an active bidirectional BGP session (valid candidates for missing eBGP peer creation).
+   */
+  public List<String> getCandidateEbgpNeighbors(String device) {
+    Long localAsn = getDeviceAsn(device);
+    if (localAsn == null) {
+      return Collections.emptyList();
+    }
+    Set<String> active = new LinkedHashSet<>(getActivePeerDevices(device));
+    List<String> candidates = new ArrayList<>();
+    for (String nbr : getPhysicalL3Neighbors(device)) {
+      if (active.contains(nbr)) {
+        continue;
+      }
+      Long nbrAsn = getDeviceAsn(nbr);
+      if (nbrAsn != null && !localAsn.equals(nbrAsn)) {
+        candidates.add(nbr);
+      }
+    }
+    Collections.sort(candidates);
+    return candidates;
+  }
+
+  /**
+   * Returns same-AS devices that do not yet have an active bidirectional BGP session with {@code
+   * device} (candidates for missing iBGP peer creation).
+   */
+  public List<String> getCandidateIbgpNeighbors(String device) {
+    Long localAsn = getDeviceAsn(device);
+    if (localAsn == null) {
+      return Collections.emptyList();
+    }
+    Set<String> active = new LinkedHashSet<>(getActivePeerDevices(device));
+    List<String> candidates = new ArrayList<>();
+    for (String other : _snap.getConfigurations().keySet()) {
+      if (other.equals(device) || active.contains(other)) {
+        continue;
+      }
+      Long otherAsn = getDeviceAsn(other);
+      if (localAsn.equals(otherAsn)) {
+        candidates.add(other);
+      }
+    }
+    Collections.sort(candidates);
+    return candidates;
+  }
+
+  /**
+   * Returns forwarding rows on {@code device} for {@code prefix} that were blocked by an outgoing
+   * or remote incoming interface ACL filter.
+   */
+  public List<BatfishSimulationAdapter.ForwardingRow> getAclBlockedRows(
+      String device, Prefix prefix) {
+    List<BatfishSimulationAdapter.ForwardingRow> blocked = new ArrayList<>();
+    for (BatfishSimulationAdapter.ForwardingRow row : _snap.getForwardingRows()) {
+      if (row.getNode().equals(device)
+          && row.getPrefix().equals(prefix)
+          && row.getAction().toLowerCase(Locale.ROOT).startsWith("forwarded_blocked")) {
+        blocked.add(row);
+      }
+    }
+    return blocked;
+  }
+
+  /**
+   * Returns connected and loopback prefixes owned by {@code device} that can back a BGP network
+   * origination.
+   */
+  public Map<Prefix, Interface> getBackingConnectedPrefixes(String device) {
+    Configuration cfg = _snap.getConfigurations().get(device);
+    Map<Prefix, Interface> result = new LinkedHashMap<>();
+    if (cfg == null) {
+      return result;
+    }
+    for (Interface iface : cfg.getAllInterfaces().values()) {
+      if (iface.getActive() && iface.getConcreteAddress() != null) {
+        result.put(iface.getConcreteAddress().getPrefix(), iface);
+      }
+    }
+    return result;
+  }
+
+  public boolean hasBgpOrigination(String device, Prefix prefix) {
+    Configuration cfg = _snap.getConfigurations().get(device);
+    if (cfg == null || cfg.getDefaultVrf().getBgpProcess() == null) {
+      return false;
+    }
+    return cfg.getDefaultVrf().getBgpProcess().getOriginationSpace().containsPrefix(prefix);
+  }
+
+  @Nullable
+  public Bgpv4Route getBgpBest(String device, Prefix prefix) {
+    Map<Prefix, Bgpv4Route> map = _bgpBestByDev.get(device);
+    return map == null ? null : map.get(prefix);
+  }
+
+  public Map<Prefix, Bgpv4Route> getAllBgpBest(String device) {
+    return _bgpBestByDev.getOrDefault(device, Collections.emptyMap());
+  }
+
+  public Map<String, Bgpv4Route> getImportedRoutes(String device, Prefix prefix) {
+    Map<Prefix, Map<String, Bgpv4Route>> byPfx = _importedByDev.get(device);
+    if (byPfx == null) {
+      return Collections.emptyMap();
+    }
+    return byPfx.getOrDefault(prefix, Collections.emptyMap());
+  }
+
+  @Nullable
+  public ClauseTrace getExportTrace(String sender, String receiver, Prefix prefix) {
+    return _exportTraces.get(traceKey(sender, receiver, prefix));
+  }
+
+  @Nullable
+  public ClauseTrace getImportTrace(String receiver, String sender, Prefix prefix) {
+    return _importTraces.get(traceKey(receiver, sender, prefix));
+  }
+
+  public Set<Prefix> getPrefixesForConfig(String configKey) {
+    return _configToPrefixes.getOrDefault(configKey, Collections.emptySet());
+  }
+
+  public Set<String> getConfigsForPrefix(Prefix prefix) {
+    return _prefixToConfigs.getOrDefault(prefix, Collections.emptySet());
+  }
+
+  /** Infer which peer device originated a converged {@link Bgpv4Route} via its receivedFromIp. */
+  @Nullable
+  public String inferRoutePeerDevice(String device, Bgpv4Route route) {
+    Ip fromIp = route.getReceivedFromIp();
+    if (fromIp == null || Ip.ZERO.equals(fromIp) || Ip.AUTO.equals(fromIp)) {
+      return null;
+    }
+    Set<String> owners = _snap.getIpOwners().getOrDefault(fromIp, Collections.emptySet());
+    for (String owner : owners) {
+      if (!owner.equals(device)) {
+        return owner;
+      }
+    }
+    return null;
+  }
+}

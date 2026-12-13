@@ -17,8 +17,8 @@ import javax.annotation.Nullable;
 import org.batfish.datamodel.Prefix;
 
 /**
- * A Cornetto-compatible forwarding predicate with target status 
- * (intact / broken_removed / broken_added).
+ * A Cornetto-compatible forwarding predicate with target status (intact / broken_removed /
+ * broken_added).
  */
 public final class SpecPredicate {
 
