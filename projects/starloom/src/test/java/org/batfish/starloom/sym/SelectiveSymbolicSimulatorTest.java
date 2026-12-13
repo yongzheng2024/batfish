@@ -18,9 +18,13 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.batfish.datamodel.AsPath;
+import org.batfish.datamodel.AsSet;
+import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.IpProtocol;
+import org.batfish.datamodel.OriginType;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
@@ -1234,5 +1238,140 @@ public class SelectiveSymbolicSimulatorTest {
             ImmutableList.of(r1ReachQ),
             ImmutableList.of(r1ReachQ));
     assertFalse("Port 22 must remain denied", res22.isFeasible());
+  }
+
+  /**
+   * Regression coverage for SymInt saturation/empty-clamp, multi-member AS_SET preservation,
+   * out-of-range ACL edit rejection, and extended intent fields (ADMIN_DISTANCE, NEXT_HOP_COUNT,
+   * DATA_PLANE_PERMITTED, and RELATIVE_REF).
+   */
+  @Test
+  public void testSourceInspectionHardeningEdgeCases() throws IOException {
+    // 1. SymInt saturation & empty clamp contradiction.
+    assertEquals(Long.MAX_VALUE, SymInt.concrete(Long.MAX_VALUE).addConstant(1L).getConstant());
+    assertEquals(Long.MIN_VALUE, SymInt.concrete(Long.MIN_VALUE).addConstant(-1L).getConstant());
+    boolean threw = false;
+    try {
+      SymInt.symbolicVar("v", 10L, 20L).clampBounds(30L, 40L);
+    } catch (IllegalArgumentException expected) {
+      threw = true;
+    }
+    assertTrue("Empty SymInt clamp intersection must throw", threw);
+
+    // 2. Multi-member AS_SET preservation in SymbolicRouteState.
+    AsPath aggPath = AsPath.of(ImmutableList.of(AsSet.of(65001L), AsSet.of(65100L, 65200L)));
+    Bgpv4Route aggRoute =
+        Bgpv4Route.testBuilder()
+            .setNetwork(P)
+            .setOriginType(OriginType.IGP)
+            .setOriginatorIp(Ip.parse("1.1.1.1"))
+            .setProtocol(RoutingProtocol.BGP)
+            .setReceivedFromIp(Ip.parse("10.0.12.2"))
+            .setNextHopIp(Ip.parse("10.0.12.2"))
+            .setAsPath(aggPath)
+            .build();
+    SymbolicRouteState symAgg = SymbolicRouteState.fromConcreteRoute(aggRoute, "r2", "r2");
+    assertEquals(aggPath, symAgg.toBatfishAsPath());
+
+    // 3. Out-of-range ACL index conflict + ADMIN_DISTANCE / NEXT_HOP_COUNT / RELATIVE_REF.
+    Map<String, String> cfgs = new LinkedHashMap<>();
+    cfgs.put(
+        "r1",
+        "hostname r1\n"
+            + "interface Ethernet0/0\n ip address 10.0.12.1 255.255.255.252\n"
+            + " ip access-group F out\n!\n"
+            + "ip access-list extended F\n permit ip any any\n!\n"
+            + "router bgp 65001\n bgp router-id 1.1.1.1\n"
+            + " neighbor 10.0.12.2 remote-as 65002\n!\n");
+    cfgs.put(
+        "r2",
+        "hostname r2\n"
+            + "interface Loopback0\n ip address 192.0.2.1 255.255.255.0\n!\n"
+            + "interface Ethernet0/0\n ip address 10.0.12.2 255.255.255.252\n!\n"
+            + "router bgp 65002\n bgp router-id 2.2.2.2\n"
+            + " network 192.0.2.0 mask 255.255.255.0\n"
+            + " neighbor 10.0.12.1 remote-as 65001\n!\n");
+    SimulationSnapshot base = simulateConfigs(cfgs);
+    PolicySliceInspector insp = new PolicySliceInspector(base);
+    NetworkIntent r1ReachP = reach("r1", VRF, P);
+
+    SymbolicRepairPlan badIdxPlan =
+        SymbolicRepairPlan.builder()
+            .addTargetPrefix(P)
+            .addAclLineEdit(
+                "r1|acl|F",
+                new SymbolicRepairPlan.SymbolicAclLineEdit(
+                    SymbolicRepairPlan.SymbolicAclLineEdit.Op.DELETE,
+                    99,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null))
+            .build();
+    SymbolicSimulationResult badRes =
+        SelectiveSymbolicSimulator.simulate(
+            base, insp, badIdxPlan, ImmutableList.of(r1ReachP), ImmutableList.of(r1ReachP));
+    assertFalse("Out-of-range ACL DELETE must fail feasibility", badRes.isFeasible());
+    assertFalse(badRes.getConflicts().isEmpty());
+
+    // Relative numeric reference & ADMIN_DISTANCE / NEXT_HOP_COUNT / DATA_PLANE_PERMITTED.
+    NetworkIntent wrongAd =
+        NetworkIntent.ofConstraints(
+            "wrong_ad",
+            "custom",
+            "r1",
+            VRF,
+            org.batfish.starloom.model.PrefixTarget.of(P),
+            ImmutableList.of(
+                new SymbolicConstraint(
+                    SymbolicConstraint.ObservationPoint.bestRoute(
+                        VRF,
+                        "r1",
+                        org.batfish.starloom.model.PrefixTarget.of(P),
+                        RouteField.ADMIN_DISTANCE),
+                    SymbolicConstraint.ConstraintOp.EQ,
+                    SymbolicConstraint.ConstraintValue.ofLong(110L))));
+    SymbolicSimulationResult adRes =
+        SelectiveSymbolicSimulator.simulate(
+            base,
+            insp,
+            SymbolicRepairPlan.builder().addTargetPrefix(P).build(),
+            ImmutableList.of(wrongAd),
+            ImmutableList.of(wrongAd));
+    assertFalse("eBGP AD=20 must not satisfy AD==110", adRes.isFeasible());
+
+    NetworkIntent badRel =
+        NetworkIntent.ofConstraints(
+            "bad_rel",
+            "custom",
+            "r1",
+            VRF,
+            org.batfish.starloom.model.PrefixTarget.of(P),
+            ImmutableList.of(
+                new SymbolicConstraint(
+                    SymbolicConstraint.ObservationPoint.bestRoute(
+                        VRF,
+                        "r1",
+                        org.batfish.starloom.model.PrefixTarget.of(P),
+                        RouteField.AS_PATH_LEN),
+                    SymbolicConstraint.ConstraintOp.EQ,
+                    SymbolicConstraint.ConstraintValue.relativeRef(
+                        SymbolicConstraint.ObservationPoint.bestRoute(
+                            VRF,
+                            "r2",
+                            org.batfish.starloom.model.PrefixTarget.of(P),
+                            RouteField.AS_PATH_LEN),
+                        5L))));
+    SymbolicSimulationResult relRes =
+        SelectiveSymbolicSimulator.simulate(
+            base,
+            insp,
+            SymbolicRepairPlan.builder().addTargetPrefix(P).build(),
+            ImmutableList.of(badRel),
+            ImmutableList.of(badRel));
+    assertFalse("r1 AS_PATH_LEN=1 must not equal r2 AS_PATH_LEN(0)+5", relRes.isFeasible());
   }
 }

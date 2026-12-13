@@ -17,6 +17,7 @@ import org.batfish.datamodel.AsPath;
 import org.batfish.datamodel.AsSet;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.Ip;
+import org.batfish.datamodel.OriginType;
 import org.batfish.datamodel.OspfExternalRoute;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RoutingProtocol;
@@ -47,13 +48,16 @@ public final class SymbolicRouteState {
   @Nonnull private final SymInt _adminDistance;
   @Nonnull private final SymInt _localPref;
   @Nonnull private final SymInt _asPathLen;
+  @Nonnull private final OriginType _originType;
   @Nonnull private final SymInt _med;
   @Nonnull private final SymInt _igpMetric;
   @Nonnull private final SymInt _ospfExternalMetric;
   @Nonnull private final ImmutableSortedSet<Long> _asPathAsns;
   @Nonnull private final ImmutableList<Long> _asPathSequence;
+  @Nonnull private final ImmutableList<AsSet> _asPathSegments;
   @Nullable private final String _nextHopPeer;
   @Nullable private final Ip _nextHopIp;
+  @Nullable private final Ip _receivedFromIp;
   @Nullable private final String _originatorDevice;
   @Nullable private final Ip _originatorId;
   @Nullable private final Ip _peerRouterId;
@@ -74,13 +78,16 @@ public final class SymbolicRouteState {
     _adminDistance = requireNonNull(b._adminDistance, "adminDistance");
     _localPref = requireNonNull(b._localPref, "localPref");
     _asPathLen = requireNonNull(b._asPathLen, "asPathLen");
+    _originType = requireNonNull(b._originType, "originType");
     _med = requireNonNull(b._med, "med");
     _igpMetric = requireNonNull(b._igpMetric, "igpMetric");
     _ospfExternalMetric = requireNonNull(b._ospfExternalMetric, "ospfExternalMetric");
     _asPathAsns = ImmutableSortedSet.copyOf(b._asPathAsns);
     _asPathSequence = ImmutableList.copyOf(b._asPathSequence);
+    _asPathSegments = ImmutableList.copyOf(b._asPathSegments);
     _nextHopPeer = b._nextHopPeer;
     _nextHopIp = b._nextHopIp;
+    _receivedFromIp = b._receivedFromIp;
     _originatorDevice = b._originatorDevice;
     _originatorId = b._originatorId;
     _peerRouterId = b._peerRouterId;
@@ -114,23 +121,27 @@ public final class SymbolicRouteState {
       Bgpv4Route bgp = (Bgpv4Route) route;
       b.setLocalPref(SymInt.concrete(bgp.getLocalPreference()))
           .setAsPathLen(SymInt.concrete(bgp.getAsPath().length()))
+          .setOriginType(bgp.getOriginType())
           .setMed(SymInt.concrete(bgp.getMetric()))
           .setConcreteCommunities(bgp.getStandardCommunities())
-          .setOriginatorId(bgp.getOriginatorIp())
-          .setClusterList(bgp.getClusterList());
-      SortedSet<Long> asns = new TreeSet<>();
-      List<Long> seq = new ArrayList<>();
-      for (AsSet set : bgp.getAsPath().getAsSets()) {
-        asns.addAll(set.getAsns());
-        seq.addAll(set.getAsns());
+          .setReceivedFromIp(bgp.getReceivedFromIp())
+          .setClusterList(bgp.getClusterList())
+          .setAsPathSegments(bgp.getAsPath().getAsSets());
+      // RFC 4456 ORIGINATOR_ID is an iBGP-only reflection attribute; eBGP routes must not carry
+      // an external router's originator IP into AS-internal first reflection.
+      if (bgp.getProtocol() == RoutingProtocol.IBGP || !bgp.getClusterList().isEmpty()) {
+        b.setOriginatorId(bgp.getOriginatorIp());
       }
-      b.setAsPathAsns(asns).setAsPathSequence(seq);
     } else if (route instanceof OspfExternalRoute) {
       OspfExternalRoute ext = (OspfExternalRoute) route;
+      long effectiveIgp =
+          ext.getProtocol() == RoutingProtocol.OSPF_E1
+              ? ext.getMetric()
+              : ext.getCostToAdvertiser();
       b.setLocalPref(SymInt.concrete(100L))
           .setAsPathLen(SymInt.concrete(0L))
           .setMed(SymInt.concrete(0L))
-          .setIgpMetric(SymInt.concrete(ext.getCostToAdvertiser()))
+          .setIgpMetric(SymInt.concrete(effectiveIgp))
           .setOspfExternalMetric(SymInt.concrete(ext.getLsaMetric()));
     } else {
       b.setLocalPref(SymInt.concrete(100L))
@@ -195,6 +206,11 @@ public final class SymbolicRouteState {
   }
 
   @Nonnull
+  public OriginType getOriginType() {
+    return _originType;
+  }
+
+  @Nonnull
   public SymInt getMed() {
     return _med;
   }
@@ -219,9 +235,17 @@ public final class SymbolicRouteState {
     return _asPathSequence;
   }
 
-  /** Converts the ordered AS sequence into a Batfish {@link AsPath} for regex evaluation. */
+  @Nonnull
+  public List<AsSet> getAsPathSegments() {
+    return _asPathSegments;
+  }
+
+  /** Converts the AS path segments into a Batfish {@link AsPath} preserving multi-ASN sets. */
   @Nonnull
   public AsPath toBatfishAsPath() {
+    if (!_asPathSegments.isEmpty()) {
+      return AsPath.of(_asPathSegments);
+    }
     if (_asPathSequence.isEmpty()) {
       return AsPath.empty();
     }
@@ -244,6 +268,11 @@ public final class SymbolicRouteState {
   @Nullable
   public Ip getNextHopIp() {
     return _nextHopIp;
+  }
+
+  @Nullable
+  public Ip getReceivedFromIp() {
+    return _receivedFromIp;
   }
 
   @Nullable
@@ -352,19 +381,8 @@ public final class SymbolicRouteState {
    */
   public static int comparePreferenceDeterministic(
       SymbolicRouteState a, SymbolicRouteState b, boolean multipathEbgp, boolean multipathIbgp) {
-    // 1. Lower administrative distance wins across protocols.
-    SymInt.Order adOrd = a._adminDistance.compareDomain(b._adminDistance);
-    if (adOrd == SymInt.Order.DEFINITELY_LESS) {
-      return -1;
-    }
-    if (adOrd == SymInt.Order.DEFINITELY_GREATER) {
-      return 1;
-    }
-    if (adOrd != SymInt.Order.DEFINITELY_EQUAL) {
-      return 0;
-    }
-
-    // 2. BGP vs BGP: LP -> AS_PATH len -> MED -> eBGP over iBGP -> IGP metric -> RR/Router-ID.
+    // 1. BGP vs BGP (RFC 4271 §9.1.2.2 + RFC 4456 §9): never compare eBGP AD=20 vs iBGP AD=200
+    // before LocalPref, AS_PATH, OriginType, and same-neighbor-AS MED.
     if (a.isBgpProtocol() && b.isBgpProtocol()) {
       SymInt.Order lpOrd = a._localPref.compareDomain(b._localPref);
       if (lpOrd == SymInt.Order.DEFINITELY_GREATER) {
@@ -388,15 +406,24 @@ public final class SymbolicRouteState {
         return 0;
       }
 
-      SymInt.Order medOrd = a._med.compareDomain(b._med);
-      if (medOrd == SymInt.Order.DEFINITELY_LESS) {
-        return -1;
+      // Origin type: IGP (2) > EGP (1) > INCOMPLETE (0).
+      int originCmp = Integer.compare(b._originType.getPreference(), a._originType.getPreference());
+      if (originCmp != 0) {
+        return originCmp;
       }
-      if (medOrd == SymInt.Order.DEFINITELY_GREATER) {
-        return 1;
-      }
-      if (medOrd != SymInt.Order.DEFINITELY_EQUAL) {
-        return 0;
+
+      // RFC 4271 §9.1.2.2(c): MED is only compared between paths from the same neighboring AS.
+      if (sameNeighborAs(a, b)) {
+        SymInt.Order medOrd = a._med.compareDomain(b._med);
+        if (medOrd == SymInt.Order.DEFINITELY_LESS) {
+          return -1;
+        }
+        if (medOrd == SymInt.Order.DEFINITELY_GREATER) {
+          return 1;
+        }
+        if (medOrd != SymInt.Order.DEFINITELY_EQUAL) {
+          return 0;
+        }
       }
 
       if (a._protocol == RoutingProtocol.BGP && b._protocol == RoutingProtocol.IBGP) {
@@ -424,12 +451,10 @@ public final class SymbolicRouteState {
         return 0;
       }
 
-      // Single-path RFC 4456 / RFC 4271 tie-breakers: shorter CLUSTER_LIST, lower ORIGINATOR_ID /
-      // Router-ID, lower peer IP.
-      int clCmp = Integer.compare(a._clusterList.size(), b._clusterList.size());
-      if (clCmp != 0) {
-        return clCmp;
-      }
+      // Single-path RFC 4456 §9 / RFC 4271 tie-breakers:
+      // 1) Lower effective BGP identifier (ORIGINATOR_ID if present, else peer Router-ID),
+      // 2) Shorter CLUSTER_LIST length,
+      // 3) Lower peer neighbor IP address (receivedFromIp, falling back to nextHopIp).
       Ip idA = a._originatorId != null ? a._originatorId : a._peerRouterId;
       Ip idB = b._originatorId != null ? b._originatorId : b._peerRouterId;
       if (idA != null && idB != null) {
@@ -438,12 +463,30 @@ public final class SymbolicRouteState {
           return idCmp;
         }
       }
-      if (a._nextHopIp != null && b._nextHopIp != null) {
-        int ipCmp = a._nextHopIp.compareTo(b._nextHopIp);
+      int clCmp = Integer.compare(a._clusterList.size(), b._clusterList.size());
+      if (clCmp != 0) {
+        return clCmp;
+      }
+      Ip peerAddrA = a._receivedFromIp != null ? a._receivedFromIp : a._nextHopIp;
+      Ip peerAddrB = b._receivedFromIp != null ? b._receivedFromIp : b._nextHopIp;
+      if (peerAddrA != null && peerAddrB != null) {
+        int ipCmp = peerAddrA.compareTo(peerAddrB);
         if (ipCmp != 0) {
           return ipCmp;
         }
       }
+      return 0;
+    }
+
+    // 2. Lower administrative distance wins across distinct protocols.
+    SymInt.Order adOrd = a._adminDistance.compareDomain(b._adminDistance);
+    if (adOrd == SymInt.Order.DEFINITELY_LESS) {
+      return -1;
+    }
+    if (adOrd == SymInt.Order.DEFINITELY_GREATER) {
+      return 1;
+    }
+    if (adOrd != SymInt.Order.DEFINITELY_EQUAL) {
       return 0;
     }
 
@@ -476,6 +519,28 @@ public final class SymbolicRouteState {
       return 1;
     }
     return 0;
+  }
+
+  /** Returns true when two BGP routes share the same leftmost neighbor AS (or both empty). */
+  public static boolean sameNeighborAs(SymbolicRouteState a, SymbolicRouteState b) {
+    Long firstA = leftmostAs(a);
+    Long firstB = leftmostAs(b);
+    return Objects.equals(firstA, firstB);
+  }
+
+  @Nullable
+  private static Long leftmostAs(SymbolicRouteState r) {
+    if (!r._asPathSegments.isEmpty()) {
+      AsSet first = r._asPathSegments.get(0);
+      if (first.getAsns().size() == 1) {
+        return first.getAsns().first();
+      }
+      return null;
+    }
+    if (!r._asPathSequence.isEmpty()) {
+      return r._asPathSequence.get(0);
+    }
+    return null;
   }
 
   private static int ospfTypeRank(RoutingProtocol proto) {
@@ -516,9 +581,6 @@ public final class SymbolicRouteState {
       return true;
     }
     // Check if strictly beating is possible over symbolic domains (or tie-break by peer).
-    if (candidate._adminDistance.canBeLessThan(competitor._adminDistance)) {
-      return true;
-    }
     if (candidate.isBgpProtocol() && competitor.isBgpProtocol()) {
       if (candidate._localPref.canBeGreaterThan(competitor._localPref)) {
         return true;
@@ -528,13 +590,28 @@ public final class SymbolicRouteState {
         return true;
       }
       if (candidate._localPref.canEqual(competitor._localPref)
-          && candidate._asPathLen.canEqual(competitor._asPathLen)
-          && candidate._med.canBeLessThan(competitor._med)) {
+          && candidate._asPathLen.canEqual(competitor._asPathLen)) {
+        int originCmp =
+            Integer.compare(
+                competitor._originType.getPreference(), candidate._originType.getPreference());
+        if (originCmp < 0) {
+          return true;
+        }
+        if (originCmp > 0) {
+          return false;
+        }
+        if (sameNeighborAs(candidate, competitor)) {
+          if (candidate._med.canBeLessThan(competitor._med)) {
+            return true;
+          }
+          return candidate._med.canEqual(competitor._med);
+        }
         return true;
       }
-      return candidate._localPref.canEqual(competitor._localPref)
-          && candidate._asPathLen.canEqual(competitor._asPathLen)
-          && candidate._med.canEqual(competitor._med);
+      return false;
+    }
+    if (candidate._adminDistance.canBeLessThan(competitor._adminDistance)) {
+      return true;
     }
     return candidate._igpMetric.canBeLessThan(competitor._igpMetric)
         || candidate._igpMetric.canEqual(competitor._igpMetric);
@@ -558,13 +635,16 @@ public final class SymbolicRouteState {
         && _adminDistance.equals(other._adminDistance)
         && _localPref.equals(other._localPref)
         && _asPathLen.equals(other._asPathLen)
+        && _originType == other._originType
         && _med.equals(other._med)
         && _igpMetric.equals(other._igpMetric)
         && _ospfExternalMetric.equals(other._ospfExternalMetric)
         && _asPathAsns.equals(other._asPathAsns)
         && _asPathSequence.equals(other._asPathSequence)
+        && _asPathSegments.equals(other._asPathSegments)
         && Objects.equals(_nextHopPeer, other._nextHopPeer)
         && Objects.equals(_nextHopIp, other._nextHopIp)
+        && Objects.equals(_receivedFromIp, other._receivedFromIp)
         && Objects.equals(_originatorDevice, other._originatorDevice)
         && Objects.equals(_originatorId, other._originatorId)
         && Objects.equals(_peerRouterId, other._peerRouterId)
@@ -584,13 +664,16 @@ public final class SymbolicRouteState {
         _adminDistance,
         _localPref,
         _asPathLen,
+        _originType,
         _med,
         _igpMetric,
         _ospfExternalMetric,
         _asPathAsns,
         _asPathSequence,
+        _asPathSegments,
         _nextHopPeer,
         _nextHopIp,
+        _receivedFromIp,
         _originatorDevice,
         _originatorId,
         _peerRouterId,
@@ -637,13 +720,16 @@ public final class SymbolicRouteState {
     private SymInt _adminDistance;
     private SymInt _localPref = SymInt.concrete(100L);
     private SymInt _asPathLen = SymInt.concrete(0L);
+    private OriginType _originType = OriginType.IGP;
     private SymInt _med = SymInt.concrete(0L);
     private SymInt _igpMetric = SymInt.concrete(0L);
     private SymInt _ospfExternalMetric = SymInt.concrete(0L);
     private final SortedSet<Long> _asPathAsns = new TreeSet<>();
     private final List<Long> _asPathSequence = new ArrayList<>();
+    private final List<AsSet> _asPathSegments = new ArrayList<>();
     @Nullable private String _nextHopPeer;
     @Nullable private Ip _nextHopIp;
+    @Nullable private Ip _receivedFromIp;
     @Nullable private String _originatorDevice;
     @Nullable private Ip _originatorId;
     @Nullable private Ip _peerRouterId;
@@ -670,13 +756,16 @@ public final class SymbolicRouteState {
       _adminDistance = src._adminDistance;
       _localPref = src._localPref;
       _asPathLen = src._asPathLen;
+      _originType = src._originType;
       _med = src._med;
       _igpMetric = src._igpMetric;
       _ospfExternalMetric = src._ospfExternalMetric;
       _asPathAsns.addAll(src._asPathAsns);
       _asPathSequence.addAll(src._asPathSequence);
+      _asPathSegments.addAll(src._asPathSegments);
       _nextHopPeer = src._nextHopPeer;
       _nextHopIp = src._nextHopIp;
+      _receivedFromIp = src._receivedFromIp;
       _originatorDevice = src._originatorDevice;
       _originatorId = src._originatorId;
       _peerRouterId = src._peerRouterId;
@@ -716,6 +805,11 @@ public final class SymbolicRouteState {
       return this;
     }
 
+    public Builder setOriginType(OriginType originType) {
+      _originType = requireNonNull(originType, "originType");
+      return this;
+    }
+
     public Builder setMed(SymInt med) {
       _med = requireNonNull(med, "med");
       return this;
@@ -740,19 +834,34 @@ public final class SymbolicRouteState {
     public Builder setAsPathSequence(Collection<Long> seq) {
       _asPathSequence.clear();
       _asPathSequence.addAll(seq);
+      _asPathSegments.clear();
+      for (Long asn : seq) {
+        _asPathSegments.add(AsSet.of(asn));
+      }
+      return this;
+    }
+
+    public Builder setAsPathSegments(Collection<AsSet> segments) {
+      _asPathSegments.clear();
+      _asPathSegments.addAll(segments);
+      _asPathAsns.clear();
+      _asPathSequence.clear();
+      for (AsSet set : segments) {
+        _asPathAsns.addAll(set.getAsns());
+        _asPathSequence.addAll(set.getAsns());
+      }
       return this;
     }
 
     public Builder prependAsPathAsn(long asn) {
       _asPathAsns.add(asn);
       _asPathSequence.add(0, asn);
+      _asPathSegments.add(0, AsSet.of(asn));
       return this;
     }
 
     public Builder addAsPathAsn(long asn) {
-      _asPathAsns.add(asn);
-      _asPathSequence.add(0, asn);
-      return this;
+      return prependAsPathAsn(asn);
     }
 
     public Builder setNextHopPeer(@Nullable String nextHopPeer) {
@@ -762,6 +871,11 @@ public final class SymbolicRouteState {
 
     public Builder setNextHopIp(@Nullable Ip nextHopIp) {
       _nextHopIp = nextHopIp;
+      return this;
+    }
+
+    public Builder setReceivedFromIp(@Nullable Ip receivedFromIp) {
+      _receivedFromIp = receivedFromIp;
       return this;
     }
 

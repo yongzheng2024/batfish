@@ -405,16 +405,30 @@ public final class SymbolicRepairPlan {
     @Nullable public final IpProtocol ipProtocol;
     @Nullable public final Integer srcPort;
     @Nullable public final Integer dstPort;
+    @Nullable public final Integer icmpType;
+    @Nullable public final Integer icmpCode;
 
     public SymbolicFlowSpec(
         @Nullable Ip srcIp,
         @Nullable IpProtocol ipProtocol,
         @Nullable Integer srcPort,
         @Nullable Integer dstPort) {
+      this(srcIp, ipProtocol, srcPort, dstPort, null, null);
+    }
+
+    public SymbolicFlowSpec(
+        @Nullable Ip srcIp,
+        @Nullable IpProtocol ipProtocol,
+        @Nullable Integer srcPort,
+        @Nullable Integer dstPort,
+        @Nullable Integer icmpType,
+        @Nullable Integer icmpCode) {
       this.srcIp = srcIp;
       this.ipProtocol = ipProtocol;
       this.srcPort = srcPort;
       this.dstPort = dstPort;
+      this.icmpType = icmpType;
+      this.icmpCode = icmpCode;
     }
   }
 
@@ -617,6 +631,21 @@ public final class SymbolicRepairPlan {
   @Nullable
   public String getAttachedPeerPolicy(String vrf, String owner, String peer, String direction) {
     return _attachedPeerPolicies.get(peerPolicyKey(vrf, owner, peer, direction));
+  }
+
+  @Nonnull
+  public SortedMap<String, String> getAttachedPeerPolicies() {
+    return _attachedPeerPolicies;
+  }
+
+  public boolean hasAnyIfaceAclBinding(String device, String iface) {
+    return _ifaceAclBindings.containsKey(ifaceAclKey(device, iface, "in"))
+        || _ifaceAclBindings.containsKey(ifaceAclKey(device, iface, "out"));
+  }
+
+  @Nonnull
+  public SortedMap<String, String> getIfaceAclBindings() {
+    return _ifaceAclBindings;
   }
 
   public boolean hasSyntheticRouteMap(String owner, String rmName) {

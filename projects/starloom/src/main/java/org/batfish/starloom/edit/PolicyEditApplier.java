@@ -190,7 +190,8 @@ public final class PolicyEditApplier implements EditApplier {
             Integer.parseInt(p.get("seq")),
             LineAction.valueOf(p.get("action")),
             parseStringList(p.get("matchPrefixLists")),
-            parseStringList(p.get("matchCommunityLists")));
+            parseStringList(p.get("matchCommunityLists")),
+            parseStringList(p.get("matchAsPathLists")));
         break;
       case DELETE_RM_CLAUSE:
         applyDeleteRmClause(config, edit.getTargetObject(), Integer.parseInt(p.get("seq")));
@@ -642,7 +643,8 @@ public final class PolicyEditApplier implements EditApplier {
       int seq,
       LineAction action,
       List<String> matchPrefixLists,
-      List<String> matchCommunityLists) {
+      List<String> matchCommunityLists,
+      List<String> matchAsPathLists) {
     RoutingPolicy policy = requirePolicy(config, rmName);
     List<ClauseView> clauses = extractClauses(policy);
 
@@ -660,6 +662,13 @@ public final class PolicyEditApplier implements EditApplier {
         clDisj.add(new MatchCommunitySet(new NamedCommunitySet(cl)));
       }
       conjuncts.add(clDisj.size() == 1 ? clDisj.get(0) : new Disjunction(clDisj));
+    }
+    if (!matchAsPathLists.isEmpty()) {
+      List<BooleanExpr> aplDisj = new ArrayList<>();
+      for (String apl : matchAsPathLists) {
+        aplDisj.add(new MatchAsPath(new NamedAsPathSet(apl)));
+      }
+      conjuncts.add(aplDisj.size() == 1 ? aplDisj.get(0) : new Disjunction(aplDisj));
     }
     BooleanExpr guard;
     if (conjuncts.isEmpty()) {
@@ -757,6 +766,8 @@ public final class PolicyEditApplier implements EditApplier {
     } else if ("community_list".equals(normType)) {
       target.ifStmt.setGuard(
           replaceNamedCommunitySet(target.ifStmt.getGuard(), oldObject, newObject));
+    } else if ("as_path_list".equals(normType) || "aspathlist".equals(normType)) {
+      target.ifStmt.setGuard(replaceNamedAsPathSet(target.ifStmt.getGuard(), oldObject, newObject));
     } else {
       throw new IllegalArgumentException("Unsupported rebind objectType: " + objectType);
     }
@@ -945,6 +956,35 @@ public final class PolicyEditApplier implements EditApplier {
       }
     }
     policy.setStatements(new ArrayList<>(Collections.singletonList(orderedClauses.get(0))));
+  }
+
+  private static BooleanExpr replaceNamedAsPathSet(BooleanExpr expr, String oldApl, String newApl) {
+    if (expr instanceof MatchAsPath) {
+      MatchAsPath map = (MatchAsPath) expr;
+      if (map.getExpr() instanceof NamedAsPathSet
+          && oldApl.equals(((NamedAsPathSet) map.getExpr()).getName())) {
+        return new MatchAsPath(new NamedAsPathSet(newApl));
+      }
+      return expr;
+    }
+    if (expr instanceof Conjunction) {
+      List<BooleanExpr> children = new ArrayList<>();
+      for (BooleanExpr c : ((Conjunction) expr).getConjuncts()) {
+        children.add(replaceNamedAsPathSet(c, oldApl, newApl));
+      }
+      return new Conjunction(children);
+    }
+    if (expr instanceof Disjunction) {
+      List<BooleanExpr> children = new ArrayList<>();
+      for (BooleanExpr d : ((Disjunction) expr).getDisjuncts()) {
+        children.add(replaceNamedAsPathSet(d, oldApl, newApl));
+      }
+      return new Disjunction(children);
+    }
+    if (expr instanceof Not) {
+      return new Not(replaceNamedAsPathSet(((Not) expr).getExpr(), oldApl, newApl));
+    }
+    return expr;
   }
 
   private static BooleanExpr replaceNamedPrefixSet(BooleanExpr expr, String oldPl, String newPl) {
