@@ -13,22 +13,21 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
+import java.util.SortedMap;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import org.batfish.datamodel.BgpActivePeerConfig;
+import org.batfish.datamodel.AbstractRoute;
+import org.batfish.datamodel.AnnotatedRoute;
 import org.batfish.datamodel.Bgpv4Route;
+import org.batfish.datamodel.ConcreteInterfaceAddress;
 import org.batfish.datamodel.Configuration;
+import org.batfish.datamodel.GenericRib;
+import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
-import org.batfish.datamodel.LineAction;
 import org.batfish.datamodel.Prefix;
-import org.batfish.datamodel.RouteFilterList;
 import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
-import org.batfish.datamodel.routing_policy.RoutingPolicy;
-import org.batfish.starloom.edit.PolicyEditApplier;
 import org.batfish.starloom.edit.PolicyEditApplier.ClauseView;
-import org.batfish.starloom.model.NetworkIntent;
 import org.batfish.starloom.model.PrefixTarget;
 import org.batfish.starloom.model.ReactiveMessage.MessageScope;
 import org.batfish.starloom.model.ReactiveMessage.Option;
@@ -41,26 +40,23 @@ import org.batfish.starloom.model.SymbolicConstraint.ConstraintOp;
 import org.batfish.starloom.model.SymbolicConstraint.ConstraintValue;
 import org.batfish.starloom.model.SymbolicConstraint.ObservationPoint;
 import org.batfish.starloom.model.SymbolicConstraint.RouteField;
-import org.batfish.starloom.reactive.ReactiveAnalysisSupport.BindingRequirement;
 import org.batfish.starloom.reactive.ReactiveAnalysisSupport.NumericGoalKind;
 import org.batfish.starloom.reactive.ReactiveAnalysisSupport.NumericSolution;
 import org.batfish.starloom.reactive.ReactiveAnalysisSupport.PathCandidate;
-import org.batfish.starloom.reactive.ReactiveAnalysisSupport.SharedObjectVerdict;
 import org.batfish.starloom.sim.ForwardingGraph;
 import org.batfish.starloom.sim.PolicySliceInspector;
-import org.batfish.starloom.sim.PolicySliceInspector.CheckedPrefixList;
 import org.batfish.starloom.sim.PolicySliceInspector.ClauseTrace;
 
 /**
- * Pluggable {@code BGP} + {@code POLICY} slice contributor operating strictly on SpecLens router
- * slice boundaries ({@code Slice(R) = peers' export policies U R's local config excluding R's
- * export}).
+ * Pluggable {@code BGP} + {@code POLICY} repair contributor operating on SpecLens router-level
+ * boundaries (peers' export policies and the device's local configuration excluding its own export
+ * policies).
  *
  * <p>Synthesizes minimal, sufficient, parameterized symbolic assumptions ({@code A_R}) using {@code
- * RelativeFieldRef} constraints for ECMP and waypoint route selection, enforces shared-object
- * conflict protection via rebinding/splitting, propagates upstream {@code REQUEST} queries across
- * active peers, and initiates cross-protocol recursive {@code REQUEST}s when an iBGP route's
- * next-hop IP lacks underlay reachability.
+ * RelativeFieldRef} constraints for ECMP and waypoint route selection, distinguishes eBGP vs iBGP
+ * session semantics (wire-hop, local-preference, MED, and AS-loop safety), handles multi-path
+ * isolation soundly, propagates upstream {@code REQUEST}s, and performs LPM-guarded cross-protocol
+ * recursive {@code REQUEST}s when an iBGP route's next-hop IP lacks underlay reachability.
  */
 public final class BgpPolicyRepairContributor implements ReactiveRepairContributor {
 
@@ -144,13 +140,13 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
               ImmutableList.of()));
     }
 
-    // 2. Cross-protocol check: if an imported iBGP route exists whose next-hop IP is unreachable in
-    // device's FIB, dispatch a recursive REQUEST for nextHopIp/32 (IGP/Static underlay recovery).
+    // 2. Cross-protocol check: if an imported iBGP route's next-hop IP is NOT LPM-reachable in
+    // device's VRF RIB, dispatch a recursive underlay REQUEST for its covering prefix.
     proposeCrossProtocolIbgpNextHopRecovery(
         query, device, vrf, prefix, goal, ctx, messenger, outOptions);
 
-    // 3. Active BGP peers: unblock export/import inside Slice(device), originate on peer if peer
-    // holds a backing connected route, or dispatch recursive REQUEST upstream.
+    // 3. Active BGP peers: unblock export/import, originate on peer if backing connected route
+    // exists, or dispatch recursive REQUEST upstream.
     Long localAsn = ctx.getInspector().getDeviceAsn(device);
     for (String peer : ctx.getInspector().getActivePeerDevices(device)) {
       Bgpv4Route peerBest = ctx.getInspector().getBgpBest(peer, prefix);
@@ -166,12 +162,12 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
 
         ClauseTrace expTrace = ctx.getInspector().getExportTrace(peer, device, prefix);
         if (expTrace != null && !expTrace.accepted) {
-          proposeUnblockPolicyEdits(
+          PolicyObjectRepairHelper.proposeUnblockPolicyEdits(
               peer, device, "out", expTrace, prefix, peerPresent, goal, ctx, outOptions);
         }
         ClauseTrace impTrace = ctx.getInspector().getImportTrace(device, peer, prefix);
         if (impTrace != null && !impTrace.accepted) {
-          proposeUnblockPolicyEdits(
+          PolicyObjectRepairHelper.proposeUnblockPolicyEdits(
               device, peer, "in", impTrace, prefix, peerPresent, goal, ctx, outOptions);
         }
       } else if (Configuration.DEFAULT_VRF_NAME.equals(vrf)
@@ -209,7 +205,6 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
                 ImmutableList.of(bgpObj),
                 ImmutableList.of()));
       } else {
-        // Recursive upstream REQUEST asking peer for peer.best[prefix].present == true.
         SymbolicConstraint peerNeed =
             new SymbolicConstraint(
                 ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(prefix), RouteField.PRESENT),
@@ -249,9 +244,9 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
   }
 
   /**
-   * Cross-protocol causal handoff: if an iBGP peer imports {@code prefix} with an unreachable
-   * {@code nextHopIp}, issue a recursive {@code REQUEST} on {@code nextHopIp/32} so IGP or Static
-   * contributors can repair underlay reachability.
+   * Cross-protocol causal handoff: checks whether an imported iBGP route's {@code nextHopIp} is
+   * reachable via longest-prefix match in {@code device}'s VRF RIB; if not, dispatches a recursive
+   * underlay {@code REQUEST} for the covering subnet prefix (e.g., {@code 10.0.23.0/30}).
    */
   private void proposeCrossProtocolIbgpNextHopRecovery(
       ReactiveQuery query,
@@ -269,26 +264,30 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     for (Map.Entry<String, Bgpv4Route> e : imported.entrySet()) {
       String peer = e.getKey();
       Bgpv4Route route = e.getValue();
-      if (route.getProtocol() != RoutingProtocol.IBGP) {
+      if (!isIbgpSession(peer, device, ctx) && route.getProtocol() != RoutingProtocol.IBGP) {
         continue;
       }
       Ip nhIp = route.getNextHopIp();
       if (nhIp == null || Ip.AUTO.equals(nhIp) || Ip.ZERO.equals(nhIp)) {
         continue;
       }
-      Prefix nhPrefix = Prefix.create(nhIp, Prefix.MAX_PREFIX_LENGTH);
-      if (nhPrefix.equals(prefix)) {
+      // If device's RIB already has a longest-prefix match for nhIp (e.g., connected /30), the
+      // underlay is already reachable; do NOT emit a spurious underlay REQUEST.
+      if (isIpReachableByLpm(device, vrf, nhIp, ctx)) {
         continue;
       }
+      Prefix coveringPrefix = findCoveringUnderlayPrefix(nhIp, peer, vrf, ctx);
+      if (coveringPrefix.equals(prefix)) {
+        continue;
+      }
+      // BGP next-hop resolution requires a RIB route (BEST_ROUTE) covering nhIp, not data-plane
+      // host acceptance across every IP in a transit subnet.
       SymbolicConstraint nhGoal =
           new SymbolicConstraint(
-              ObservationPoint.forwarding(
-                  vrf, device, PrefixTarget.of(nhPrefix), RouteField.PRESENT),
+              ObservationPoint.bestRoute(
+                  vrf, device, PrefixTarget.of(coveringPrefix), RouteField.PRESENT),
               ConstraintOp.EQ,
               ConstraintValue.ofBool(true));
-      if (ctx.getEvaluator().evaluate(nhGoal)) {
-        continue;
-      }
 
       ReactiveQuery underlayReq =
           ReactiveQuery.request(
@@ -299,7 +298,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
               new MessageScope(
                   vrf,
                   query.getScope().getAddressFamily(),
-                  ImmutableList.of(PrefixTarget.of(nhPrefix))),
+                  ImmutableList.of(PrefixTarget.of(coveringPrefix))),
               ImmutableList.of(nhGoal),
               query.getHopDepth() + 1);
       ReactiveReply underlayReply = messenger.dispatch(underlayReq);
@@ -328,6 +327,11 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     }
   }
 
+  /**
+   * Sound multi-path BGP isolation: when multiple peers advertise {@code prefix}, combines denies
+   * across ALL advertising peers for an assumption-free witness, and attaches explicit absence
+   * assumptions for remaining peers on single-peer/upstream options.
+   */
   private void proposeBlocking(
       ReactiveQuery query,
       String device,
@@ -338,11 +342,109 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       ReactiveMessenger messenger,
       Map<String, Option> outOptions) {
     Map<String, Bgpv4Route> imported = ctx.getInspector().getImportedRoutes(device, prefix);
-    for (String peer : imported.keySet()) {
-      proposeDenyPeerPrefix(device, peer, "in", vrf, prefix, goal, ctx, outOptions);
-      proposeDenyPeerPrefix(peer, device, "out", vrf, prefix, goal, ctx, outOptions);
+    if (imported.isEmpty()) {
+      return;
     }
-    for (String peer : imported.keySet()) {
+    List<String> peers = new ArrayList<>(imported.keySet());
+    Collections.sort(peers);
+
+    if (peers.size() == 1) {
+      String sole = peers.get(0);
+      Option inOpt =
+          PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+              device, sole, "in", vrf, prefix, ImmutableList.of(), goal, ctx);
+      if (inOpt != null) {
+        ctx.recordOption(outOptions, inOpt);
+      }
+      Option outOpt =
+          PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+              sole, device, "out", vrf, prefix, ImmutableList.of(), goal, ctx);
+      if (outOpt != null) {
+        ctx.recordOption(outOptions, outOpt);
+      }
+    } else {
+      // 1. Joint import deny across ALL advertising peers (complete, assume = empty).
+      List<Option> allImports = new ArrayList<>();
+      for (String p : peers) {
+        Option opt =
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+                device, p, "in", vrf, prefix, ImmutableList.of(), goal, ctx);
+        if (opt != null) {
+          allImports.add(opt);
+        }
+      }
+      if (allImports.size() == peers.size()) {
+        ReactiveMessenger.MergeResult merged = ReactiveMessenger.mergeOptions(allImports);
+        if (merged.isCompatible()) {
+          ctx.recordOption(
+              outOptions,
+              new Option(
+                  ctx.nextTrialId("deny_all_in"),
+                  merged.getMergedAssumes(),
+                  ImmutableList.of(goal),
+                  merged.getMergedEdits(),
+                  merged.getMergedReadObjects(),
+                  merged.getMergedWrittenObjects(),
+                  merged.getMergedResidualViolations()));
+        }
+      }
+
+      // 2. Joint export deny across ALL advertising peers (complete, assume = empty).
+      List<Option> allExports = new ArrayList<>();
+      for (String p : peers) {
+        Option opt =
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+                p, device, "out", vrf, prefix, ImmutableList.of(), goal, ctx);
+        if (opt != null) {
+          allExports.add(opt);
+        }
+      }
+      if (allExports.size() == peers.size()) {
+        ReactiveMessenger.MergeResult merged = ReactiveMessenger.mergeOptions(allExports);
+        if (merged.isCompatible()) {
+          ctx.recordOption(
+              outOptions,
+              new Option(
+                  ctx.nextTrialId("deny_all_out"),
+                  merged.getMergedAssumes(),
+                  ImmutableList.of(goal),
+                  merged.getMergedEdits(),
+                  merged.getMergedReadObjects(),
+                  merged.getMergedWrittenObjects(),
+                  merged.getMergedResidualViolations()));
+        }
+      }
+
+      // 3. Single-peer deny options carrying explicit absence assumptions on every other peer.
+      for (String p : peers) {
+        Set<SymbolicConstraint> otherAbsent = new LinkedHashSet<>();
+        for (String other : peers) {
+          if (!other.equals(p)) {
+            otherAbsent.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(
+                        vrf, other, PrefixTarget.of(prefix), RouteField.PRESENT),
+                    ConstraintOp.EQ,
+                    ConstraintValue.ofBool(false)));
+          }
+        }
+        Option inOpt =
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+                device, p, "in", vrf, prefix, otherAbsent, goal, ctx);
+        if (inOpt != null) {
+          ctx.recordOption(outOptions, inOpt);
+        }
+        Option outOpt =
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+                p, device, "out", vrf, prefix, otherAbsent, goal, ctx);
+        if (outOpt != null) {
+          ctx.recordOption(outOptions, outOpt);
+        }
+      }
+    }
+
+    // 4. Upstream blocking REQUESTs (carrying absence assumptions on any other advertising peers).
+    for (String peer : peers) {
       if (ctx.hasIntactReachabilityOn(peer, vrf, prefix)) {
         continue;
       }
@@ -368,6 +470,16 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
         for (Option subOpt : subReply.getOptions()) {
           Set<SymbolicConstraint> assumes = new LinkedHashSet<>(subOpt.getAssume());
           assumes.add(peerBlock);
+          for (String other : peers) {
+            if (!other.equals(peer)) {
+              assumes.add(
+                  new SymbolicConstraint(
+                      ObservationPoint.bestRoute(
+                          vrf, other, PrefixTarget.of(prefix), RouteField.PRESENT),
+                      ConstraintOp.EQ,
+                      ConstraintValue.ofBool(false)));
+            }
+          }
           ctx.recordOption(
               outOptions,
               new Option(
@@ -434,10 +546,33 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
           goal,
           ctx,
           outOptions);
-      for (String bp : bypassPeers) {
-        proposeDenyPeerPrefix(device, bp, "in", vrf, prefix, goal, ctx, outOptions);
-        proposeDenyPeerPrefix(bp, device, "out", vrf, prefix, goal, ctx, outOptions);
+      // Block all bypass peers (combined when > 1 bypass peer exists).
+      List<Option> inDenies = new ArrayList<>();
+      List<Option> outDenies = new ArrayList<>();
+      Set<SymbolicConstraint> wpAssumes = new LinkedHashSet<>();
+      for (String wp : wpPeers) {
+        wpAssumes.add(
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, wp, PrefixTarget.of(prefix), RouteField.PRESENT),
+                ConstraintOp.EQ,
+                ConstraintValue.ofBool(true)));
       }
+      for (String bp : bypassPeers) {
+        Option inOpt =
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+                device, bp, "in", vrf, prefix, wpAssumes, goal, ctx);
+        if (inOpt != null) {
+          inDenies.add(inOpt);
+        }
+        Option outOpt =
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+                bp, device, "out", vrf, prefix, wpAssumes, goal, ctx);
+        if (outOpt != null) {
+          outDenies.add(outOpt);
+        }
+      }
+      recordCombinedDenies(inDenies, bypassPeers.size(), goal, ctx, outOptions, "wp_deny_in");
+      recordCombinedDenies(outDenies, bypassPeers.size(), goal, ctx, outOptions, "wp_deny_out");
     }
 
     if (wpPeers.isEmpty()) {
@@ -481,7 +616,12 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
             goal,
             ctx,
             outOptions);
-        proposeDenyPeerPrefix(device, peer, "in", vrf, prefix, goal, ctx, outOptions);
+        Option deny =
+            PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+                device, peer, "in", vrf, prefix, ImmutableList.of(), goal, ctx);
+        if (deny != null) {
+          ctx.recordOption(outOptions, deny);
+        }
       }
       return;
     }
@@ -524,11 +664,31 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
           op == ConstraintOp.NOT_CONTAINS
               ? ImmutableSet.of(goal.getRhs().getStringValue())
               : goal.getRhs().getStringSet();
+      List<String> activeBad = new ArrayList<>();
       for (String bad : forbidden) {
         if (imported.containsKey(bad)) {
-          proposeDenyPeerPrefix(device, bad, "in", vrf, prefix, goal, ctx, outOptions);
-          proposeDenyPeerPrefix(bad, device, "out", vrf, prefix, goal, ctx, outOptions);
+          activeBad.add(bad);
         }
+      }
+      if (!activeBad.isEmpty()) {
+        List<Option> inDenies = new ArrayList<>();
+        List<Option> outDenies = new ArrayList<>();
+        for (String bad : activeBad) {
+          Option inOpt =
+              PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+                  device, bad, "in", vrf, prefix, ImmutableList.of(), goal, ctx);
+          if (inOpt != null) {
+            inDenies.add(inOpt);
+          }
+          Option outOpt =
+              PolicyObjectRepairHelper.buildDenyPeerPrefixOption(
+                  bad, device, "out", vrf, prefix, ImmutableList.of(), goal, ctx);
+          if (outOpt != null) {
+            outDenies.add(outOpt);
+          }
+        }
+        recordCombinedDenies(inDenies, activeBad.size(), goal, ctx, outOptions, "nh_deny_in");
+        recordCombinedDenies(outDenies, activeBad.size(), goal, ctx, outOptions, "nh_deny_out");
       }
     } else if (op == ConstraintOp.EQ
         || op == ConstraintOp.CONTAINS_ALL
@@ -584,16 +744,16 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       StandardCommunity comm = requireNonNull(goal.getRhs().getCommunityValue(), "community");
       String attr = goal.getOp() == ConstraintOp.CONTAINS ? "addCommunity" : "deleteCommunity";
       for (String peer : imported.keySet()) {
-        proposeSetPeerAttribute(
+        PolicyObjectRepairHelper.proposeSetPeerAttribute(
             peer, device, "out", vrf, prefix, attr, comm.toString(), goal, ctx, outOptions);
-        proposeSetPeerAttribute(
+        PolicyObjectRepairHelper.proposeSetPeerAttribute(
             device, peer, "in", vrf, prefix, attr, comm.toString(), goal, ctx, outOptions);
       }
     } else if (field == RouteField.LOCAL_PREF
         && goal.getRhs().getKind() == ConstraintValue.Kind.LONG) {
       long targetLp = resolveTargetLong(goal.getOp(), goal.getRhs().getLongValue(), 10L);
       for (String peer : imported.keySet()) {
-        proposeSetPeerAttribute(
+        PolicyObjectRepairHelper.proposeSetPeerAttribute(
             device,
             peer,
             "in",
@@ -608,7 +768,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     } else if (field == RouteField.MED && goal.getRhs().getKind() == ConstraintValue.Kind.LONG) {
       long targetMed = resolveTargetLong(goal.getOp(), goal.getRhs().getLongValue(), 1L);
       for (String peer : imported.keySet()) {
-        proposeSetPeerAttribute(
+        PolicyObjectRepairHelper.proposeSetPeerAttribute(
             peer,
             device,
             "out",
@@ -639,10 +799,6 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     }
   }
 
-  /**
-   * Solves BGP preference knobs with pure-Java minimum-change family enumeration and synthesizes
-   * minimal sufficient symbolic {@code A_R} assumptions using {@code RelativeFieldRef}.
-   */
   private void proposeBgpPreferenceOptions(
       String device,
       String vrf,
@@ -666,16 +822,18 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       Bgpv4Route r = imported.get(peer);
       ClauseTrace expTrace = ctx.getInspector().getExportTrace(peer, device, prefix);
       ClauseTrace impTrace = ctx.getInspector().getImportTrace(device, peer, prefix);
-      ClauseView expCv = resolveMatchedClause(peer, expTrace, ctx);
+      ClauseView expCv = PolicyObjectRepairHelper.resolveMatchedClause(peer, expTrace, ctx);
       int curPrepend = expCv == null ? 0 : expCv.prependAsns.size();
-      boolean tunablePrepend = expCv != null;
-      boolean tunableLp =
-          impTrace != null && impTrace.policyName != null && impTrace.matchedSeq != null;
+      boolean isIbgp = isIbgpSession(peer, device, ctx);
+      // Prepending peerAsn on an iBGP session introduces receiver's own ASN (AS-loop drop),
+      // so iBGP peers can only clear an existing prepend (curPrepend > 0 -> 0).
+      boolean tunablePrepend = !isIbgp || curPrepend > 0;
+      boolean tunableLp = true;
 
       exportTraces.put(peer, expTrace);
       importTraces.put(peer, impTrace);
       basePrepends.put(peer, curPrepend);
-      peerIsIbgp.put(peer, r.getProtocol() == RoutingProtocol.IBGP);
+      peerIsIbgp.put(peer, isIbgp);
 
       candidates.add(
           new PathCandidate(
@@ -708,64 +866,62 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       for (Map.Entry<String, Integer> e : sol.getPrependCounts().entrySet()) {
         String peer = e.getKey();
         int newPrep = e.getValue();
-        ClauseTrace expTrace = exportTraces.get(peer);
-        Long peerAsn = ctx.getInspector().getDeviceAsn(peer);
-        if (expTrace == null
-            || expTrace.policyName == null
-            || expTrace.matchedSeq == null
-            || peerAsn == null) {
+        boolean isIbgp = Boolean.TRUE.equals(peerIsIbgp.get(peer));
+        // Never prepend peer's own ASN on an iBGP session (receiver AS-loop rejection).
+        if (isIbgp && newPrep > 0) {
           valid = false;
           break;
         }
-        edits.add(
-            new StarLoomEdit(
-                StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
+        Long peerAsn = ctx.getInspector().getDeviceAsn(peer);
+        if (peerAsn == null) {
+          valid = false;
+          break;
+        }
+        ClauseTrace expTrace = exportTraces.get(peer);
+        List<StarLoomEdit> attrEdits =
+            PolicyObjectRepairHelper.buildSetAttributeEdits(
                 peer,
-                expTrace.policyName,
-                ImmutableMap.of(
-                    "seq",
-                    Integer.toString(expTrace.matchedSeq),
-                    "attribute",
-                    "asPathPrepend",
-                    "value",
-                    repeatAsn(peerAsn, newPrep)),
-                "set as-path prepend="
-                    + newPrep
-                    + " on "
-                    + peer
-                    + ":"
-                    + expTrace.policyName
-                    + " seq "
-                    + expTrace.matchedSeq));
-        String rmObj = ReactiveContext.objectId(peer, "route_map", expTrace.policyName);
-        readObjs.add(rmObj);
-        writtenObjs.add(rmObj);
+                device,
+                "out",
+                vrf,
+                prefix,
+                "asPathPrepend",
+                repeatAsn(peerAsn, newPrep),
+                expTrace,
+                ctx,
+                readObjs,
+                writtenObjs);
+        if (attrEdits.isEmpty()) {
+          valid = false;
+          break;
+        }
+        edits.addAll(attrEdits);
       }
 
-      for (Map.Entry<String, Long> e : sol.getLocalPrefs().entrySet()) {
-        String peer = e.getKey();
-        long newLp = e.getValue();
-        ClauseTrace impTrace = importTraces.get(peer);
-        if (impTrace == null || impTrace.policyName == null || impTrace.matchedSeq == null) {
-          valid = false;
-          break;
+      if (valid) {
+        for (Map.Entry<String, Long> e : sol.getLocalPrefs().entrySet()) {
+          String peer = e.getKey();
+          long newLp = e.getValue();
+          ClauseTrace impTrace = importTraces.get(peer);
+          List<StarLoomEdit> attrEdits =
+              PolicyObjectRepairHelper.buildSetAttributeEdits(
+                  device,
+                  peer,
+                  "in",
+                  vrf,
+                  prefix,
+                  "localPref",
+                  Long.toString(newLp),
+                  impTrace,
+                  ctx,
+                  readObjs,
+                  writtenObjs);
+          if (attrEdits.isEmpty()) {
+            valid = false;
+            break;
+          }
+          edits.addAll(attrEdits);
         }
-        edits.add(
-            new StarLoomEdit(
-                StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
-                device,
-                impTrace.policyName,
-                ImmutableMap.of(
-                    "seq",
-                    Integer.toString(impTrace.matchedSeq),
-                    "attribute",
-                    "localPref",
-                    "value",
-                    Long.toString(newLp)),
-                "set local-pref=" + newLp + " on " + device + ":" + impTrace.policyName));
-        String rmObj = ReactiveContext.objectId(device, "route_map", impTrace.policyName);
-        readObjs.add(rmObj);
-        writtenObjs.add(rmObj);
       }
 
       if (!valid || edits.isEmpty()) {
@@ -783,7 +939,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
               effectivePrepends,
               sol.getLocalPrefs(),
               peerIsIbgp,
-              imported);
+              ctx);
 
       ctx.recordOption(
           outOptions,
@@ -800,7 +956,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
 
   /**
    * Builds minimal, sufficient, parameterized symbolic assumptions ({@code A_R}) reflecting BGP's
-   * actual decision hierarchy (without overfitting to concrete snapshot lengths).
+   * decision hierarchy (AS-path, local-preference, MED, and CONNECTED originator handling).
    */
   private static Set<SymbolicConstraint> buildSymbolicBgpAssumptions(
       String vrf,
@@ -812,7 +968,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       Map<String, Integer> effectivePrepends,
       Map<String, Long> solvedLocalPrefs,
       Map<String, Boolean> peerIsIbgp,
-      Map<String, Bgpv4Route> imported) {
+      ReactiveContext ctx) {
     Set<SymbolicConstraint> assumes = new LinkedHashSet<>();
     PrefixTarget pt = PrefixTarget.of(prefix);
     List<String> sortedTargets = new ArrayList<>(targetPeers);
@@ -820,6 +976,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     String anchor = sortedTargets.get(0);
     int anchorPrep = effectivePrepends.getOrDefault(anchor, 0);
     int anchorWireHop = Boolean.TRUE.equals(peerIsIbgp.get(anchor)) ? 0 : 1;
+    boolean anchorIsBgp = isBgpMainRibBest(anchor, vrf, prefix, ctx);
 
     for (String t : sortedTargets) {
       assumes.add(
@@ -827,6 +984,14 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
               ObservationPoint.bestRoute(vrf, t, pt, RouteField.PRESENT),
               ConstraintOp.EQ,
               ConstraintValue.ofBool(true)));
+      if (!isBgpMainRibBest(t, vrf, prefix, ctx)) {
+        // Originating router's installed main-RIB best route is CONNECTED (no BGP AS_PATH_LEN).
+        assumes.add(
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, t, pt, RouteField.PROTOCOL),
+                ConstraintOp.EQ,
+                ConstraintValue.ofProtocol(RoutingProtocol.CONNECTED)));
+      }
     }
 
     if (goalKind == NumericGoalKind.EQUALIZE_BGP_AS_PATH) {
@@ -834,63 +999,104 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
         String t = sortedTargets.get(i);
         int tPrep = effectivePrepends.getOrDefault(t, 0);
         int tWireHop = Boolean.TRUE.equals(peerIsIbgp.get(t)) ? 0 : 1;
-        // t.asPathLen + tPrep + tWireHop == anchor.asPathLen + anchorPrep + anchorWireHop
+        boolean tIsBgp = isBgpMainRibBest(t, vrf, prefix, ctx);
         long offset = (long) (anchorPrep + anchorWireHop) - (long) (tPrep + tWireHop);
-        assumes.add(
-            new SymbolicConstraint(
-                ObservationPoint.bestRoute(vrf, t, pt, RouteField.AS_PATH_LEN),
-                ConstraintOp.EQ,
-                ConstraintValue.relativeRef(
-                    ObservationPoint.bestRoute(vrf, anchor, pt, RouteField.AS_PATH_LEN), offset)));
-        // If both peers are iBGP, equal localPref is also required for ECMP tie.
-        if (Boolean.TRUE.equals(peerIsIbgp.get(t)) && Boolean.TRUE.equals(peerIsIbgp.get(anchor))) {
+        if (tIsBgp && anchorIsBgp) {
           assumes.add(
               new SymbolicConstraint(
-                  ObservationPoint.bestRoute(vrf, t, pt, RouteField.LOCAL_PREF),
+                  ObservationPoint.bestRoute(vrf, t, pt, RouteField.AS_PATH_LEN),
                   ConstraintOp.EQ,
                   ConstraintValue.relativeRef(
-                      ObservationPoint.bestRoute(vrf, anchor, pt, RouteField.LOCAL_PREF), 0L)));
+                      ObservationPoint.bestRoute(vrf, anchor, pt, RouteField.AS_PATH_LEN),
+                      offset)));
+          // Equal MED is required whenever Batfish compares MED across multipath candidates.
+          assumes.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, t, pt, RouteField.MED),
+                  ConstraintOp.EQ,
+                  ConstraintValue.relativeRef(
+                      ObservationPoint.bestRoute(vrf, anchor, pt, RouteField.MED), 0L)));
+          if (Boolean.TRUE.equals(peerIsIbgp.get(t))
+              && Boolean.TRUE.equals(peerIsIbgp.get(anchor))) {
+            assumes.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(vrf, t, pt, RouteField.LOCAL_PREF),
+                    ConstraintOp.EQ,
+                    ConstraintValue.relativeRef(
+                        ObservationPoint.bestRoute(vrf, anchor, pt, RouteField.LOCAL_PREF), 0L)));
+          }
+        } else if (tIsBgp) {
+          // Anchor is a CONNECTED originator (unprepended AS-path length 0).
+          assumes.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, t, pt, RouteField.AS_PATH_LEN),
+                  ConstraintOp.EQ,
+                  ConstraintValue.ofLong(Math.max(0L, offset))));
+        } else if (anchorIsBgp) {
+          assumes.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, anchor, pt, RouteField.AS_PATH_LEN),
+                  ConstraintOp.EQ,
+                  ConstraintValue.ofLong(Math.max(0L, -offset))));
         }
       }
-      // Non-target peers must have strictly longer effective AS-path length.
       for (String other : allPeers) {
-        if (targetPeers.contains(other)) {
+        if (targetPeers.contains(other) || !isBgpMainRibBest(other, vrf, prefix, ctx)) {
           continue;
         }
         int oPrep = effectivePrepends.getOrDefault(other, 0);
         int oWireHop = Boolean.TRUE.equals(peerIsIbgp.get(other)) ? 0 : 1;
         long offset = (long) (anchorPrep + anchorWireHop) - (long) (oPrep + oWireHop);
-        assumes.add(
-            new SymbolicConstraint(
-                ObservationPoint.bestRoute(vrf, other, pt, RouteField.AS_PATH_LEN),
-                ConstraintOp.GT,
-                ConstraintValue.relativeRef(
-                    ObservationPoint.bestRoute(vrf, anchor, pt, RouteField.AS_PATH_LEN), offset)));
+        if (anchorIsBgp) {
+          assumes.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, other, pt, RouteField.AS_PATH_LEN),
+                  ConstraintOp.GT,
+                  ConstraintValue.relativeRef(
+                      ObservationPoint.bestRoute(vrf, anchor, pt, RouteField.AS_PATH_LEN),
+                      offset)));
+        } else {
+          assumes.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, other, pt, RouteField.AS_PATH_LEN),
+                  ConstraintOp.GT,
+                  ConstraintValue.ofLong(Math.max(0L, offset))));
+        }
       }
     } else if (goalKind == NumericGoalKind.PREFER_BGP_AS_PATH) {
       for (String t : sortedTargets) {
         int tPrep = effectivePrepends.getOrDefault(t, 0);
         int tWireHop = Boolean.TRUE.equals(peerIsIbgp.get(t)) ? 0 : 1;
+        boolean tIsBgp = isBgpMainRibBest(t, vrf, prefix, ctx);
         for (String other : allPeers) {
-          if (targetPeers.contains(other)) {
+          if (targetPeers.contains(other) || !isBgpMainRibBest(other, vrf, prefix, ctx)) {
             continue;
           }
           int oPrep = effectivePrepends.getOrDefault(other, 0);
           int oWireHop = Boolean.TRUE.equals(peerIsIbgp.get(other)) ? 0 : 1;
-          // t.asPathLen + tPrep + tWireHop < other.asPathLen + oPrep + oWireHop
           long offset = (long) (oPrep + oWireHop) - (long) (tPrep + tWireHop);
-          assumes.add(
-              new SymbolicConstraint(
-                  ObservationPoint.bestRoute(vrf, t, pt, RouteField.AS_PATH_LEN),
-                  ConstraintOp.LT,
-                  ConstraintValue.relativeRef(
-                      ObservationPoint.bestRoute(vrf, other, pt, RouteField.AS_PATH_LEN), offset)));
+          if (tIsBgp) {
+            assumes.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(vrf, t, pt, RouteField.AS_PATH_LEN),
+                    ConstraintOp.LT,
+                    ConstraintValue.relativeRef(
+                        ObservationPoint.bestRoute(vrf, other, pt, RouteField.AS_PATH_LEN),
+                        offset)));
+          } else {
+            assumes.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(vrf, other, pt, RouteField.AS_PATH_LEN),
+                    ConstraintOp.GT,
+                    ConstraintValue.ofLong(Math.max(0L, -offset))));
+          }
         }
       }
     } else if (goalKind == NumericGoalKind.PREFER_BGP_LOCAL_PREF) {
-      // LocalPref overrides AS-path length: only require iBGP non-target LP strictly below solved.
       for (String other : allPeers) {
-        if (targetPeers.contains(other) || !Boolean.TRUE.equals(peerIsIbgp.get(other))) {
+        if (targetPeers.contains(other)
+            || !Boolean.TRUE.equals(peerIsIbgp.get(other))
+            || !isBgpMainRibBest(other, vrf, prefix, ctx)) {
           continue;
         }
         if (solvedLocalPrefs.containsKey(other)) {
@@ -907,6 +1113,9 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       }
     } else if (goalKind == NumericGoalKind.EXACT_BGP_AS_PATH && exactVal != null) {
       for (String t : sortedTargets) {
+        if (!isBgpMainRibBest(t, vrf, prefix, ctx)) {
+          continue; // Already recorded PRESENT==true & PROTOCOL==CONNECTED above.
+        }
         int tPrep = effectivePrepends.getOrDefault(t, 0);
         int tWireHop = Boolean.TRUE.equals(peerIsIbgp.get(t)) ? 0 : 1;
         long neededUpstream = Math.max(0L, exactVal - tPrep - tWireHop);
@@ -918,673 +1127,109 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       }
     }
 
-    // Preserve any matched community dependency if the imported route carries standard communities
-    // needed by downstream matching clauses (kept minimal; only present peers included).
-    for (String t : sortedTargets) {
-      Bgpv4Route r = imported.get(t);
-      if (r != null && r.getProtocol() == RoutingProtocol.IBGP) {
-        // Explicit iBGP flag confirms tie-break rules applied.
-        assumes.add(
-            new SymbolicConstraint(
-                ObservationPoint.bestRoute(vrf, t, pt, RouteField.PRESENT),
-                ConstraintOp.EQ,
-                ConstraintValue.ofBool(true)));
-      }
-    }
     return assumes;
   }
 
-  private void proposeUnblockPolicyEdits(
-      String owner,
-      String peer,
-      String direction,
-      ClauseTrace trace,
-      Prefix prefix,
-      SymbolicConstraint peerAssume,
+  private static void recordCombinedDenies(
+      List<Option> denies,
+      int expectedCount,
       SymbolicConstraint goal,
       ReactiveContext ctx,
-      Map<String, Option> outOptions) {
-    if (trace.policyName == null) {
+      Map<String, Option> outOptions,
+      String prefix) {
+    if (denies.size() != expectedCount || denies.isEmpty()) {
       return;
     }
-    Configuration ownerCfg = ctx.getSnapshot().getConfigurations().get(owner);
-    if (ownerCfg == null) {
+    if (denies.size() == 1) {
+      ctx.recordOption(outOptions, denies.get(0));
       return;
     }
-    String rmName = trace.policyName;
-    RoutingPolicy policy = ownerCfg.getRoutingPolicies().get(rmName);
-    if (policy == null) {
-      return;
+    ReactiveMessenger.MergeResult merged = ReactiveMessenger.mergeOptions(denies);
+    if (merged.isCompatible()) {
+      ctx.recordOption(
+          outOptions,
+          new Option(
+              ctx.nextTrialId(prefix),
+              merged.getMergedAssumes(),
+              ImmutableList.of(goal),
+              merged.getMergedEdits(),
+              merged.getMergedReadObjects(),
+              merged.getMergedWrittenObjects(),
+              merged.getMergedResidualViolations()));
     }
-    List<ClauseView> clauses = PolicyEditApplier.extractClauses(policy);
-    String rmObj = ReactiveContext.objectId(owner, "route_map", rmName);
+  }
 
-    if ("deny".equals(trace.matchedAction) && trace.matchedSeq != null) {
-      int denySeq = trace.matchedSeq;
-      boolean protectsIsolation =
-          isDenyClauseProtectingIsolation(owner, rmName, denySeq, peer, direction, ctx);
-      if (!protectsIsolation) {
-        StarLoomEdit del =
-            new StarLoomEdit(
-                StarLoomEdit.Kind.DELETE_RM_CLAUSE,
-                owner,
-                rmName,
-                ImmutableMap.of("seq", Integer.toString(denySeq)),
-                "delete blocking deny clause " + denySeq + " in " + owner + ":" + rmName);
-        ctx.recordOption(
-            outOptions,
-            new Option(
-                ctx.nextTrialId("del_deny"),
-                ImmutableList.of(peerAssume),
-                ImmutableList.of(goal),
-                ImmutableList.of(del),
-                ImmutableList.of(rmObj),
-                ImmutableList.of(rmObj),
-                ImmutableList.of()));
+  private static boolean isIbgpSession(String peerA, String peerB, ReactiveContext ctx) {
+    Long asnA = ctx.getInspector().getDeviceAsn(peerA);
+    Long asnB = ctx.getInspector().getDeviceAsn(peerB);
+    return asnA != null && asnA.equals(asnB);
+  }
 
-        StarLoomEdit flip =
-            new StarLoomEdit(
-                StarLoomEdit.Kind.FLIP_RM_CLAUSE,
-                owner,
-                rmName,
-                ImmutableMap.of("seq", Integer.toString(denySeq)),
-                "flip deny clause " + denySeq + " to permit in " + owner + ":" + rmName);
-        ctx.recordOption(
-            outOptions,
-            new Option(
-                ctx.nextTrialId("flip_deny"),
-                ImmutableList.of(peerAssume),
-                ImmutableList.of(goal),
-                ImmutableList.of(flip),
-                ImmutableList.of(rmObj),
-                ImmutableList.of(rmObj),
-                ImmutableList.of()));
-      }
+  private static boolean isBgpMainRibBest(
+      String device, String vrf, Prefix prefix, ReactiveContext ctx) {
+    return ctx.getEvaluator()
+            .evaluate(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(
+                        vrf, device, PrefixTarget.of(prefix), RouteField.PROTOCOL),
+                    ConstraintOp.EQ,
+                    ConstraintValue.ofProtocol(RoutingProtocol.BGP)))
+        || ctx.getEvaluator()
+            .evaluate(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(
+                        vrf, device, PrefixTarget.of(prefix), RouteField.PROTOCOL),
+                    ConstraintOp.EQ,
+                    ConstraintValue.ofProtocol(RoutingProtocol.IBGP)));
+  }
 
-      int beforeSeq = Math.max(1, denySeq - 5);
-      if (!hasClauseSeq(clauses, beforeSeq)) {
-        String newPl =
-            ReactiveContext.uniquePrefixListName(
-                ownerCfg, "SL_PERMIT_" + ReactiveContext.sanitize(prefix.toString()));
-        StarLoomEdit createPl =
-            new StarLoomEdit(
-                StarLoomEdit.Kind.CREATE_PREFIX_LIST,
-                owner,
-                newPl,
-                ImmutableMap.of("action", "PERMIT", "prefixes", prefix.toString()),
-                "create permit prefix-list " + newPl + " for " + prefix);
-        StarLoomEdit addPermit =
-            new StarLoomEdit(
-                StarLoomEdit.Kind.ADD_RM_CLAUSE,
-                owner,
-                rmName,
-                ImmutableMap.of(
-                    "seq",
-                    Integer.toString(beforeSeq),
-                    "action",
-                    "PERMIT",
-                    "matchPrefixLists",
-                    newPl),
-                "insert permit clause " + beforeSeq + " for " + prefix + " in " + rmName);
-        ctx.recordOption(
-            outOptions,
-            new Option(
-                ctx.nextTrialId("insert_permit"),
-                ImmutableList.of(peerAssume),
-                ImmutableList.of(goal),
-                ImmutableList.of(createPl, addPermit),
-                ImmutableList.of(rmObj),
-                ImmutableList.of(rmObj, ReactiveContext.objectId(owner, "prefix_list", newPl)),
-                ImmutableList.of()));
-      }
-      return;
+  private static boolean isIpReachableByLpm(String device, String vrf, Ip ip, ReactiveContext ctx) {
+    SortedMap<String, GenericRib<AnnotatedRoute<AbstractRoute>>> vrfRibs =
+        ctx.getSnapshot().getDataPlane().getRibs().get(device);
+    if (vrfRibs == null) {
+      return false;
     }
+    GenericRib<AnnotatedRoute<AbstractRoute>> rib = vrfRibs.get(vrf);
+    if (rib == null) {
+      return false;
+    }
+    return !rib.longestPrefixMatch(ip).isEmpty();
+  }
 
-    // Implicit deny: check shared-object conflict before in-place prefix-list mutation.
-    for (CheckedPrefixList cpl : trace.checkedPrefixLists) {
-      if (cpl.matched) {
-        continue;
+  private static Prefix findCoveringUnderlayPrefix(
+      Ip ip, String peer, String vrf, ReactiveContext ctx) {
+    Prefix best = null;
+    // 1. Prefer the longest covering route in peer's VRF RIB.
+    SortedMap<String, GenericRib<AnnotatedRoute<AbstractRoute>>> peerRibs =
+        ctx.getSnapshot().getDataPlane().getRibs().get(peer);
+    if (peerRibs != null && peerRibs.containsKey(vrf)) {
+      for (AbstractRoute r : peerRibs.get(vrf).getRoutes()) {
+        Prefix net = r.getNetwork();
+        if (net.containsIp(ip)
+            && (best == null || net.getPrefixLength() > best.getPrefixLength())) {
+          best = net;
+        }
       }
-      ClauseView cv = findClause(clauses, cpl.seq);
-      if (cv == null || cv.action != LineAction.PERMIT) {
-        continue;
-      }
-      String plName = cpl.name;
-      String plObj = ReactiveContext.objectId(owner, "prefix_list", plName);
-      SharedObjectVerdict verdict = checkPrefixListEditability(owner, plName, prefix, true, ctx);
-
-      if (verdict.isEditableInPlace()) {
-        StarLoomEdit addEntry =
-            new StarLoomEdit(
-                StarLoomEdit.Kind.ADD_PREFIX_LIST_ENTRY,
-                owner,
-                plName,
-                ImmutableMap.of("action", "PERMIT", "prefix", prefix.toString()),
-                "add " + prefix + " to prefix-list " + owner + ":" + plName);
-        ctx.recordOption(
-            outOptions,
-            new Option(
-                ctx.nextTrialId("extend_pl"),
-                ImmutableList.of(peerAssume),
-                ImmutableList.of(goal),
-                ImmutableList.of(addEntry),
-                ImmutableList.of(rmObj, plObj),
-                ImmutableList.of(plObj),
-                ImmutableList.of()));
-      }
-
-      RouteFilterList currentPl = ownerCfg.getRouteFilterLists().get(plName);
-      for (Map.Entry<String, RouteFilterList> e : ownerCfg.getRouteFilterLists().entrySet()) {
-        String candPlName = e.getKey();
-        if (candPlName.equals(plName) || candPlName.startsWith("~")) {
+    }
+    if (best != null) {
+      return best;
+    }
+    // 2. Fallback to any active interface address containing ip in the network.
+    for (Configuration cfg : ctx.getSnapshot().getConfigurations().values()) {
+      for (Interface iface : cfg.getAllInterfaces(vrf).values()) {
+        if (!iface.getActive()) {
           continue;
         }
-        RouteFilterList candPl = e.getValue();
-        if (candPl.permits(prefix)
-            && preservesClauseProtectedPrefixes(owner, rmName, cpl.seq, currentPl, candPl, ctx)) {
-          StarLoomEdit rebind =
-              new StarLoomEdit(
-                  StarLoomEdit.Kind.REBIND_RM_OBJECT,
-                  owner,
-                  rmName,
-                  ImmutableMap.of(
-                      "seq",
-                      Integer.toString(cpl.seq),
-                      "objectType",
-                      "prefix_list",
-                      "oldObject",
-                      plName,
-                      "newObject",
-                      candPlName),
-                  "rebind " + owner + ":" + rmName + " seq " + cpl.seq + " -> " + candPlName);
-          ctx.recordOption(
-              outOptions,
-              new Option(
-                  ctx.nextTrialId("rebind_pl"),
-                  ImmutableList.of(peerAssume),
-                  ImmutableList.of(goal),
-                  ImmutableList.of(rebind),
-                  ImmutableList.of(
-                      rmObj, plObj, ReactiveContext.objectId(owner, "prefix_list", candPlName)),
-                  ImmutableList.of(rmObj),
-                  ImmutableList.of()));
-        }
-      }
-
-      // Dedicated orthogonal split: Phase 1 CREATE_PREFIX_LIST + Phase 3 REBIND_RM_OBJECT.
-      Set<String> splitPrefixes = new TreeSet<>();
-      splitPrefixes.add(prefix.toString());
-      if (currentPl != null) {
-        for (Prefix p : ctx.getInspector().getPrefixesForConfig(owner + ":prefix_list:" + plName)) {
-          if (currentPl.permits(p)) {
-            splitPrefixes.add(p.toString());
-          }
-        }
-      }
-      String newPlName = ReactiveContext.uniquePrefixListName(ownerCfg, plName + "_SPLIT");
-      StarLoomEdit createSplit =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.CREATE_PREFIX_LIST,
-              owner,
-              newPlName,
-              ImmutableMap.of("action", "PERMIT", "prefixes", String.join(",", splitPrefixes)),
-              "create split prefix-list " + newPlName);
-      StarLoomEdit rebindSplit =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.REBIND_RM_OBJECT,
-              owner,
-              rmName,
-              ImmutableMap.of(
-                  "seq",
-                  Integer.toString(cpl.seq),
-                  "objectType",
-                  "prefix_list",
-                  "oldObject",
-                  plName,
-                  "newObject",
-                  newPlName),
-              "rebind " + owner + ":" + rmName + " seq " + cpl.seq + " -> " + newPlName);
-      ctx.recordOption(
-          outOptions,
-          new Option(
-              ctx.nextTrialId("split_pl"),
-              ImmutableList.of(peerAssume),
-              ImmutableList.of(goal),
-              ImmutableList.of(createSplit, rebindSplit),
-              ImmutableList.of(rmObj, plObj),
-              ImmutableList.of(rmObj, ReactiveContext.objectId(owner, "prefix_list", newPlName)),
-              ImmutableList.of()));
-    }
-
-    int nextSeq = clauses.isEmpty() ? 10 : clauses.get(clauses.size() - 1).seq + 10;
-    String newPl =
-        ReactiveContext.uniquePrefixListName(
-            ownerCfg, "SL_ADD_" + ReactiveContext.sanitize(prefix.toString()));
-    StarLoomEdit createPl =
-        new StarLoomEdit(
-            StarLoomEdit.Kind.CREATE_PREFIX_LIST,
-            owner,
-            newPl,
-            ImmutableMap.of("action", "PERMIT", "prefixes", prefix.toString()),
-            "create prefix-list " + newPl + " for " + prefix);
-    StarLoomEdit addClause =
-        new StarLoomEdit(
-            StarLoomEdit.Kind.ADD_RM_CLAUSE,
-            owner,
-            rmName,
-            ImmutableMap.of(
-                "seq", Integer.toString(nextSeq), "action", "PERMIT", "matchPrefixLists", newPl),
-            "append permit clause " + nextSeq + " to " + owner + ":" + rmName);
-    ctx.recordOption(
-        outOptions,
-        new Option(
-            ctx.nextTrialId("append_permit"),
-            ImmutableList.of(peerAssume),
-            ImmutableList.of(goal),
-            ImmutableList.of(createPl, addClause),
-            ImmutableList.of(rmObj),
-            ImmutableList.of(rmObj, ReactiveContext.objectId(owner, "prefix_list", newPl)),
-            ImmutableList.of()));
-  }
-
-  private void proposeDenyPeerPrefix(
-      String owner,
-      String peer,
-      String direction,
-      String vrf,
-      Prefix prefix,
-      SymbolicConstraint goal,
-      ReactiveContext ctx,
-      Map<String, Option> outOptions) {
-    Configuration ownerCfg = ctx.getSnapshot().getConfigurations().get(owner);
-    if (ownerCfg == null) {
-      return;
-    }
-    BgpActivePeerConfig peerCfg = ctx.getInspector().getPeerConfig(owner, peer);
-    if (peerCfg == null || peerCfg.getIpv4UnicastAddressFamily() == null) {
-      return;
-    }
-    String rawPolicy =
-        "out".equals(direction)
-            ? peerCfg.getIpv4UnicastAddressFamily().getExportPolicy()
-            : peerCfg.getIpv4UnicastAddressFamily().getImportPolicy();
-    String rmName =
-        "out".equals(direction)
-            ? PolicyEditApplier.extractSourceExportRouteMap(ownerCfg, rawPolicy)
-            : rawPolicy;
-
-    String denyPl =
-        ReactiveContext.uniquePrefixListName(
-            ownerCfg, "SL_DENY_" + ReactiveContext.sanitize(prefix.toString()));
-    StarLoomEdit createDenyPl =
-        new StarLoomEdit(
-            StarLoomEdit.Kind.CREATE_PREFIX_LIST,
-            owner,
-            denyPl,
-            ImmutableMap.of("action", "PERMIT", "prefixes", prefix.toString()),
-            "create match prefix-list " + denyPl + " for denying " + prefix);
-
-    if (rmName != null && ownerCfg.getRoutingPolicies().containsKey(rmName)) {
-      List<ClauseView> clauses =
-          PolicyEditApplier.extractClauses(ownerCfg.getRoutingPolicies().get(rmName));
-      int firstSeq = clauses.isEmpty() ? 10 : clauses.get(0).seq;
-      int denySeq = firstSeq > 1 ? Math.max(1, firstSeq - 5) : 1;
-      if (!hasClauseSeq(clauses, denySeq)) {
-        StarLoomEdit addDeny =
-            new StarLoomEdit(
-                StarLoomEdit.Kind.ADD_RM_CLAUSE,
-                owner,
-                rmName,
-                ImmutableMap.of(
-                    "seq", Integer.toString(denySeq), "action", "DENY", "matchPrefixLists", denyPl),
-                "insert deny clause " + denySeq + " for " + prefix + " in " + owner + ":" + rmName);
-        String rmObj = ReactiveContext.objectId(owner, "route_map", rmName);
-        ctx.recordOption(
-            outOptions,
-            new Option(
-                ctx.nextTrialId("deny_rm"),
-                ImmutableList.of(),
-                ImmutableList.of(goal),
-                ImmutableList.of(createDenyPl, addDeny),
-                ImmutableList.of(rmObj),
-                ImmutableList.of(rmObj, ReactiveContext.objectId(owner, "prefix_list", denyPl)),
-                ImmutableList.of()));
-      }
-    } else {
-      String newRm =
-          ReactiveContext.uniqueRouteMapName(
-              ownerCfg, "SL_FILTER_" + peer.toUpperCase(Locale.ROOT) + "_" + direction);
-      StarLoomEdit createRm =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.CREATE_ROUTE_MAP,
-              owner,
-              newRm,
-              ImmutableMap.of(),
-              "create filter route-map " + newRm + " on " + owner);
-      StarLoomEdit attach =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.ATTACH_PEER_POLICY,
-              owner,
-              newRm,
-              ImmutableMap.of(
-                  "vrf", vrf, "peerDevice", peer, "direction", direction, "routeMap", newRm),
-              "attach " + newRm + " " + direction + " to " + peer + " on " + owner);
-      StarLoomEdit denyClause =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.ADD_RM_CLAUSE,
-              owner,
-              newRm,
-              ImmutableMap.of("seq", "10", "action", "DENY", "matchPrefixLists", denyPl),
-              "deny " + prefix + " in " + newRm);
-      StarLoomEdit permitAll =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.ADD_RM_CLAUSE,
-              owner,
-              newRm,
-              ImmutableMap.of("seq", "20", "action", "PERMIT"),
-              "permit remaining prefixes in " + newRm);
-      String bgpObj = ReactiveContext.objectId(owner, "bgp", vrf);
-      ctx.recordOption(
-          outOptions,
-          new Option(
-              ctx.nextTrialId("create_deny_rm"),
-              ImmutableList.of(),
-              ImmutableList.of(goal),
-              ImmutableList.of(createDenyPl, createRm, attach, denyClause, permitAll),
-              ImmutableList.of(bgpObj),
-              ImmutableList.of(
-                  ReactiveContext.objectId(owner, "prefix_list", denyPl),
-                  ReactiveContext.objectId(owner, "route_map", newRm),
-                  bgpObj),
-              ImmutableList.of()));
-    }
-  }
-
-  private void proposeSetPeerAttribute(
-      String owner,
-      String peer,
-      String direction,
-      String vrf,
-      Prefix prefix,
-      String attribute,
-      String value,
-      SymbolicConstraint goal,
-      ReactiveContext ctx,
-      Map<String, Option> outOptions) {
-    Configuration ownerCfg = ctx.getSnapshot().getConfigurations().get(owner);
-    if (ownerCfg == null) {
-      return;
-    }
-    String sourcePeer = "out".equals(direction) ? owner : peer;
-    SymbolicConstraint presentAssume =
-        new SymbolicConstraint(
-            ObservationPoint.bestRoute(
-                vrf, sourcePeer, PrefixTarget.of(prefix), RouteField.PRESENT),
-            ConstraintOp.EQ,
-            ConstraintValue.ofBool(true));
-
-    ClauseTrace trace =
-        "out".equals(direction)
-            ? ctx.getInspector().getExportTrace(owner, peer, prefix)
-            : ctx.getInspector().getImportTrace(owner, peer, prefix);
-    if (trace != null && trace.policyName != null && trace.matchedSeq != null) {
-      StarLoomEdit setAttr =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
-              owner,
-              trace.policyName,
-              ImmutableMap.of(
-                  "seq",
-                  Integer.toString(trace.matchedSeq),
-                  "attribute",
-                  attribute,
-                  "value",
-                  value),
-              "set " + attribute + "=" + value + " on " + owner + ":" + trace.policyName);
-      String rmObj = ReactiveContext.objectId(owner, "route_map", trace.policyName);
-      ctx.recordOption(
-          outOptions,
-          new Option(
-              ctx.nextTrialId("set_" + attribute),
-              ImmutableList.of(presentAssume),
-              ImmutableList.of(goal),
-              ImmutableList.of(setAttr),
-              ImmutableList.of(rmObj),
-              ImmutableList.of(rmObj),
-              ImmutableList.of()));
-      return;
-    }
-
-    String newPl =
-        ReactiveContext.uniquePrefixListName(
-            ownerCfg, "SL_ATTR_" + ReactiveContext.sanitize(prefix.toString()));
-    String newRm =
-        ReactiveContext.uniqueRouteMapName(
-            ownerCfg, "SL_SET_" + peer.toUpperCase(Locale.ROOT) + "_" + direction);
-    StarLoomEdit createPl =
-        new StarLoomEdit(
-            StarLoomEdit.Kind.CREATE_PREFIX_LIST,
-            owner,
-            newPl,
-            ImmutableMap.of("action", "PERMIT", "prefixes", prefix.toString()),
-            "create prefix-list " + newPl);
-    StarLoomEdit createRm =
-        new StarLoomEdit(
-            StarLoomEdit.Kind.CREATE_ROUTE_MAP,
-            owner,
-            newRm,
-            ImmutableMap.of(),
-            "create route-map " + newRm);
-    StarLoomEdit attach =
-        new StarLoomEdit(
-            StarLoomEdit.Kind.ATTACH_PEER_POLICY,
-            owner,
-            newRm,
-            ImmutableMap.of(
-                "vrf", vrf, "peerDevice", peer, "direction", direction, "routeMap", newRm),
-            "attach " + newRm + " " + direction + " to " + peer);
-    StarLoomEdit clause =
-        new StarLoomEdit(
-            StarLoomEdit.Kind.ADD_RM_CLAUSE,
-            owner,
-            newRm,
-            ImmutableMap.of("seq", "10", "action", "PERMIT", "matchPrefixLists", newPl),
-            "add permit clause 10 in " + newRm);
-    StarLoomEdit setAttr =
-        new StarLoomEdit(
-            StarLoomEdit.Kind.SET_RM_ATTRIBUTE,
-            owner,
-            newRm,
-            ImmutableMap.of("seq", "10", "attribute", attribute, "value", value),
-            "set " + attribute + "=" + value + " in " + newRm);
-    StarLoomEdit permitRest =
-        new StarLoomEdit(
-            StarLoomEdit.Kind.ADD_RM_CLAUSE,
-            owner,
-            newRm,
-            ImmutableMap.of("seq", "20", "action", "PERMIT"),
-            "permit remaining prefixes in " + newRm);
-    String bgpObj = ReactiveContext.objectId(owner, "bgp", vrf);
-    ctx.recordOption(
-        outOptions,
-        new Option(
-            ctx.nextTrialId("create_set_" + attribute),
-            ImmutableList.of(presentAssume),
-            ImmutableList.of(goal),
-            ImmutableList.of(createPl, createRm, attach, clause, setAttr, permitRest),
-            ImmutableList.of(bgpObj),
-            ImmutableList.of(
-                ReactiveContext.objectId(owner, "prefix_list", newPl),
-                ReactiveContext.objectId(owner, "route_map", newRm),
-                bgpObj),
-            ImmutableList.of()));
-  }
-
-  private SharedObjectVerdict checkPrefixListEditability(
-      String owner, String plName, Prefix targetPrefix, boolean desiredMatch, ReactiveContext ctx) {
-    List<BindingRequirement> reqs = new ArrayList<>();
-    reqs.add(new BindingRequirement("repair", targetPrefix, desiredMatch));
-
-    Configuration cfg = ctx.getSnapshot().getConfigurations().get(owner);
-    if (cfg != null) {
-      int referencingPeers = countPeersReferencingPrefixList(cfg, owner, plName, ctx);
-      if (referencingPeers > 1) {
-        for (NetworkIntent intact : ctx.getIntactIntents()) {
-          if (intact.getTarget().contains(targetPrefix)
-              && ("isolation".equals(intact.getCategory())
-                  || "waypointing".equals(intact.getCategory()))) {
-            reqs.add(new BindingRequirement("intact:" + intact.getId(), targetPrefix, false));
-          }
-        }
-      }
-      for (RoutingPolicy pol : cfg.getRoutingPolicies().values()) {
-        if (pol.getName().startsWith("~")) {
-          continue;
-        }
-        for (ClauseView cv : PolicyEditApplier.extractClauses(pol)) {
-          if (cv.prefixLists.contains(plName) && cv.action == LineAction.DENY) {
-            reqs.add(
-                new BindingRequirement(
-                    "deny_binding:" + pol.getName() + ":" + cv.seq, targetPrefix, false));
+        for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
+          Prefix net = addr.getPrefix();
+          if (net.containsIp(ip)
+              && (best == null || net.getPrefixLength() > best.getPrefixLength())) {
+            best = net;
           }
         }
       }
     }
-    return ReactiveAnalysisSupport.checkSharedObjectEditability(reqs);
-  }
-
-  private static int countPeersReferencingPrefixList(
-      Configuration cfg, String owner, String plName, ReactiveContext ctx) {
-    int count = 0;
-    for (String peer : ctx.getInspector().getActivePeerDevices(owner)) {
-      BgpActivePeerConfig pc = ctx.getInspector().getPeerConfig(owner, peer);
-      if (pc == null || pc.getIpv4UnicastAddressFamily() == null) {
-        continue;
-      }
-      String expRm =
-          PolicyEditApplier.extractSourceExportRouteMap(
-              cfg, pc.getIpv4UnicastAddressFamily().getExportPolicy());
-      String impRm = pc.getIpv4UnicastAddressFamily().getImportPolicy();
-      if (policyReferencesPrefixList(cfg, expRm, plName)
-          || policyReferencesPrefixList(cfg, impRm, plName)) {
-        count++;
-      }
-    }
-    return count;
-  }
-
-  private static boolean policyReferencesPrefixList(
-      Configuration cfg, @Nullable String rmName, String plName) {
-    if (rmName == null) {
-      return false;
-    }
-    RoutingPolicy pol = cfg.getRoutingPolicies().get(rmName);
-    if (pol == null) {
-      return false;
-    }
-    for (ClauseView cv : PolicyEditApplier.extractClauses(pol)) {
-      if (cv.prefixLists.contains(plName)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private static boolean preservesClauseProtectedPrefixes(
-      String owner,
-      String rmName,
-      int seq,
-      @Nullable RouteFilterList currentPl,
-      RouteFilterList candidatePl,
-      ReactiveContext ctx) {
-    Set<Prefix> coupled =
-        ctx.getInspector().getPrefixesForConfig(owner + ":route_map:" + rmName + ":" + seq);
-    for (Prefix p : coupled) {
-      if (currentPl != null && currentPl.permits(p) && !candidatePl.permits(p)) {
-        for (NetworkIntent intact : ctx.getIntactIntents()) {
-          if (intact.getTarget().contains(p)) {
-            return false;
-          }
-        }
-      }
-    }
-    return true;
-  }
-
-  private static boolean isDenyClauseProtectingIsolation(
-      String owner, String rmName, int seq, String peer, String direction, ReactiveContext ctx) {
-    Configuration cfg = ctx.getSnapshot().getConfigurations().get(owner);
-    if (cfg == null) {
-      return false;
-    }
-    RoutingPolicy pol = cfg.getRoutingPolicies().get(rmName);
-    if (pol == null) {
-      return false;
-    }
-    ClauseView cv = findClause(PolicyEditApplier.extractClauses(pol), seq);
-    if (cv == null) {
-      return false;
-    }
-    String targetDev = "out".equals(direction) ? peer : owner;
-    for (NetworkIntent intact : ctx.getIntactIntents()) {
-      if (!targetDev.equals(intact.getDevice())) {
-        continue;
-      }
-      if (!"isolation".equals(intact.getCategory())
-          && !"waypointing".equals(intact.getCategory())) {
-        continue;
-      }
-      for (Prefix p : intact.getTarget().getMembers()) {
-        if (clauseMatchesPrefix(cfg, cv, p)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  private static boolean clauseMatchesPrefix(Configuration cfg, ClauseView cv, Prefix prefix) {
-    if (cv.prefixLists.isEmpty()) {
-      return true;
-    }
-    for (String plName : cv.prefixLists) {
-      RouteFilterList rfl = cfg.getRouteFilterLists().get(plName);
-      if (rfl != null && rfl.permits(prefix)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  @Nullable
-  private static ClauseView resolveMatchedClause(
-      String owner, @Nullable ClauseTrace trace, ReactiveContext ctx) {
-    if (trace == null || trace.policyName == null || trace.matchedSeq == null) {
-      return null;
-    }
-    Configuration cfg = ctx.getSnapshot().getConfigurations().get(owner);
-    if (cfg == null) {
-      return null;
-    }
-    RoutingPolicy pol = cfg.getRoutingPolicies().get(trace.policyName);
-    if (pol == null) {
-      return null;
-    }
-    return findClause(PolicyEditApplier.extractClauses(pol), trace.matchedSeq);
-  }
-
-  private static boolean hasClauseSeq(List<ClauseView> clauses, int seq) {
-    return findClause(clauses, seq) != null;
-  }
-
-  @Nullable
-  private static ClauseView findClause(List<ClauseView> clauses, int seq) {
-    for (ClauseView cv : clauses) {
-      if (cv.seq == seq) {
-        return cv;
-      }
-    }
-    return null;
+    return best != null ? best : Prefix.create(ip, Prefix.MAX_PREFIX_LENGTH);
   }
 
   private static long resolveTargetLong(ConstraintOp op, long rhsVal, long step) {

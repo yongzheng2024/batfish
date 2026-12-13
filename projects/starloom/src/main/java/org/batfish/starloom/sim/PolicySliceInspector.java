@@ -244,7 +244,9 @@ public final class PolicySliceInspector {
           Bgpv4Route best = re.getValue();
 
           Bgpv4Route.Builder prepBuilder =
-              best.toBuilder().setReceivedFromIp(nbSender.getLocalIp());
+              best.toBuilder()
+                  .setProtocol(isEbgp ? RoutingProtocol.BGP : RoutingProtocol.IBGP)
+                  .setReceivedFromIp(nbSender.getLocalIp());
           if (isEbgp) {
             // Prepare eBGP outgoing route before export policy (reset LP=100, update next-hop).
             prepBuilder.setLocalPreference(100L).setNextHopIp(nbSender.getLocalIp());
@@ -261,17 +263,20 @@ public final class PolicySliceInspector {
           if (!expTrace.accepted || expTrace.outputRoute == null) {
             continue;
           }
-          Bgpv4Route transmitted = expTrace.outputRoute;
+          Bgpv4Route transmitted =
+              expTrace.outputRoute.toBuilder()
+                  .setProtocol(isEbgp ? RoutingProtocol.BGP : RoutingProtocol.IBGP)
+                  .build();
           if (isEbgp) {
             // RFC 4271 / Batfish IBDP: prepend sender local AS AFTER export policy prepend.
             List<AsSet> wireAsSets = new ArrayList<>();
             wireAsSets.add(AsSet.of(senderAsn));
             wireAsSets.addAll(transmitted.getAsPath().getAsSets());
             transmitted = transmitted.toBuilder().setAsPath(AsPath.of(wireAsSets)).build();
-            // Apply eBGP AS-path loop prevention at receiver.
-            if (containsAsn(transmitted.getAsPath(), receiverAsn)) {
-              continue;
-            }
+          }
+          // Apply receiver AS-path loop prevention (applies to both eBGP and iBGP unless allowas).
+          if (containsAsn(transmitted.getAsPath(), receiverAsn)) {
+            continue;
           }
 
           ClauseTrace impTrace =

@@ -132,20 +132,31 @@ public final class MissingChannelRepairContributor implements ReactiveRepairCont
 
     Set<Prefix> demandedPrefixes = new LinkedHashSet<>();
     for (SymbolicConstraint c : query.getProve()) {
-      if (!ctx.getEvaluator().evaluate(c)) {
-        demandedPrefixes.addAll(c.getLhs().getTarget().getMembers());
+      for (Prefix member : c.getLhs().getTarget().getMembers()) {
+        SymbolicConstraint memberConstraint =
+            new SymbolicConstraint(
+                new ObservationPoint(
+                    c.getLhs().getVrf(),
+                    c.getLhs().getDevice(),
+                    c.getLhs().getStage(),
+                    PrefixTarget.of(member),
+                    c.getLhs().getField(),
+                    c.getLhs().getQualifier()),
+                c.getOp(),
+                c.getRhs());
+        if (!ctx.getEvaluator().evaluate(memberConstraint)) {
+          demandedPrefixes.add(member);
+        }
       }
     }
-    boolean coversDemand = false;
+    if (demandedPrefixes.isEmpty()) {
+      return;
+    }
     for (Prefix p : demandedPrefixes) {
       RouteProfile prof = lookupOfferedRoute(offer, p);
-      if (prof != null && prof.isPresent()) {
-        coversDemand = true;
-        break;
+      if (prof == null || !prof.isPresent()) {
+        return;
       }
-    }
-    if (!coversDemand) {
-      return;
     }
 
     List<StarLoomEdit> channelEdits = offer.getChannelEdits();

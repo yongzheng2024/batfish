@@ -4,6 +4,7 @@ import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -317,6 +318,19 @@ public final class ReactiveAnalysisSupport {
 
   private static List<NumericSolution> solveEqualizeBgpAsPath(
       List<PathCandidate> targets, List<PathCandidate> others) {
+    // AS-path equalization is only effective when all targets share the same winning localPref.
+    long targetLp = targets.get(0).getBaseLocalPref();
+    for (PathCandidate t : targets) {
+      if (t.getBaseLocalPref() != targetLp) {
+        return Collections.emptyList();
+      }
+    }
+    for (PathCandidate o : others) {
+      if (o.getBaseLocalPref() > targetLp) {
+        return Collections.emptyList();
+      }
+    }
+
     long minPossible = 0L;
     long maxPossible = Long.MAX_VALUE;
     for (PathCandidate t : targets) {
@@ -338,12 +352,13 @@ public final class ReactiveAnalysisSupport {
       long delta = 0L;
       boolean feasible = true;
       for (PathCandidate t : targets) {
-        int needed = (int) (targetLen - t.getUnprependedAsPathLen());
-        if (needed != t.getCurrentPrepend()) {
-          if (!t.isTunablePrepend() || needed < 0 || needed > DEFAULT_MAX_PREPEND) {
+        long neededLong = targetLen - t.getUnprependedAsPathLen();
+        if (neededLong != t.getCurrentPrepend()) {
+          if (!t.isTunablePrepend() || neededLong < 0L || neededLong > DEFAULT_MAX_PREPEND) {
             feasible = false;
             break;
           }
+          int needed = (int) neededLong;
           preps.put(t.getId(), needed);
           delta += Math.abs(needed - t.getCurrentPrepend());
         }
@@ -352,12 +367,13 @@ public final class ReactiveAnalysisSupport {
         continue;
       }
       for (PathCandidate o : others) {
-        if (o.getBaseAsPathLen() <= targetLen) {
-          int needed = (int) (targetLen + 1L - o.getUnprependedAsPathLen());
-          if (!o.isTunablePrepend() || needed < 0 || needed > DEFAULT_MAX_PREPEND) {
+        if (o.getBaseLocalPref() == targetLp && o.getBaseAsPathLen() <= targetLen) {
+          long neededLong = targetLen + 1L - o.getUnprependedAsPathLen();
+          if (!o.isTunablePrepend() || neededLong < 0L || neededLong > DEFAULT_MAX_PREPEND) {
             feasible = false;
             break;
           }
+          int needed = (int) neededLong;
           if (needed != o.getCurrentPrepend()) {
             preps.put(o.getId(), needed);
             delta += Math.abs(needed - o.getCurrentPrepend());
@@ -378,6 +394,16 @@ public final class ReactiveAnalysisSupport {
     if (others.isEmpty()) {
       return Collections.emptyList();
     }
+    long minTargetLp = Long.MAX_VALUE;
+    for (PathCandidate t : targets) {
+      minTargetLp = Math.min(minTargetLp, t.getBaseLocalPref());
+    }
+    for (PathCandidate o : others) {
+      if (o.getBaseLocalPref() > minTargetLp) {
+        return Collections.emptyList();
+      }
+    }
+
     long minTargetLen = 0L;
     long maxTargetLen = 0L;
     for (PathCandidate t : targets) {
@@ -397,11 +423,12 @@ public final class ReactiveAnalysisSupport {
       boolean feasible = true;
       for (PathCandidate t : targets) {
         if (t.getBaseAsPathLen() > cap) {
-          int needed = (int) (cap - t.getUnprependedAsPathLen());
-          if (!t.isTunablePrepend() || needed < 0 || needed > DEFAULT_MAX_PREPEND) {
+          long neededLong = cap - t.getUnprependedAsPathLen();
+          if (!t.isTunablePrepend() || neededLong < 0L || neededLong > DEFAULT_MAX_PREPEND) {
             feasible = false;
             break;
           }
+          int needed = (int) neededLong;
           preps.put(t.getId(), needed);
           delta += Math.abs(needed - t.getCurrentPrepend());
         }
@@ -410,12 +437,13 @@ public final class ReactiveAnalysisSupport {
         continue;
       }
       for (PathCandidate o : others) {
-        if (o.getBaseAsPathLen() <= cap) {
-          int needed = (int) (cap + 1L - o.getUnprependedAsPathLen());
-          if (!o.isTunablePrepend() || needed < 0 || needed > DEFAULT_MAX_PREPEND) {
+        if (o.getBaseLocalPref() == minTargetLp && o.getBaseAsPathLen() <= cap) {
+          long neededLong = cap + 1L - o.getUnprependedAsPathLen();
+          if (!o.isTunablePrepend() || neededLong < 0L || neededLong > DEFAULT_MAX_PREPEND) {
             feasible = false;
             break;
           }
+          int needed = (int) neededLong;
           preps.put(o.getId(), needed);
           delta += Math.abs(needed - o.getCurrentPrepend());
         }
@@ -508,9 +536,15 @@ public final class ReactiveAnalysisSupport {
     Map<String, Integer> preps = new LinkedHashMap<>();
     long delta = 0L;
     for (PathCandidate t : targets) {
-      int needed = (int) (exactLen - t.getUnprependedAsPathLen());
+      BigInteger neededBig =
+          BigInteger.valueOf(exactLen).subtract(BigInteger.valueOf(t.getUnprependedAsPathLen()));
+      if (neededBig.signum() < 0
+          || neededBig.compareTo(BigInteger.valueOf(DEFAULT_MAX_PREPEND)) > 0) {
+        return Collections.emptyList();
+      }
+      int needed = neededBig.intValue();
       if (needed != t.getCurrentPrepend()) {
-        if (!t.isTunablePrepend() || needed < 0 || needed > DEFAULT_MAX_PREPEND) {
+        if (!t.isTunablePrepend()) {
           return Collections.emptyList();
         }
         preps.put(t.getId(), needed);
@@ -526,13 +560,18 @@ public final class ReactiveAnalysisSupport {
       List<PathCandidate> targets, List<PathCandidate> others) {
     Set<Long> candidateTotals = new TreeSet<>();
     long minPossible = 1L;
-    long maxPossible = MAX_IGP_COST + 1_000_000L;
+    long maxPossible = Long.MAX_VALUE;
     for (PathCandidate t : targets) {
       long lo = t.isTunableIgpCost() ? t.getPeerIgpMetric() + 1L : t.getTotalIgpCost();
       long hi = t.isTunableIgpCost() ? t.getPeerIgpMetric() + MAX_IGP_COST : t.getTotalIgpCost();
       minPossible = Math.max(minPossible, lo);
       maxPossible = Math.min(maxPossible, hi);
       candidateTotals.add(t.getTotalIgpCost());
+    }
+    for (PathCandidate o : others) {
+      if (o.getTotalIgpCost() > 1L) {
+        candidateTotals.add(o.getTotalIgpCost() - 1L);
+      }
     }
     candidateTotals.add(minPossible);
     if (minPossible > maxPossible) {
@@ -669,17 +708,42 @@ public final class ReactiveAnalysisSupport {
     return result;
   }
 
+  private static final class DiffEdge {
+    final int from;
+    final int to;
+    @Nonnull final BigInteger weight;
+
+    DiffEdge(int from, int to, BigInteger weight) {
+      this.from = from;
+      this.to = to;
+      this.weight = weight;
+    }
+  }
+
+  private static final class Disequality {
+    final int lhsId;
+    final int rhsId;
+    @Nonnull final BigInteger offset;
+
+    Disequality(int lhsId, int rhsId, BigInteger offset) {
+      this.lhsId = lhsId;
+      this.rhsId = rhsId;
+      this.offset = offset;
+    }
+  }
+
   /**
-   * Checks via Bellman-Ford over difference constraints whether a conjunction of linear numeric
-   * {@link SymbolicConstraint}s (including {@code RELATIVE_REF} cross-path inequalities) has no
-   * negative cycle (i.e., is jointly satisfiable over integers).
+   * Checks via exact {@link BigInteger} Bellman-Ford over difference constraints whether a
+   * conjunction of linear numeric {@link SymbolicConstraint}s (including {@code RELATIVE_REF}
+   * cross-path inequalities and transitively pinned {@code NE} disequalities) is jointly
+   * satisfiable over integers.
    */
   public static boolean areNumericConstraintsSatisfiable(
       @Nonnull Collection<SymbolicConstraint> constraints) {
     requireNonNull(constraints, "constraints");
-    // Difference constraint system: x_v - x_u <= w (node 0 is zero reference anchor).
     Map<String, Integer> varIds = new HashMap<>();
-    List<long[]> edges = new ArrayList<>(); // {u, v, weight} representing dist[v] <= dist[u] + w
+    List<DiffEdge> edges = new ArrayList<>();
+    List<Disequality> disequalities = new ArrayList<>();
 
     for (SymbolicConstraint c : constraints) {
       ConstraintValue.Kind rhsKind = c.getRhs().getKind();
@@ -690,52 +754,39 @@ public final class ReactiveAnalysisSupport {
       for (Prefix member : lhs.getTarget().getMembers()) {
         int lhsId = getVarId(varIds, lhs, member);
         int rhsId;
-        long offset;
+        BigInteger offset;
         if (rhsKind == ConstraintValue.Kind.LONG) {
           rhsId = 0;
-          offset = c.getRhs().getLongValue();
+          offset = BigInteger.valueOf(c.getRhs().getLongValue());
         } else {
           ObservationPoint ref = c.getRhs().getRefPoint();
           Prefix refPfx =
               ref.getTarget().contains(member) ? member : ref.getTarget().getRepresentative();
           rhsId = getVarId(varIds, ref, refPfx);
-          offset = c.getRhs().getOffset();
+          offset = BigInteger.valueOf(c.getRhs().getOffset());
         }
         switch (c.getOp()) {
           case EQ:
-            // lhs - rhs <= offset AND rhs - lhs <= -offset
-            if (offset == Long.MIN_VALUE) {
-              return false;
-            }
-            edges.add(new long[] {rhsId, lhsId, offset});
-            edges.add(new long[] {lhsId, rhsId, -offset});
+            edges.add(new DiffEdge(rhsId, lhsId, offset));
+            edges.add(new DiffEdge(lhsId, rhsId, offset.negate()));
             break;
           case LE:
-            edges.add(new long[] {rhsId, lhsId, offset});
+            edges.add(new DiffEdge(rhsId, lhsId, offset));
             break;
           case LT:
-            if (offset == Long.MIN_VALUE) {
-              return false;
-            }
-            edges.add(new long[] {rhsId, lhsId, offset - 1L});
+            edges.add(new DiffEdge(rhsId, lhsId, offset.subtract(BigInteger.ONE)));
             break;
           case GE:
-            if (offset == Long.MIN_VALUE) {
-              break;
-            }
-            edges.add(new long[] {lhsId, rhsId, -offset});
+            edges.add(new DiffEdge(lhsId, rhsId, offset.negate()));
             break;
           case GT:
-            if (offset == Long.MAX_VALUE) {
-              return false;
-            }
-            edges.add(new long[] {lhsId, rhsId, -(offset + 1L)});
+            edges.add(new DiffEdge(lhsId, rhsId, offset.add(BigInteger.ONE).negate()));
             break;
           case NE:
-            // Self-inequality x != x + 0 is immediately unsatisfiable.
-            if (lhsId == rhsId && offset == 0L) {
+            if (lhsId == rhsId && offset.signum() == 0) {
               return false;
             }
+            disequalities.add(new Disequality(lhsId, rhsId, offset));
             break;
           default:
             break;
@@ -748,19 +799,43 @@ public final class ReactiveAnalysisSupport {
     }
 
     int n = varIds.size() + 1;
-    long[] dist = new long[n];
+    // 1. Check for negative cycles from virtual super-source (all distances initialized to 0).
+    BigInteger[] globalDist = new BigInteger[n];
+    for (int i = 0; i < n; i++) {
+      globalDist[i] = BigInteger.ZERO;
+    }
+    if (!runBellmanFord(n, edges, globalDist)) {
+      return false;
+    }
+
+    // 2. For every NE constraint (x_lhs - x_rhs != offset), reject if x_lhs - x_rhs is transitively
+    // pinned to offset (i.e., upper bound == offset and lower bound == offset).
+    for (Disequality ne : disequalities) {
+      BigInteger upper = shortestPath(n, edges, ne.rhsId, ne.lhsId);
+      if (upper == null || upper.compareTo(ne.offset) != 0) {
+        continue;
+      }
+      BigInteger revUpper = shortestPath(n, edges, ne.lhsId, ne.rhsId);
+      if (revUpper != null && revUpper.compareTo(ne.offset.negate()) == 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean runBellmanFord(int n, List<DiffEdge> edges, BigInteger[] dist) {
     for (int i = 0; i < n; i++) {
       boolean updated = false;
-      for (long[] edge : edges) {
-        int u = (int) edge[0];
-        int v = (int) edge[1];
-        long w = edge[2];
-        long cand = saturatedAdd(dist[u], w);
-        if (cand < dist[v]) {
+      for (DiffEdge edge : edges) {
+        if (dist[edge.from] == null) {
+          continue;
+        }
+        BigInteger cand = dist[edge.from].add(edge.weight);
+        if (dist[edge.to] == null || cand.compareTo(dist[edge.to]) < 0) {
           if (i == n - 1) {
-            return false; // Negative cycle => unsatisfiable difference constraints.
+            return false;
           }
-          dist[v] = cand;
+          dist[edge.to] = cand;
           updated = true;
         }
       }
@@ -769,6 +844,16 @@ public final class ReactiveAnalysisSupport {
       }
     }
     return true;
+  }
+
+  @Nullable
+  private static BigInteger shortestPath(int n, List<DiffEdge> edges, int src, int dst) {
+    BigInteger[] dist = new BigInteger[n];
+    dist[src] = BigInteger.ZERO;
+    if (!runBellmanFord(n, edges, dist)) {
+      return null;
+    }
+    return dist[dst];
   }
 
   private static int getVarId(Map<String, Integer> varIds, ObservationPoint pt, Prefix prefix) {
@@ -783,13 +868,5 @@ public final class ReactiveAnalysisSupport {
             + "|"
             + pt.getField();
     return varIds.computeIfAbsent(key, k -> varIds.size() + 1);
-  }
-
-  private static long saturatedAdd(long a, long b) {
-    long res = a + b;
-    if (((a ^ res) & (b ^ res)) < 0) {
-      return a >= 0 ? Long.MAX_VALUE / 4 : Long.MIN_VALUE / 4;
-    }
-    return res;
   }
 }

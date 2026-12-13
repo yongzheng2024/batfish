@@ -236,22 +236,31 @@ public final class Step3bReactiveHandlerTest {
             + "router bgp 100\n bgp router-id 1.1.1.1\n bgp bestpath as-path multipath-relax\n"
             + " neighbor 10.0.12.2 remote-as 200\n neighbor 10.0.13.2 remote-as 300\n"
             + " maximum-paths 2\n!\n";
+    // r4 originates P1 to BGP transit routers r2 and r3 so both carry real BGP best routes
+    // (making parameterized AS_PATH_LEN + MED RelativeFieldRef assumptions well-typed).
     String r2 =
         "interface GigabitEthernet0/0\n ip address 10.0.12.2 255.255.255.252\n!\n"
-            + "interface Loopback0\n ip address 192.0.2.1 255.255.255.0\n!\n"
+            + "interface GigabitEthernet0/1\n ip address 10.0.24.1 255.255.255.252\n!\n"
             + "route-map OUT2 permit 10\n set as-path prepend 200 200\n!\n"
             + "router bgp 200\n bgp router-id 2.2.2.2\n"
-            + " network 192.0.2.0 mask 255.255.255.0\n"
-            + " neighbor 10.0.12.1 remote-as 100\n neighbor 10.0.12.1 route-map OUT2 out\n!\n";
+            + " neighbor 10.0.12.1 remote-as 100\n neighbor 10.0.12.1 route-map OUT2 out\n"
+            + " neighbor 10.0.24.2 remote-as 400\n!\n";
     String r3 =
         "interface GigabitEthernet0/0\n ip address 10.0.13.2 255.255.255.252\n!\n"
-            + "interface Loopback0\n ip address 192.0.2.1 255.255.255.0\n!\n"
+            + "interface GigabitEthernet0/1\n ip address 10.0.34.1 255.255.255.252\n!\n"
             + "route-map OUT3 permit 10\n!\n"
             + "router bgp 300\n bgp router-id 3.3.3.3\n"
+            + " neighbor 10.0.13.1 remote-as 100\n neighbor 10.0.13.1 route-map OUT3 out\n"
+            + " neighbor 10.0.34.2 remote-as 400\n!\n";
+    String r4 =
+        "interface GigabitEthernet0/0\n ip address 10.0.24.2 255.255.255.252\n!\n"
+            + "interface GigabitEthernet0/1\n ip address 10.0.34.2 255.255.255.252\n!\n"
+            + "interface Loopback0\n ip address 192.0.2.1 255.255.255.0\n!\n"
+            + "router bgp 400\n bgp router-id 4.4.4.4\n"
             + " network 192.0.2.0 mask 255.255.255.0\n"
-            + " neighbor 10.0.13.1 remote-as 100\n neighbor 10.0.13.1 route-map OUT3 out\n!\n";
+            + " neighbor 10.0.24.1 remote-as 200\n neighbor 10.0.34.1 remote-as 300\n!\n";
 
-    SimulationSnapshot snap = simulate("r1", r1, "r2", r2, "r3", r3);
+    SimulationSnapshot snap = simulate("r1", r1, "r2", r2, "r3", r3, "r4", r4);
     NetworkIntent ecmpIntent =
         NetworkIntent.fromSpecPredicate(
             new SpecPredicate(
@@ -290,7 +299,11 @@ public final class Step3bReactiveHandlerTest {
                             && c.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF);
         assertThat(hasRelativeAsPath, is(true));
         SimulationSnapshot repaired = applyAndResimulate(snap, opt.getEdits());
-        assertThat(new ConstraintEvaluator(repaired).evaluateIntent(ecmpIntent), is(true));
+        ConstraintEvaluator eval = new ConstraintEvaluator(repaired);
+        for (SymbolicConstraint a : opt.getAssume()) {
+          assertThat("assume must hold: " + a, eval.evaluate(a), is(true));
+        }
+        assertThat(eval.evaluateIntent(ecmpIntent), is(true));
         verifiedFamilies++;
       }
     }

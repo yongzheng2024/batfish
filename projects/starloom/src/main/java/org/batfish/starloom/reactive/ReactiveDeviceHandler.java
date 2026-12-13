@@ -103,8 +103,19 @@ public final class ReactiveDeviceHandler implements ReactiveMessenger.QueryHandl
       return ReactiveReply.observed(query, query.getProve());
     }
 
-    // 2. Reject transitively unsatisfiable numeric difference constraints immediately.
-    if (!ReactiveAnalysisSupport.areNumericConstraintsSatisfiable(query.getProve())) {
+    // 2. Reject directly contradictory or transitively unsatisfiable goal sets across all members
+    // before pruning already-satisfied constraints.
+    Option proveEnvelope =
+        new Option(
+            "prove_check",
+            query.getProve(),
+            ImmutableList.of(),
+            ImmutableList.of(),
+            ImmutableList.of(),
+            ImmutableList.of(),
+            ImmutableList.of());
+    if (!ReactiveMessenger.mergeOptions(ImmutableList.of(proveEnvelope)).isCompatible()
+        || !ReactiveAnalysisSupport.areNumericConstraintsSatisfiable(query.getProve())) {
       return ReactiveReply.unknown(query, FailureReason.NO_WITNESS);
     }
 
