@@ -23,12 +23,15 @@ import org.batfish.datamodel.CommunityList;
 import org.batfish.datamodel.ConcreteInterfaceAddress;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Edge;
+import org.batfish.datamodel.GeneratedRoute;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.LineAction;
+import org.batfish.datamodel.OriginType;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.Route;
 import org.batfish.datamodel.RouteFilterList;
+import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.routing_policy.Environment;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
 import org.batfish.datamodel.routing_policy.expr.SelfNextHop;
@@ -189,13 +192,15 @@ public final class PolicySliceInspector {
         byPrefix.computeIfAbsent(r.getNetwork(), k -> new ArrayList<>()).add(r);
       }
       for (Map.Entry<Prefix, List<Bgpv4Route>> e : byPrefix.entrySet()) {
-        // Deterministic BGP best-path tie-break: highest LP, shortest AS path, lowest MED, peer IP.
+        // Deterministic BGP best-path tie-break: LP, AS path, MED, originator Router ID, peer IP.
         List<Bgpv4Route> list = e.getValue();
         list.sort(
             Comparator.comparingLong(Bgpv4Route::getLocalPreference)
                 .reversed()
                 .thenComparingInt(r -> r.getAsPath().length())
                 .thenComparingLong(Bgpv4Route::getMetric)
+                .thenComparing(
+                    Bgpv4Route::getOriginatorIp, Comparator.nullsFirst(Comparator.naturalOrder()))
                 .thenComparing(
                     r -> r.getReceivedFromIp() == null ? Ip.ZERO : r.getReceivedFromIp()));
         bestMap.put(e.getKey(), list.get(0));
@@ -241,14 +246,8 @@ public final class PolicySliceInspector {
           Bgpv4Route.Builder prepBuilder =
               best.toBuilder().setReceivedFromIp(nbSender.getLocalIp());
           if (isEbgp) {
-            // Prepare eBGP outgoing route (+1 sender ASN hop, reset LP=100, update next-hop).
-            List<AsSet> newAsSets = new ArrayList<>();
-            newAsSets.add(AsSet.of(senderAsn));
-            newAsSets.addAll(best.getAsPath().getAsSets());
-            prepBuilder
-                .setAsPath(AsPath.of(newAsSets))
-                .setLocalPreference(100L)
-                .setNextHopIp(nbSender.getLocalIp());
+            // Prepare eBGP outgoing route before export policy (reset LP=100, update next-hop).
+            prepBuilder.setLocalPreference(100L).setNextHopIp(nbSender.getLocalIp());
           } else if (nextHopSelf) {
             prepBuilder.setNextHopIp(nbSender.getLocalIp());
           }
@@ -262,17 +261,58 @@ public final class PolicySliceInspector {
           if (!expTrace.accepted || expTrace.outputRoute == null) {
             continue;
           }
-          // Apply eBGP AS-path loop prevention at receiver.
-          if (isEbgp && containsAsn(expTrace.outputRoute.getAsPath(), receiverAsn)) {
-            continue;
+          Bgpv4Route transmitted = expTrace.outputRoute;
+          if (isEbgp) {
+            // RFC 4271 / Batfish IBDP: prepend sender local AS AFTER export policy prepend.
+            List<AsSet> wireAsSets = new ArrayList<>();
+            wireAsSets.add(AsSet.of(senderAsn));
+            wireAsSets.addAll(transmitted.getAsPath().getAsSets());
+            transmitted = transmitted.toBuilder().setAsPath(AsPath.of(wireAsSets)).build();
+            // Apply eBGP AS-path loop prevention at receiver.
+            if (containsAsn(transmitted.getAsPath(), receiverAsn)) {
+              continue;
+            }
           }
 
           ClauseTrace impTrace =
               traceRouteMap(
-                  rCfg, importRm, expTrace.outputRoute, sender, "import", Environment.Direction.IN);
+                  rCfg, importRm, transmitted, sender, "import", Environment.Direction.IN);
           _importTraces.put(traceKey(receiver, sender, pfx), impTrace);
           recordIndices(impTrace);
 
+          if (impTrace.accepted && impTrace.outputRoute != null) {
+            _importedByDev
+                .computeIfAbsent(receiver, k -> new LinkedHashMap<>())
+                .computeIfAbsent(pfx, k -> new LinkedHashMap<>())
+                .put(sender, impTrace.outputRoute);
+          }
+        }
+
+        // Trace peer-specific generated routes (e.g. default-originate 0.0.0.0/0).
+        BgpProcess sBgp = sCfg.getDefaultVrf().getBgpProcess();
+        Ip routerId = sBgp != null ? sBgp.getRouterId() : nbSender.getLocalIp();
+        for (GeneratedRoute gen : nbSender.getGeneratedRoutes()) {
+          Prefix pfx = gen.getNetwork();
+          String impKey = traceKey(receiver, sender, pfx);
+          if (_importTraces.containsKey(impKey)) {
+            continue;
+          }
+          Bgpv4Route generatedAdv =
+              Bgpv4Route.builder()
+                  .setNetwork(pfx)
+                  .setProtocol(isEbgp ? RoutingProtocol.BGP : RoutingProtocol.IBGP)
+                  .setOriginType(OriginType.IGP)
+                  .setOriginatorIp(routerId)
+                  .setReceivedFromIp(nbSender.getLocalIp())
+                  .setNextHopIp(nbSender.getLocalIp())
+                  .setAsPath(isEbgp ? AsPath.ofSingletonAsSets(senderAsn) : AsPath.empty())
+                  .setLocalPreference(100L)
+                  .build();
+          ClauseTrace impTrace =
+              traceRouteMap(
+                  rCfg, importRm, generatedAdv, sender, "import", Environment.Direction.IN);
+          _importTraces.put(impKey, impTrace);
+          recordIndices(impTrace);
           if (impTrace.accepted && impTrace.outputRoute != null) {
             _importedByDev
                 .computeIfAbsent(receiver, k -> new LinkedHashMap<>())
@@ -517,7 +557,7 @@ public final class PolicySliceInspector {
         return peer.getLocalAs();
       }
     }
-    return null;
+    return BatfishSimulationAdapter.getStoredBgpAsn(cfg, cfg.getDefaultVrf().getName());
   }
 
   /**

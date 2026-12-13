@@ -11,6 +11,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.BgpActivePeerConfig;
@@ -31,20 +33,25 @@ import org.batfish.datamodel.bgp.AddressFamilyCapabilities;
 import org.batfish.datamodel.bgp.Ipv4UnicastAddressFamily;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
+import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
 import org.batfish.datamodel.routing_policy.expr.Conjunction;
 import org.batfish.datamodel.routing_policy.expr.DestinationNetwork;
+import org.batfish.datamodel.routing_policy.expr.Disjunction;
 import org.batfish.datamodel.routing_policy.expr.ExplicitPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.LiteralOrigin;
 import org.batfish.datamodel.routing_policy.expr.MatchPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.MatchProtocol;
+import org.batfish.datamodel.routing_policy.expr.Not;
 import org.batfish.datamodel.routing_policy.expr.SelfNextHop;
+import org.batfish.datamodel.routing_policy.expr.WithEnvironmentExpr;
 import org.batfish.datamodel.routing_policy.statement.If;
 import org.batfish.datamodel.routing_policy.statement.SetNextHop;
 import org.batfish.datamodel.routing_policy.statement.SetOrigin;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements;
 import org.batfish.starloom.model.StarLoomEdit;
+import org.batfish.starloom.sim.BatfishSimulationAdapter;
 
 /**
  * {@link EditApplier} for {@link StarLoomEdit.Domain#BGP}: eBGP and iBGP peer creation, BGP network
@@ -110,47 +117,112 @@ public final class BgpEditApplier implements EditApplier {
     PrefixSpace space = bgp.getOriginationSpace();
     space.addPrefix(prefix);
 
+    BooleanExpr networkCondition = buildIosNetworkCondition(prefix);
+
     String commonExportName = Names.generatedBgpCommonExportPolicyName(vrf.getName());
     RoutingPolicy commonExport = config.getRoutingPolicies().get(commonExportName);
     if (commonExport != null) {
-      prependNetworkOriginClause(commonExport, prefix);
+      appendNetworkOriginCondition(commonExport, networkCondition);
     }
 
     String redistName = bgp.getRedistributionPolicy();
-    if (redistName != null) {
-      RoutingPolicy redist = config.getRoutingPolicies().get(redistName);
-      if (redist != null) {
-        prependNetworkOriginClause(redist, prefix);
-      }
+    RoutingPolicy redist = redistName == null ? null : config.getRoutingPolicies().get(redistName);
+    if (redist == null) {
+      String generatedRedist = String.format("~BGP_REDISTRIBUTION~%s~", vrf.getName());
+      redist =
+          RoutingPolicy.builder()
+              .setName(generatedRedist)
+              .setOwner(config)
+              .setStatements(
+                  new ArrayList<>(
+                      Collections.singletonList(
+                          new If(
+                              "Redistribute routes into BGP",
+                              new Disjunction(
+                                  new ArrayList<>(Collections.singletonList(networkCondition))),
+                              ImmutableList.of(Statements.ExitAccept.toStaticStatement()),
+                              ImmutableList.of(Statements.ExitReject.toStaticStatement())))))
+              .build();
+      config.getRoutingPolicies().put(generatedRedist, redist);
+      bgp.setRedistributionPolicy(generatedRedist);
+    } else {
+      appendNetworkOriginCondition(redist, networkCondition);
     }
   }
 
-  private static void prependNetworkOriginClause(RoutingPolicy policy, Prefix prefix) {
-    BooleanExpr matchNet =
-        new Conjunction(
-            ImmutableList.of(
+  private static BooleanExpr buildIosNetworkCondition(Prefix prefix) {
+    WithEnvironmentExpr we = new WithEnvironmentExpr();
+    we.setExpr(BooleanExprs.TRUE);
+    we.setPreStatements(
+        ImmutableList.of(Statements.SetWriteIntermediateBgpAttributes.toStaticStatement()));
+    we.setPostStatements(
+        ImmutableList.of(Statements.UnsetWriteIntermediateBgpAttributes.toStaticStatement()));
+    we.setPostTrueStatements(
+        ImmutableList.of(
+            Statements.SetReadIntermediateBgpAttributes.toStaticStatement(),
+            new SetOrigin(new LiteralOrigin(OriginType.IGP, null))));
+    return new Conjunction(
+        ImmutableList.of(
+            new MatchPrefixSet(
+                DestinationNetwork.instance(),
+                new ExplicitPrefixSet(new PrefixSpace(PrefixRange.fromPrefix(prefix)))),
+            new Not(
                 new MatchProtocol(
-                    RoutingProtocol.CONNECTED,
-                    RoutingProtocol.STATIC,
-                    RoutingProtocol.OSPF,
-                    RoutingProtocol.ISIS_L1,
-                    RoutingProtocol.ISIS_L2,
-                    RoutingProtocol.AGGREGATE),
-                new MatchPrefixSet(
-                    DestinationNetwork.instance(),
-                    new ExplicitPrefixSet(new PrefixSpace(PrefixRange.fromPrefix(prefix))))));
+                    RoutingProtocol.BGP, RoutingProtocol.IBGP, RoutingProtocol.AGGREGATE)),
+            we));
+  }
+
+  private static void appendNetworkOriginCondition(RoutingPolicy policy, BooleanExpr networkCond) {
+    List<Statement> stmts = new ArrayList<>(policy.getStatements());
+    for (int i = stmts.size() - 1; i >= 0; i--) {
+      Statement s = stmts.get(i);
+      if (s instanceof If) {
+        If ifStmt = (If) s;
+        if (acceptsInTrueBranch(ifStmt.getTrueStatements())) {
+          BooleanExpr guard = ifStmt.getGuard();
+          List<BooleanExpr> disjuncts = new ArrayList<>();
+          if (guard instanceof Disjunction) {
+            disjuncts.addAll(((Disjunction) guard).getDisjuncts());
+          } else if (!BooleanExprs.FALSE.equals(guard)) {
+            disjuncts.add(guard);
+          }
+          disjuncts.add(networkCond);
+          ifStmt.setGuard(new Disjunction(disjuncts));
+          policy.setStatements(stmts);
+          return;
+        }
+      }
+    }
+    // Policy had no accepting If branch (e.g., simplified empty redistribution policy
+    // [ExitReject]).
     If clause =
         new If(
-            "starloom_network_" + prefix,
-            matchNet,
-            ImmutableList.of(
-                new SetOrigin(new LiteralOrigin(OriginType.IGP, null)),
-                Statements.ReturnTrue.toStaticStatement()),
-            ImmutableList.of());
-    List<Statement> stmts = new ArrayList<>();
-    stmts.add(clause);
-    stmts.addAll(policy.getStatements());
+            "Redistribute routes into BGP",
+            new Disjunction(new ArrayList<>(Collections.singletonList(networkCond))),
+            ImmutableList.of(Statements.ExitAccept.toStaticStatement()),
+            ImmutableList.of(Statements.ExitReject.toStaticStatement()));
+    int insertAt = stmts.size();
+    for (int i = 0; i < stmts.size(); i++) {
+      Statement s = stmts.get(i);
+      if (s.equals(Statements.ExitReject.toStaticStatement())
+          || s.equals(Statements.ReturnFalse.toStaticStatement())
+          || s.equals(Statements.ReturnLocalDefaultAction.toStaticStatement())) {
+        insertAt = i;
+        break;
+      }
+    }
+    stmts.add(insertAt, clause);
     policy.setStatements(stmts);
+  }
+
+  private static boolean acceptsInTrueBranch(List<Statement> stmts) {
+    for (Statement s : stmts) {
+      if (s.equals(Statements.ExitAccept.toStaticStatement())
+          || s.equals(Statements.ReturnTrue.toStaticStatement())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Adds a bidirectional eBGP active peer session across an existing L3 link. */
@@ -318,6 +390,7 @@ public final class BgpEditApplier implements EditApplier {
       String exportPolicyName = af.getExportPolicy();
       RoutingPolicy wrapper =
           exportPolicyName == null ? null : localCfg.getRoutingPolicies().get(exportPolicyName);
+      SortedSet<String> newExportSources = new TreeSet<>(Collections.singletonList(routeMapName));
       if (wrapper != null && exportPolicyName.startsWith("~")) {
         String commonExport =
             Names.generatedBgpCommonExportPolicyName(localCfg.getDefaultVrf().getName());
@@ -327,11 +400,26 @@ public final class BgpEditApplier implements EditApplier {
                     ImmutableList.of(new CallExpr(commonExport), new CallExpr(routeMapName)))
                 : new CallExpr(routeMapName);
         updateExportWrapperStatements(wrapper, guard);
+        af.setExportPolicySources(newExportSources);
       } else {
-        rebuildPeerWithPolicies(bgp, peerPrefix, peer, af.getImportPolicy(), routeMapName);
+        rebuildPeerWithPolicies(
+            bgp,
+            peerPrefix,
+            peer,
+            af.getImportPolicy(),
+            af.getImportPolicySources(),
+            routeMapName,
+            newExportSources);
       }
     } else if ("in".equals(dir) || "import".equals(dir)) {
-      rebuildPeerWithPolicies(bgp, peerPrefix, peer, routeMapName, af.getExportPolicy());
+      rebuildPeerWithPolicies(
+          bgp,
+          peerPrefix,
+          peer,
+          routeMapName,
+          new TreeSet<>(Collections.singletonList(routeMapName)),
+          af.getExportPolicy(),
+          af.getExportPolicySources());
     } else {
       throw new IllegalArgumentException("Unsupported direction: " + direction);
     }
@@ -370,11 +458,26 @@ public final class BgpEditApplier implements EditApplier {
                 ? new CallExpr(commonExport)
                 : null;
         updateExportWrapperStatements(wrapper, guard);
+        af.setExportPolicySources(Collections.emptySortedSet());
       } else {
-        rebuildPeerWithPolicies(bgp, peerPrefix, peer, af.getImportPolicy(), null);
+        rebuildPeerWithPolicies(
+            bgp,
+            peerPrefix,
+            peer,
+            af.getImportPolicy(),
+            af.getImportPolicySources(),
+            null,
+            Collections.emptySortedSet());
       }
     } else if ("in".equals(dir) || "import".equals(dir)) {
-      rebuildPeerWithPolicies(bgp, peerPrefix, peer, null, af.getExportPolicy());
+      rebuildPeerWithPolicies(
+          bgp,
+          peerPrefix,
+          peer,
+          null,
+          Collections.emptySortedSet(),
+          af.getExportPolicy(),
+          af.getExportPolicySources());
     } else {
       throw new IllegalArgumentException("Unsupported direction: " + direction);
     }
@@ -424,7 +527,7 @@ public final class BgpEditApplier implements EditApplier {
   private static boolean isDefaultOriginateGuard(BooleanExpr guard) {
     if (guard instanceof CallExpr) {
       String called = ((CallExpr) guard).getCalledPolicyName();
-      return called.contains("DEFAULT_ROUTE");
+      return called.startsWith("~") && called.contains("DEFAULT_ROUTE");
     }
     if (guard instanceof Conjunction) {
       for (BooleanExpr child : ((Conjunction) guard).getConjuncts()) {
@@ -441,15 +544,17 @@ public final class BgpEditApplier implements EditApplier {
       Prefix peerPrefix,
       BgpActivePeerConfig peer,
       @Nullable String importPolicy,
-      @Nullable String exportPolicy) {
+      SortedSet<String> importPolicySources,
+      @Nullable String exportPolicy,
+      SortedSet<String> exportPolicySources) {
     Ipv4UnicastAddressFamily af = peer.getIpv4UnicastAddressFamily();
     Ipv4UnicastAddressFamily newAf =
         Ipv4UnicastAddressFamily.builder()
             .setAddressFamilyCapabilities(af.getAddressFamilyCapabilities())
             .setImportPolicy(importPolicy)
-            .setImportPolicySources(af.getImportPolicySources())
+            .setImportPolicySources(importPolicySources)
             .setExportPolicy(exportPolicy)
-            .setExportPolicySources(af.getExportPolicySources())
+            .setExportPolicySources(exportPolicySources)
             .setRouteReflectorClient(af.getRouteReflectorClient())
             .build();
     BgpActivePeerConfig updatedPeer =
@@ -522,7 +627,7 @@ public final class BgpEditApplier implements EditApplier {
   @Nullable
   private static Ip selectIbgpSourceIp(Configuration config) {
     Ip fallback = null;
-    for (Interface iface : config.getAllInterfaces().values()) {
+    for (Interface iface : config.getAllInterfaces(config.getDefaultVrf().getName()).values()) {
       if (!iface.getActive() || iface.getConcreteAddress() == null) {
         continue;
       }
@@ -538,12 +643,17 @@ public final class BgpEditApplier implements EditApplier {
   }
 
   private static long inferDeviceAsn(Configuration config) {
-    BgpProcess bgp = config.getDefaultVrf().getBgpProcess();
+    Vrf vrf = config.getDefaultVrf();
+    BgpProcess bgp = vrf.getBgpProcess();
     checkArgument(bgp != null, "No BGP process on %s", config.getHostname());
     for (BgpActivePeerConfig peer : bgp.getActiveNeighbors().values()) {
       if (peer.getLocalAs() != null) {
         return peer.getLocalAs();
       }
+    }
+    Long storedAsn = BatfishSimulationAdapter.getStoredBgpAsn(config, vrf.getName());
+    if (storedAsn != null) {
+      return storedAsn;
     }
     throw new IllegalArgumentException("Cannot infer local ASN on " + config.getHostname());
   }

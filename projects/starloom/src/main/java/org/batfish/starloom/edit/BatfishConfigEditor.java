@@ -100,6 +100,7 @@ public final class BatfishConfigEditor {
       cloned.setRouteFilterLists(new TreeMap<>(cloned.getRouteFilterLists()));
       cloned.setCommunityLists(new TreeMap<>(cloned.getCommunityLists()));
       cloned.setIpAccessLists(new TreeMap<>(cloned.getIpAccessLists()));
+      cloned.setIpSpaceMetadata(new TreeMap<>(cloned.getIpSpaceMetadata()));
       for (Vrf vrf : cloned.getVrfs().values()) {
         vrf.setStaticRoutes(new TreeSet<>(vrf.getStaticRoutes()));
         if (vrf.getBgpProcess() != null) {

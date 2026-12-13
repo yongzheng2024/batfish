@@ -62,6 +62,11 @@ public final class StaticEditApplier implements EditApplier {
       case DELETE_STATIC_ROUTE:
         String nextHopIpStr = p.get("nextHopIp");
         String nextHopIface = p.get("nextHopInterface");
+        String adminStr = p.get("admin");
+        Integer adminFilter =
+            adminStr == null || adminStr.trim().isEmpty()
+                ? null
+                : Integer.parseInt(adminStr.trim());
         routes.removeIf(
             r -> {
               if (!r.getNetwork().equals(prefix)) {
@@ -75,6 +80,9 @@ public final class StaticEditApplier implements EditApplier {
               if (nextHopIface != null
                   && !nextHopIface.isEmpty()
                   && !nextHopIface.equals(r.getNextHopInterface())) {
+                return false;
+              }
+              if (adminFilter != null && r.getAdministrativeCost() != adminFilter) {
                 return false;
               }
               return true;

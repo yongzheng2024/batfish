@@ -45,6 +45,7 @@ import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.IpAccessList;
 import org.batfish.datamodel.IpSpace;
+import org.batfish.datamodel.IpSpaceMetadata;
 import org.batfish.datamodel.LineAction;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.Route;
@@ -54,14 +55,22 @@ import org.batfish.datamodel.bgp.BgpTopology;
 import org.batfish.datamodel.collections.NodeInterfacePair;
 import org.batfish.datamodel.route.nh.NextHopDiscard;
 import org.batfish.datamodel.route.nh.NextHopVrf;
+import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
+import org.batfish.datamodel.routing_policy.statement.If;
+import org.batfish.datamodel.routing_policy.statement.Statement;
+import org.batfish.datamodel.routing_policy.statement.Statements;
 import org.batfish.dataplane.ibdp.IncrementalDataPlane;
 import org.batfish.dataplane.ibdp.IncrementalDataPlanePlugin;
 import org.batfish.identifiers.NetworkId;
 import org.batfish.identifiers.SnapshotId;
 import org.batfish.identifiers.StorageBasedIdResolver;
 import org.batfish.main.Batfish;
+import org.batfish.representation.cisco.CiscoConfiguration;
+import org.batfish.representation.cisco.RouteMap;
 import org.batfish.starloom.model.SpecPredicate;
 import org.batfish.storage.FileBasedStorage;
+import org.batfish.vendor.VendorConfiguration;
 
 /**
  * Native Batfish IBDP simulation adapter for StarLoom.
@@ -82,8 +91,24 @@ public final class BatfishSimulationAdapter {
               AbstractRoute::getNextHopIp, Comparator.nullsFirst(Comparator.naturalOrder()))
           .thenComparing(r -> r.getProtocol().protocolName());
 
+  public static final String BGP_ASN_METADATA_PREFIX = "~STARLOOM_BGP_ASN:";
+
   private static final Set<String> BLOCKING_ACTIONS =
       ImmutableSet.of("denied", "denied_in", "denied_out", "drop", "dropped", "null_routed");
+
+  /** Returns the preserved vendor local BGP ASN metadata for {@code vrfName}, if available. */
+  @Nullable
+  public static Long getStoredBgpAsn(Configuration config, String vrfName) {
+    IpSpaceMetadata meta = config.getIpSpaceMetadata().get(BGP_ASN_METADATA_PREFIX + vrfName + "~");
+    if (meta == null) {
+      return null;
+    }
+    try {
+      return Long.parseLong(meta.getSourceName());
+    } catch (NumberFormatException ignored) {
+      return null;
+    }
+  }
 
   public static final class ForwardingRow {
     @Nonnull private final String _node;
@@ -269,7 +294,7 @@ public final class BatfishSimulationAdapter {
               storage,
               new StorageBasedIdResolver(storage));
       new IncrementalDataPlanePlugin().initialize(batfish);
-      return computeSnapshot(batfish, snapshot);
+      return computeSnapshot(batfish, snapshot, true);
     } finally {
       deleteDirectoryQuietly(storageRoot);
     }
@@ -304,7 +329,7 @@ public final class BatfishSimulationAdapter {
               storage,
               new StorageBasedIdResolver(storage));
       new IncrementalDataPlanePlugin().initialize(batfish);
-      return computeSnapshot(batfish, snapshot);
+      return computeSnapshot(batfish, snapshot, false);
     } finally {
       deleteDirectoryQuietly(storageRoot);
     }
@@ -326,8 +351,15 @@ public final class BatfishSimulationAdapter {
     }
   }
 
-  private static SimulationSnapshot computeSnapshot(Batfish batfish, NetworkSnapshot snapshot) {
+  private static SimulationSnapshot computeSnapshot(
+      Batfish batfish, NetworkSnapshot snapshot, boolean enrichFromVendor) {
     SortedMap<String, Configuration> configs = batfish.loadConfigurations(snapshot);
+    if (enrichFromVendor) {
+      Map<String, VendorConfiguration> vendorConfigs = batfish.loadVendorConfigurations(snapshot);
+      if (vendorConfigs != null) {
+        enrichConfigurationsFromVendor(configs, vendorConfigs);
+      }
+    }
     batfish.computeDataPlane(snapshot);
     DataPlane dp = batfish.loadDataPlane(snapshot);
     if (!(dp instanceof IncrementalDataPlane)) {
@@ -365,6 +397,92 @@ public final class BatfishSimulationAdapter {
         ImmutableMap.copyOf(graphs),
         ImmutableList.copyOf(rows),
         ImmutableMap.copyOf(ipOwners));
+  }
+
+  private static void enrichConfigurationsFromVendor(
+      SortedMap<String, Configuration> configs, Map<String, VendorConfiguration> vendorConfigs) {
+    for (VendorConfiguration vc : vendorConfigs.values()) {
+      if (!(vc instanceof CiscoConfiguration)) {
+        continue;
+      }
+      CiscoConfiguration cisco = (CiscoConfiguration) vc;
+      Configuration vi = configs.get(cisco.getHostname());
+      if (vi == null) {
+        continue;
+      }
+      // Preserve local BGP ASNs per VRF even when no BGP neighbors exist yet.
+      Map<String, IpSpaceMetadata> meta = new TreeMap<>(vi.getIpSpaceMetadata());
+      for (Map.Entry<String, org.batfish.representation.cisco.Vrf> ve :
+          cisco.getVrfs().entrySet()) {
+        org.batfish.representation.cisco.BgpProcess bgp = ve.getValue().getBgpProcess();
+        if (bgp != null) {
+          meta.put(
+              BGP_ASN_METADATA_PREFIX + ve.getKey() + "~",
+              new IpSpaceMetadata(Long.toString(bgp.getProcnum()), "starloom-bgp-asn"));
+        }
+      }
+      vi.setIpSpaceMetadata(meta);
+
+      // Restore exact IOS sequence numbers on trailing catch-all clauses flattened by simplify().
+      for (Map.Entry<String, RouteMap> rme : cisco.getRouteMaps().entrySet()) {
+        RouteMap rm = rme.getValue();
+        if (rm.getClauses().isEmpty()) {
+          continue;
+        }
+        RoutingPolicy policy = vi.getRoutingPolicies().get(rme.getKey());
+        if (policy != null) {
+          restoreFlattenedCatchAllClause(policy, rme.getKey(), rm.getClauses().lastKey());
+        }
+      }
+    }
+  }
+
+  private static void restoreFlattenedCatchAllClause(
+      RoutingPolicy policy, String rmName, int trailingSeq) {
+    List<Statement> current = policy.getStatements();
+    If parentIf = null;
+    while (current != null && !current.isEmpty()) {
+      If found = null;
+      for (Statement s : current) {
+        if (s instanceof If) {
+          found = (If) s;
+          break;
+        }
+      }
+      if (found == null) {
+        if (hasExplicitClauseReturn(current)) {
+          If wrapped =
+              new If(
+                  "~" + rmName + "~" + trailingSeq + "~",
+                  BooleanExprs.TRUE,
+                  new ArrayList<>(current),
+                  new ArrayList<>(
+                      Collections.singletonList(
+                          Statements.ReturnLocalDefaultAction.toStaticStatement())));
+          List<Statement> replacement = new ArrayList<>(Collections.singletonList(wrapped));
+          if (parentIf == null) {
+            policy.setStatements(replacement);
+          } else {
+            parentIf.setFalseStatements(replacement);
+          }
+        }
+        return;
+      }
+      parentIf = found;
+      current = found.getFalseStatements();
+    }
+  }
+
+  private static boolean hasExplicitClauseReturn(List<Statement> stmts) {
+    for (Statement s : stmts) {
+      if (s.equals(Statements.ReturnTrue.toStaticStatement())
+          || s.equals(Statements.ExitAccept.toStaticStatement())
+          || s.equals(Statements.ReturnFalse.toStaticStatement())
+          || s.equals(Statements.ExitReject.toStaticStatement())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static List<ForwardingRow> collectCornettoRows(
