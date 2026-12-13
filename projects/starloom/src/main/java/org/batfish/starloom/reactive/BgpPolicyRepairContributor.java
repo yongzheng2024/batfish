@@ -225,13 +225,13 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
         ReactiveReply subReply = messenger.dispatch(subReq);
         if (subReply.getStatus() == ReplyStatus.CONDITIONAL) {
           for (Option subOpt : subReply.getOptions()) {
-            Set<SymbolicConstraint> assumes = new LinkedHashSet<>(subOpt.getAssume());
-            assumes.add(peerNeed);
+            // Preserve single-hop locality of A_R: this device's own assumption is only its
+            // direct neighbor's route presence (`peerNeed`); upstream hops are closed separately.
             ctx.recordOption(
                 outOptions,
                 new Option(
                     ctx.nextTrialId("upstream_req"),
-                    assumes,
+                    ImmutableList.of(peerNeed),
                     ImmutableList.of(goal),
                     subOpt.getEdits(),
                     subOpt.getReadObjects(),
@@ -874,15 +874,10 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       effectivePrepends.putAll(sol.getPrependCounts());
 
       boolean valid = true;
+      Long receiverAsn = ctx.getInspector().getDeviceAsn(device);
       for (Map.Entry<String, Integer> e : sol.getPrependCounts().entrySet()) {
         String peer = e.getKey();
         int newPrep = e.getValue();
-        boolean isIbgp = Boolean.TRUE.equals(peerIsIbgp.get(peer));
-        // Never prepend peer's own ASN on an iBGP session (receiver AS-loop rejection).
-        if (isIbgp && newPrep > 0) {
-          valid = false;
-          break;
-        }
         Long peerAsn = ctx.getInspector().getDeviceAsn(peer);
         if (peerAsn == null) {
           valid = false;
@@ -894,12 +889,19 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
         ClauseView impCv = impClauseViews.get(peer);
         int expPrep = baseExpPrepends.getOrDefault(peer, 0);
         int impPrep = baseImpPrepends.getOrDefault(peer, 0);
+        Long impSafeAsn = chooseSafePrependAsn(impCv, peerAsn, receiverAsn);
+        Long expSafeAsn = chooseSafePrependAsn(expCv, peerAsn, receiverAsn);
+
+        boolean canEditImpAlone =
+            impCv != null && newPrep >= expPrep && (newPrep - expPrep == 0 || impSafeAsn != null);
+        boolean canEditExpAlone =
+            expCv != null && newPrep >= impPrep && (newPrep - impPrep == 0 || expSafeAsn != null);
+
         List<StarLoomEdit> attrEdits;
-        if (impCv != null
-            && (expCv == null || (impPrep > 0 && expPrep == 0))
-            && newPrep >= expPrep) {
-          // Prefer editing an existing matched import route-map (e.g., R3_IN_FROM_R2) rather than
-          // synthesizing a brand-new export route-map on peer.
+        if (canEditImpAlone && (!canEditExpAlone || impPrep > expPrep || expCv == null)) {
+          // Single-edit import adjustment (handles both import-only and dual-sided shortening,
+          // preserving any existing foreign ASN so iBGP shortening introduces no local AS loop).
+          int targetImp = newPrep - expPrep;
           attrEdits =
               PolicyObjectRepairHelper.buildSetAttributeEdits(
                   device,
@@ -908,12 +910,13 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
                   vrf,
                   prefix,
                   "asPathPrepend",
-                  repeatAsn(peerAsn, newPrep - expPrep),
+                  targetImp == 0 ? "" : repeatAsn(impSafeAsn, targetImp),
                   impTrace,
                   ctx,
                   readObjs,
                   writtenObjs);
-        } else if (expCv != null && newPrep >= impPrep) {
+        } else if (canEditExpAlone) {
+          int targetExp = newPrep - impPrep;
           attrEdits =
               PolicyObjectRepairHelper.buildSetAttributeEdits(
                   peer,
@@ -922,41 +925,79 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
                   vrf,
                   prefix,
                   "asPathPrepend",
-                  repeatAsn(peerAsn, newPrep - impPrep),
+                  targetExp == 0 ? "" : repeatAsn(expSafeAsn, targetExp),
                   expTrace,
                   ctx,
                   readObjs,
                   writtenObjs);
         } else if (expCv != null && impCv != null && newPrep < expPrep && newPrep < impPrep) {
-          // Clearing both existing export and import prepends when total target is below both.
+          // Both export and import exceed target total; clear export and adjust import (if safe).
+          if (newPrep > 0 && impSafeAsn == null && expSafeAsn == null) {
+            valid = false;
+            break;
+          }
           attrEdits = new ArrayList<>();
-          attrEdits.addAll(
-              PolicyObjectRepairHelper.buildSetAttributeEdits(
-                  peer,
-                  device,
-                  "out",
-                  vrf,
-                  prefix,
-                  "asPathPrepend",
-                  repeatAsn(peerAsn, 0),
-                  expTrace,
-                  ctx,
-                  readObjs,
-                  writtenObjs));
-          attrEdits.addAll(
-              PolicyObjectRepairHelper.buildSetAttributeEdits(
-                  device,
-                  peer,
-                  "in",
-                  vrf,
-                  prefix,
-                  "asPathPrepend",
-                  repeatAsn(peerAsn, newPrep),
-                  impTrace,
-                  ctx,
-                  readObjs,
-                  writtenObjs));
+          if (newPrep == 0 || impSafeAsn != null) {
+            attrEdits.addAll(
+                PolicyObjectRepairHelper.buildSetAttributeEdits(
+                    peer,
+                    device,
+                    "out",
+                    vrf,
+                    prefix,
+                    "asPathPrepend",
+                    "",
+                    expTrace,
+                    ctx,
+                    readObjs,
+                    writtenObjs));
+            attrEdits.addAll(
+                PolicyObjectRepairHelper.buildSetAttributeEdits(
+                    device,
+                    peer,
+                    "in",
+                    vrf,
+                    prefix,
+                    "asPathPrepend",
+                    newPrep == 0 ? "" : repeatAsn(impSafeAsn, newPrep),
+                    impTrace,
+                    ctx,
+                    readObjs,
+                    writtenObjs));
+          } else {
+            attrEdits.addAll(
+                PolicyObjectRepairHelper.buildSetAttributeEdits(
+                    device,
+                    peer,
+                    "in",
+                    vrf,
+                    prefix,
+                    "asPathPrepend",
+                    "",
+                    impTrace,
+                    ctx,
+                    readObjs,
+                    writtenObjs));
+            attrEdits.addAll(
+                PolicyObjectRepairHelper.buildSetAttributeEdits(
+                    peer,
+                    device,
+                    "out",
+                    vrf,
+                    prefix,
+                    "asPathPrepend",
+                    repeatAsn(expSafeAsn, newPrep),
+                    expTrace,
+                    ctx,
+                    readObjs,
+                    writtenObjs));
+          }
         } else {
+          int targetExp = Math.max(0, newPrep - impPrep);
+          if (targetExp > 0 && expSafeAsn == null) {
+            valid = false;
+            break;
+          }
           attrEdits =
               PolicyObjectRepairHelper.buildSetAttributeEdits(
                   peer,
@@ -965,7 +1006,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
                   vrf,
                   prefix,
                   "asPathPrepend",
-                  repeatAsn(peerAsn, Math.max(0, newPrep - impPrep)),
+                  targetExp == 0 ? "" : repeatAsn(expSafeAsn, targetExp),
                   expTrace,
                   ctx,
                   readObjs,
@@ -1374,6 +1415,27 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       default:
         return rhsVal;
     }
+  }
+
+  /**
+   * Returns an ASN safe to prepend on a clause without triggering receiver AS-loop rejection:
+   * preserves any existing foreign ASN on {@code cv} (allowing safe shortening on iBGP), else uses
+   * {@code peerAsn} if it differs from {@code receiverAsn}.
+   */
+  @Nullable
+  private static Long chooseSafePrependAsn(
+      @Nullable ClauseView cv, long peerAsn, @Nullable Long receiverAsn) {
+    if (cv != null && !cv.prependAsns.isEmpty()) {
+      for (Long asn : cv.prependAsns) {
+        if (receiverAsn == null || !receiverAsn.equals(asn)) {
+          return asn;
+        }
+      }
+    }
+    if (receiverAsn == null || peerAsn != receiverAsn) {
+      return peerAsn;
+    }
+    return null;
   }
 
   private static String repeatAsn(long asn, int count) {

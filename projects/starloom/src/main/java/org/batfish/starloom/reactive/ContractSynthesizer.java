@@ -26,6 +26,7 @@ import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
+import org.batfish.starloom.edit.PolicyEditApplier.ClauseView;
 import org.batfish.starloom.model.DeviceContract;
 import org.batfish.starloom.model.NetworkIntent;
 import org.batfish.starloom.model.PrefixTarget;
@@ -173,16 +174,26 @@ public final class ContractSynthesizer {
     final String vrf;
     final Prefix prefix;
     final RouteField field;
+    final boolean isProtected;
 
-    ClosureItem(String device, String vrf, Prefix prefix, RouteField field) {
+    ClosureItem(String device, String vrf, Prefix prefix, RouteField field, boolean isProtected) {
       this.device = device;
       this.vrf = vrf;
       this.prefix = prefix;
       this.field = field;
+      this.isProtected = isProtected;
     }
 
     String key() {
-      return device + "|" + vrf + "|" + prefix + "|" + field.name();
+      return device
+          + "|"
+          + vrf
+          + "|"
+          + prefix
+          + "|"
+          + field.name()
+          + "|"
+          + (isProtected ? "P" : "R");
     }
   }
 
@@ -211,7 +222,8 @@ public final class ContractSynthesizer {
     Map<String, MutableContract> builders = new TreeMap<>();
     Set<NetworkIntent> violatedSet = new HashSet<>(initiallyViolatedIntents);
 
-    // 1. Record touched objects from applied edits and writtenObjects metadata.
+    // 1. Record touched objects from applied edits and writtenObjects metadata (supporting both
+    // canonical '|' keys and legacy ':' keys, resolving the actual VRF owning the written object).
     for (StarLoomEdit edit : appliedEdits) {
       String vrf = edit.getParams().getOrDefault("vrf", Configuration.DEFAULT_VRF_NAME);
       MutableContract mc = getOrCreate(builders, edit.getDevice(), vrf);
@@ -219,14 +231,7 @@ public final class ContractSynthesizer {
     }
     for (DerivationStep step : derivationSteps) {
       for (String written : step.getOption().getWrittenObjects()) {
-        int idx = written.indexOf(':');
-        if (idx > 0) {
-          String dev = written.substring(0, idx);
-          if (repairedSnapshot.getConfigurations().containsKey(dev)) {
-            MutableContract mc = getOrCreate(builders, dev, step.getTriggerVrf());
-            mc.repairedObjects.add(written);
-          }
-        }
+        recordWrittenObject(builders, repairedSnapshot, written, step.getTriggerVrf());
       }
     }
 
@@ -274,7 +279,8 @@ public final class ContractSynthesizer {
                 consumer.device,
                 a.getLhs().getVrf(),
                 p,
-                a.getLhs().getField());
+                a.getLhs().getField(),
+                false);
           }
         } else if (a.getLhs().getStage() == ObservationStage.BEST_ROUTE) {
           // Causality projection onto converged C': discard stale exploratory REQUEST assumptions
@@ -317,13 +323,15 @@ public final class ContractSynthesizer {
         visitedClosure);
 
     // 6. Run backward compositional closure up to route originators.
-    runBackwardClosure(builders, repairedSnapshot, eval, worklist, visitedClosure);
+    runBackwardClosure(
+        builders, repairedSnapshot, repairedInspector, eval, worklist, visitedClosure);
 
     // 7. Extract matched community-list dependencies from ClauseTraces for all participating
     // devices across repaired and coupled protected prefixes, then finish any new upstream closure.
     extractPolicyCommunityAssumptions(
         builders, repairedSnapshot, repairedInspector, eval, worklist, visitedClosure);
-    runBackwardClosure(builders, repairedSnapshot, eval, worklist, visitedClosure);
+    runBackwardClosure(
+        builders, repairedSnapshot, repairedInspector, eval, worklist, visitedClosure);
 
     // 8. Build immutable contracts and run full witness, compositional coverage, and explicit DAG
     // acyclicity checks.
@@ -355,7 +363,7 @@ public final class ContractSynthesizer {
         u.repairPrefixes.addAll(lhs.getTarget().getMembers());
         u.guarantees.add(assumption);
         for (Prefix p : lhs.getTarget().getMembers()) {
-          enqueueClosure(worklist, visitedClosure, lhsDev, lhsVrf, p, lhs.getField());
+          enqueueClosure(worklist, visitedClosure, lhsDev, lhsVrf, p, lhs.getField(), false);
         }
       }
       return;
@@ -370,14 +378,15 @@ public final class ContractSynthesizer {
       MutableContract u1 = getOrCreate(builders, lhsDev, lhsVrf);
       u1.repairPrefixes.addAll(lhs.getTarget().getMembers());
       for (Prefix p : lhs.getTarget().getMembers()) {
-        enqueueClosure(worklist, visitedClosure, lhsDev, lhsVrf, p, lhs.getField());
+        enqueueClosure(worklist, visitedClosure, lhsDev, lhsVrf, p, lhs.getField(), false);
       }
     }
     if (ref != null && !ref.getDevice().equals(consumerDevice)) {
       MutableContract u2 = getOrCreate(builders, ref.getDevice(), ref.getVrf());
       u2.repairPrefixes.addAll(ref.getTarget().getMembers());
       for (Prefix p : ref.getTarget().getMembers()) {
-        enqueueClosure(worklist, visitedClosure, ref.getDevice(), ref.getVrf(), p, ref.getField());
+        enqueueClosure(
+            worklist, visitedClosure, ref.getDevice(), ref.getVrf(), p, ref.getField(), false);
       }
     }
   }
@@ -416,7 +425,8 @@ public final class ContractSynthesizer {
           u.repairPrefixes.add(prefix);
         }
         u.guarantees.add(present);
-        enqueueClosure(worklist, visitedClosure, nh, consumer.vrf, prefix, RouteField.PRESENT);
+        enqueueClosure(
+            worklist, visitedClosure, nh, consumer.vrf, prefix, RouteField.PRESENT, asProtected);
       }
     }
   }
@@ -522,10 +532,8 @@ public final class ContractSynthesizer {
       Set<String> visitedClosure) {
     List<MutableContract> snapshotContracts = new java.util.ArrayList<>(builders.values());
     for (MutableContract consumer : snapshotContracts) {
-      if (!Configuration.DEFAULT_VRF_NAME.equals(consumer.vrf)) {
-        continue;
-      }
-      // Collect peers already referenced as upstream providers for each prefix on consumer.
+      // Collect peers already referenced as upstream providers for each prefix on consumer across
+      // ALL VRFs (default and non-default).
       Map<Prefix, Set<String>> assumedPeersByPrefix = new LinkedHashMap<>();
       for (SymbolicConstraint a : consumer.assumptions) {
         String lhsDev = a.getLhs().getDevice();
@@ -546,12 +554,15 @@ public final class ContractSynthesizer {
 
       for (Map.Entry<Prefix, Set<String>> entry : assumedPeersByPrefix.entrySet()) {
         Prefix p = entry.getKey();
+        boolean isProtected =
+            consumer.protectedPrefixes.contains(p) && !consumer.repairPrefixes.contains(p);
         for (String peer : entry.getValue()) {
           extractMatchedCommunitiesFromTrace(
               consumer,
               peer,
               p,
-              inspector.getExportTrace(peer, consumer.device, p),
+              isProtected,
+              inspector.getExportTrace(consumer.vrf, peer, consumer.device, p),
               snap,
               eval,
               builders,
@@ -561,7 +572,8 @@ public final class ContractSynthesizer {
               consumer,
               peer,
               p,
-              inspector.getImportTrace(consumer.device, peer, p),
+              isProtected,
+              inspector.getImportTrace(consumer.vrf, consumer.device, peer, p),
               snap,
               eval,
               builders,
@@ -576,6 +588,7 @@ public final class ContractSynthesizer {
       MutableContract consumer,
       String peer,
       Prefix prefix,
+      boolean isProtected,
       @Nullable ClauseTrace trace,
       SimulationSnapshot snap,
       ConstraintEvaluator eval,
@@ -620,7 +633,13 @@ public final class ContractSynthesizer {
           MutableContract peerContract = getOrCreate(builders, peer, consumer.vrf);
           peerContract.guarantees.add(commAssume);
           enqueueClosure(
-              worklist, visitedClosure, peer, consumer.vrf, prefix, RouteField.COMMUNITIES);
+              worklist,
+              visitedClosure,
+              peer,
+              consumer.vrf,
+              prefix,
+              RouteField.COMMUNITIES,
+              isProtected);
         }
       }
     }
@@ -629,6 +648,7 @@ public final class ContractSynthesizer {
   private static void runBackwardClosure(
       Map<String, MutableContract> builders,
       SimulationSnapshot snap,
+      PolicySliceInspector inspector,
       ConstraintEvaluator eval,
       Deque<ClosureItem> worklist,
       Set<String> visitedClosure) {
@@ -646,6 +666,38 @@ public final class ContractSynthesizer {
                 ConstraintValue.ofBool(false));
         if (eval.evaluate(absent)) {
           mc.guarantees.add(absent);
+        }
+        // Soundness of absent transit guarantees: if device has active BGP peers that also lack
+        // item.prefix (and are not downstream consumers already depending on device for
+        // item.prefix), require those peers' absence in A_device and close upstream so starting
+        // origination upstream invalidates A_device rather than silently breaking G_device.
+        for (String peer : inspector.getActivePeerDevices(item.vrf, item.device)) {
+          if (eval.findOverallBestRoute(peer, item.vrf, item.prefix) != null) {
+            continue;
+          }
+          if (wouldCreateAssumptionCycle(builders, peer, item.device, item.vrf, item.prefix)) {
+            continue;
+          }
+          SymbolicConstraint peerAbsent =
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(
+                      item.vrf, peer, PrefixTarget.of(item.prefix), RouteField.PRESENT),
+                  ConstraintOp.EQ,
+                  ConstraintValue.ofBool(false));
+          if (eval.evaluate(peerAbsent)) {
+            mc.assumptions.add(peerAbsent);
+            MutableContract peerContract = getOrCreate(builders, peer, item.vrf);
+            recordPrefixPolarity(peerContract, item.prefix, item.isProtected);
+            peerContract.guarantees.add(peerAbsent);
+            enqueueClosure(
+                worklist,
+                visitedClosure,
+                peer,
+                item.vrf,
+                item.prefix,
+                RouteField.PRESENT,
+                item.isProtected);
+          }
         }
         continue;
       }
@@ -685,7 +737,7 @@ public final class ContractSynthesizer {
         continue;
       }
 
-      // Assume upstream has a route for prefix and propagate upstream closure.
+      // Assume upstream has a route for prefix and propagate upstream closure preserving polarity.
       SymbolicConstraint upPresent =
           new SymbolicConstraint(
               ObservationPoint.bestRoute(
@@ -695,10 +747,16 @@ public final class ContractSynthesizer {
       if (eval.evaluate(upPresent)) {
         mc.assumptions.add(upPresent);
         MutableContract upContract = getOrCreate(builders, upstream, item.vrf);
-        upContract.repairPrefixes.add(item.prefix);
+        recordPrefixPolarity(upContract, item.prefix, item.isProtected);
         upContract.guarantees.add(upPresent);
         enqueueClosure(
-            worklist, visitedClosure, upstream, item.vrf, item.prefix, RouteField.PRESENT);
+            worklist,
+            visitedClosure,
+            upstream,
+            item.vrf,
+            item.prefix,
+            RouteField.PRESENT,
+            item.isProtected);
       }
 
       // Propagate guaranteed community membership upstream whenever the upstream provider also
@@ -724,15 +782,23 @@ public final class ContractSynthesizer {
           if (eval.evaluate(upComm)) {
             mc.assumptions.add(upComm);
             MutableContract upContract = getOrCreate(builders, upstream, item.vrf);
+            recordPrefixPolarity(upContract, item.prefix, item.isProtected);
             upContract.guarantees.add(upComm);
             enqueueClosure(
-                worklist, visitedClosure, upstream, item.vrf, item.prefix, RouteField.COMMUNITIES);
+                worklist,
+                visitedClosure,
+                upstream,
+                item.vrf,
+                item.prefix,
+                RouteField.COMMUNITIES,
+                item.isProtected);
           }
         }
       }
 
-      // Emit parameterized transfer guarantee for numeric attributes (e.g., AS_PATH_LEN, MED,
-      // LOCAL_PREF, METRIC) instead of hardcoding snapshot constants.
+      // Emit sound numeric guarantee: use parameterized RELATIVE_REF ONLY when the protocol and
+      // edge policies genuinely preserve/add to the upstream attribute; use concrete constant
+      // guarantees when the protocol resets or the policy overwrites to a fixed value.
       if (isTransferNumericField(item.field)) {
         ObservationPoint selfPt =
             ObservationPoint.bestRoute(
@@ -742,7 +808,8 @@ public final class ContractSynthesizer {
                 item.vrf, upstream, PrefixTarget.of(item.prefix), item.field);
         Long selfVal = eval.readNumericField(selfPt, item.prefix);
         Long upVal = eval.readNumericField(upPt, item.prefix);
-        if (selfVal != null && upVal != null) {
+        boolean additiveTransfer = isGenuineAdditiveTransfer(item, best, upstream, snap, inspector);
+        if (additiveTransfer && selfVal != null && upVal != null) {
           BigInteger diff = BigInteger.valueOf(selfVal).subtract(BigInteger.valueOf(upVal));
           if (diff.compareTo(BigInteger.valueOf(Long.MIN_VALUE)) >= 0
               && diff.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) <= 0) {
@@ -751,34 +818,151 @@ public final class ContractSynthesizer {
                     selfPt, ConstraintOp.EQ, ConstraintValue.relativeRef(upPt, diff.longValue()));
             if (eval.evaluate(transfer)) {
               mc.guarantees.add(transfer);
-              enqueueClosure(worklist, visitedClosure, upstream, item.vrf, item.prefix, item.field);
+              enqueueClosure(
+                  worklist,
+                  visitedClosure,
+                  upstream,
+                  item.vrf,
+                  item.prefix,
+                  item.field,
+                  item.isProtected);
             }
           }
         } else if (selfVal != null) {
-          // Upstream is a non-BGP originator (e.g., CONNECTED) whose AS_PATH_LEN/MED is undefined;
-          // emit exact origination-boundary guarantee and require upstream PROTOCOL == CONNECTED.
           SymbolicConstraint exact =
               new SymbolicConstraint(selfPt, ConstraintOp.EQ, ConstraintValue.ofLong(selfVal));
           if (eval.evaluate(exact)) {
             mc.guarantees.add(exact);
           }
-          AbstractRoute upBest = eval.findOverallBestRoute(upstream, item.vrf, item.prefix);
-          if (upBest != null) {
-            SymbolicConstraint upProto =
-                new SymbolicConstraint(
-                    ObservationPoint.bestRoute(
-                        item.vrf, upstream, PrefixTarget.of(item.prefix), RouteField.PROTOCOL),
-                    ConstraintOp.EQ,
-                    ConstraintValue.ofProtocol(upBest.getProtocol()));
-            if (eval.evaluate(upProto)) {
-              mc.assumptions.add(upProto);
-              MutableContract upContract = getOrCreate(builders, upstream, item.vrf);
-              upContract.guarantees.add(upProto);
+          // When upstream is a non-BGP originator (e.g., CONNECTED), also tie to its protocol.
+          if (upVal == null) {
+            AbstractRoute upBest = eval.findOverallBestRoute(upstream, item.vrf, item.prefix);
+            if (upBest != null) {
+              SymbolicConstraint upProto =
+                  new SymbolicConstraint(
+                      ObservationPoint.bestRoute(
+                          item.vrf, upstream, PrefixTarget.of(item.prefix), RouteField.PROTOCOL),
+                      ConstraintOp.EQ,
+                      ConstraintValue.ofProtocol(upBest.getProtocol()));
+              if (eval.evaluate(upProto)) {
+                mc.assumptions.add(upProto);
+                MutableContract upContract = getOrCreate(builders, upstream, item.vrf);
+                recordPrefixPolarity(upContract, item.prefix, item.isProtected);
+                upContract.guarantees.add(upProto);
+              }
             }
           }
         }
       }
     }
+  }
+
+  /**
+   * Returns {@code true} iff {@code item.field} is genuinely transformed additively (or preserved
+   * without reset/overwrite) from {@code upstream} to {@code item.device} under RFC protocol rules
+   * and matched export/import policies.
+   */
+  private static boolean isGenuineAdditiveTransfer(
+      ClosureItem item,
+      AbstractRoute best,
+      String upstream,
+      SimulationSnapshot snap,
+      PolicySliceInspector inspector) {
+    RoutingProtocol proto = best.getProtocol();
+    if (item.field == RouteField.AS_PATH_LEN) {
+      return proto == RoutingProtocol.BGP || proto == RoutingProtocol.IBGP;
+    }
+    if (item.field == RouteField.METRIC
+        && proto != RoutingProtocol.BGP
+        && proto != RoutingProtocol.IBGP) {
+      // IGP (OSPF/IS-IS) path metric is genuinely additive along link costs.
+      return true;
+    }
+    // Across eBGP, RFC 4271 never transfers upstream LOCAL_PREF or transit MED/METRIC.
+    if (proto == RoutingProtocol.BGP) {
+      return false;
+    }
+    if (proto == RoutingProtocol.IBGP) {
+      ClauseTrace exp = inspector.getExportTrace(item.vrf, upstream, item.device, item.prefix);
+      ClauseTrace imp = inspector.getImportTrace(item.vrf, item.device, upstream, item.prefix);
+      ClauseView expCv = resolveClauseView(snap, upstream, exp);
+      ClauseView impCv = resolveClauseView(snap, item.device, imp);
+      if (item.field == RouteField.LOCAL_PREF) {
+        return (expCv == null || expCv.localPref == null)
+            && (impCv == null || impCv.localPref == null);
+      }
+      if (item.field == RouteField.MED || item.field == RouteField.METRIC) {
+        return (expCv == null || expCv.med == null) && (impCv == null || impCv.med == null);
+      }
+    }
+    return false;
+  }
+
+  @Nullable
+  private static ClauseView resolveClauseView(
+      SimulationSnapshot snap, String owner, @Nullable ClauseTrace trace) {
+    if (trace == null || trace.policyName == null || trace.matchedSeq == null) {
+      return null;
+    }
+    Configuration cfg = snap.getConfigurations().get(owner);
+    if (cfg == null) {
+      return null;
+    }
+    org.batfish.datamodel.routing_policy.RoutingPolicy pol =
+        cfg.getRoutingPolicies().get(trace.policyName);
+    if (pol == null) {
+      return null;
+    }
+    for (ClauseView cv : org.batfish.starloom.edit.PolicyEditApplier.extractClauses(pol)) {
+      if (cv.seq == trace.matchedSeq) {
+        return cv;
+      }
+    }
+    return null;
+  }
+
+  private static void recordPrefixPolarity(
+      MutableContract contract, Prefix prefix, boolean isProtected) {
+    if (isProtected) {
+      if (!contract.repairPrefixes.contains(prefix)) {
+        contract.protectedPrefixes.add(prefix);
+      }
+    } else {
+      contract.repairPrefixes.add(prefix);
+    }
+  }
+
+  private static boolean wouldCreateAssumptionCycle(
+      Map<String, MutableContract> builders,
+      String candidateProvider,
+      String consumerDevice,
+      String vrf,
+      Prefix prefix) {
+    // Check if candidateProvider already transitively assumes consumerDevice for (vrf, prefix).
+    Set<String> seen = new HashSet<>();
+    Deque<String> q = new ArrayDeque<>();
+    seen.add(candidateProvider);
+    q.add(candidateProvider);
+    while (!q.isEmpty()) {
+      String cur = q.poll();
+      MutableContract curMc = builders.get(DeviceContract.contractKey(cur, vrf));
+      if (curMc == null) {
+        continue;
+      }
+      for (SymbolicConstraint a : curMc.assumptions) {
+        if (!a.getLhs().getTarget().contains(prefix)) {
+          continue;
+        }
+        String dep = a.getLhs().getDevice();
+        if (consumerDevice.equals(dep)) {
+          return true;
+        }
+        if (seen.add(dep)) {
+          q.add(dep);
+        }
+      }
+    }
+    return false;
   }
 
   private static void addConcreteNumericGuaranteeIfApplicable(
@@ -845,8 +1029,9 @@ public final class ContractSynthesizer {
       String device,
       String vrf,
       Prefix prefix,
-      RouteField field) {
-    ClosureItem item = new ClosureItem(device, vrf, prefix, field);
+      RouteField field,
+      boolean isProtected) {
+    ClosureItem item = new ClosureItem(device, vrf, prefix, field, isProtected);
     if (visited.add(item.key())) {
       worklist.add(item);
     }
@@ -864,28 +1049,47 @@ public final class ContractSynthesizer {
         if (!eval.evaluate(a)) {
           errors.add("Unwitnessed assumption on " + c.getContractKey() + ": " + a.canonicalKey());
         }
-        // Compositional coverage check: referenced neighbor must have a contract with guarantees.
+        // Compositional coverage check: referenced neighbor must provide matching guarantee.
         String lhsDev = a.getLhs().getDevice();
-        if (!lhsDev.equals(c.getDevice())) {
+        if (!lhsDev.equals(c.getDevice()) || !a.getLhs().getVrf().equals(c.getVrf())) {
           String nbrKey = DeviceContract.contractKey(lhsDev, a.getLhs().getVrf());
           DeviceContract nbr = contracts.get(nbrKey);
           if (nbr == null || nbr.getGuarantees().isEmpty()) {
             errors.add(
                 "Missing compositional provider contract " + nbrKey + " for " + a.canonicalKey());
-          } else if (a.getRhs().getKind() != ConstraintValue.Kind.RELATIVE_REF
-              && !nbr.getGuarantees().contains(a)) {
-            errors.add("Provider " + nbrKey + " does not explicitly guarantee " + a.canonicalKey());
+          } else if (a.getRhs().getKind() != ConstraintValue.Kind.RELATIVE_REF) {
+            if (!nbr.getGuarantees().contains(a)) {
+              errors.add(
+                  "Provider " + nbrKey + " does not explicitly guarantee " + a.canonicalKey());
+            }
+          } else if (!providerCoversNumericPoint(nbr, a.getLhs())) {
+            errors.add(
+                "Provider "
+                    + nbrKey
+                    + " does not guarantee numeric field "
+                    + a.getLhs().getField()
+                    + " for "
+                    + a.canonicalKey());
           }
         }
         if (a.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF) {
           ObservationPoint ref = a.getRhs().getRefPoint();
-          if (ref != null && !ref.getDevice().equals(c.getDevice())) {
+          if (ref != null
+              && (!ref.getDevice().equals(c.getDevice()) || !ref.getVrf().equals(c.getVrf()))) {
             String refKey = DeviceContract.contractKey(ref.getDevice(), ref.getVrf());
             DeviceContract nbr = contracts.get(refKey);
             if (nbr == null || nbr.getGuarantees().isEmpty()) {
               errors.add(
                   "Missing compositional ref-provider contract "
                       + refKey
+                      + " for "
+                      + a.canonicalKey());
+            } else if (!providerCoversNumericPoint(nbr, ref)) {
+              errors.add(
+                  "Ref-provider "
+                      + refKey
+                      + " does not guarantee numeric field "
+                      + ref.getField()
                       + " for "
                       + a.canonicalKey());
             }
@@ -901,11 +1105,31 @@ public final class ContractSynthesizer {
     return errors;
   }
 
+  private static boolean providerCoversNumericPoint(DeviceContract nbr, ObservationPoint pt) {
+    for (Prefix member : pt.getTarget().getMembers()) {
+      boolean covered = false;
+      for (SymbolicConstraint g : nbr.getGuarantees()) {
+        if (g.getLhs().getStage() == ObservationStage.BEST_ROUTE
+            && g.getLhs().getDevice().equals(pt.getDevice())
+            && g.getLhs().getVrf().equals(pt.getVrf())
+            && g.getLhs().getField() == pt.getField()
+            && g.getLhs().getTarget().contains(member)) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Verifies via Kahn topological sort that the synthesized {@code (device, vrf, prefix)}
-   * Assume-Guarantee dependency graph is strictly acyclic, preventing circular reasoning across
-   * devices (e.g., {@code r1} assuming {@code r2.best[P]} while {@code r2} assumes {@code
-   * r1.best[P]}).
+   * Assume-Guarantee dependency graph is strictly acyclic across both assumptions and cross-prefix
+   * {@code RELATIVE_REF} transfer guarantees (catching self-loops, same-device cross-VRF cycles,
+   * and unanchored cross-prefix cycles).
    */
   @Nonnull
   public static List<String> verifyDependencyGraphAcyclic(
@@ -920,16 +1144,30 @@ public final class ContractSynthesizer {
         for (Prefix p : a.getLhs().getTarget().getMembers()) {
           String consumerNode = depNode(c.getDevice(), c.getVrf(), p);
           inDegree.putIfAbsent(consumerNode, 0);
-          if (!lhsDev.equals(c.getDevice())) {
-            String providerNode = depNode(lhsDev, lhsVrf, p);
-            addDepEdge(providerNode, consumerNode, adj, inDegree);
-          }
+          String providerNode = depNode(lhsDev, lhsVrf, p);
+          // Add edge even when providerNode == consumerNode (self-loop) or same-device cross-VRF.
+          addDepEdge(providerNode, consumerNode, adj, inDegree);
           if (a.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF) {
             ObservationPoint ref = a.getRhs().getRefPoint();
-            if (ref != null && !ref.getDevice().equals(c.getDevice())) {
+            if (ref != null) {
               for (Prefix rp : ref.getTarget().getMembers()) {
                 String refProviderNode = depNode(ref.getDevice(), ref.getVrf(), rp);
                 addDepEdge(refProviderNode, consumerNode, adj, inDegree);
+              }
+            }
+          }
+        }
+      }
+      // Also capture cross-prefix / cross-device transfer dependencies declared in guarantees.
+      for (SymbolicConstraint g : c.getGuarantees()) {
+        if (g.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF) {
+          ObservationPoint ref = g.getRhs().getRefPoint();
+          if (ref != null) {
+            for (Prefix p : g.getLhs().getTarget().getMembers()) {
+              String targetNode = depNode(g.getLhs().getDevice(), g.getLhs().getVrf(), p);
+              for (Prefix rp : ref.getTarget().getMembers()) {
+                String refNode = depNode(ref.getDevice(), ref.getVrf(), rp);
+                addDepEdge(refNode, targetNode, adj, inDegree);
               }
             }
           }
@@ -968,6 +1206,36 @@ public final class ContractSynthesizer {
     return new java.util.ArrayList<>(
         Collections.singletonList(
             "Circular Assume-Guarantee dependency cycle detected among: " + cycleNodes));
+  }
+
+  private static void recordWrittenObject(
+      Map<String, MutableContract> builders,
+      SimulationSnapshot snap,
+      String written,
+      String fallbackTriggerVrf) {
+    // Support both canonical pipe-delimited (`dev|kind|obj`) and legacy colon-delimited
+    // (`dev:kind:obj`) object identifiers.
+    String[] parts = written.indexOf('|') > 0 ? written.split("\\|", 3) : written.split(":", 3);
+    if (parts.length < 2 || parts[0].isEmpty()) {
+      return;
+    }
+    String dev = parts[0];
+    Configuration devCfg = snap.getConfigurations().get(dev);
+    if (devCfg == null) {
+      return;
+    }
+    String kind = parts[1];
+    String objName = parts.length >= 3 ? parts[2] : "";
+    String targetVrf;
+    if (("bgp".equals(kind) || "static".equals(kind)) && devCfg.getVrfs().containsKey(objName)) {
+      targetVrf = objName;
+    } else if (devCfg.getVrfs().containsKey(fallbackTriggerVrf)) {
+      targetVrf = fallbackTriggerVrf;
+    } else {
+      targetVrf = Configuration.DEFAULT_VRF_NAME;
+    }
+    MutableContract mc = getOrCreate(builders, dev, targetVrf);
+    mc.repairedObjects.add(written);
   }
 
   private static String depNode(String device, String vrf, Prefix prefix) {

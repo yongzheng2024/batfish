@@ -504,9 +504,12 @@ public final class StarLoomEngine {
     }
 
     PriorityQueue<SearchNode> pq = new PriorityQueue<>(NODE_ORDER);
-    Set<String> enqueuedKeys = new HashSet<>();
+    Map<String, Integer> bestDepthByKey = new LinkedHashMap<>();
+    Map<String, CachedSimulation> simulatedCache = new LinkedHashMap<>();
+    Set<String> solvedKeys = new HashSet<>();
     String rootKey = StarLoomEdit.bundleKey(Collections.emptyList());
-    enqueuedKeys.add(rootKey);
+    bestDepthByKey.put(rootKey, 0);
+    simulatedCache.put(rootKey, new CachedSimulation(baseSnapshot, baseInspector, baseLoc));
     pq.add(
         new SearchNode(
             Collections.emptyList(),
@@ -528,11 +531,8 @@ public final class StarLoomEngine {
     while (!pq.isEmpty()) {
       SearchNode next = pq.peek();
       if (bestCost != null) {
-        int costCeiling =
-            config.getSearchMode() == SearchMode.WITH_COST_SLACK
-                ? bestCost + config.getCostSlack()
-                : bestCost;
-        if (next.cost > costCeiling) {
+        long ceiling = costCeiling(bestCost, config);
+        if ((long) next.cost > ceiling) {
           terminationReason =
               config.getSearchMode() == SearchMode.WITH_COST_SLACK
                   ? TerminationReason.SLACK_EXHAUSTED
@@ -547,35 +547,53 @@ public final class StarLoomEngine {
       }
 
       SearchNode node = pq.poll();
+      // Skip stale deeper duplicate if a shallower arrival to the exact same diff already exists,
+      // or if this exact diff was already recorded as a verified solution.
+      Integer bestKnownDepth = bestDepthByKey.get(node.bundleKey);
+      if ((bestKnownDepth != null && node.depth > bestKnownDepth)
+          || solvedKeys.contains(node.bundleKey)) {
+        continue;
+      }
+
       SimulationSnapshot snap = node.preSimulatedSnapshot;
       PolicySliceInspector inspector = node.preSimulatedInspector;
       LocalizationResult loc = node.preSimulatedLocalization;
 
       if (snap == null) {
-        if (simulationsRun >= config.getMaxSimulations()) {
-          minTruncatedCost = minNullable(minTruncatedCost, node.cost);
-          terminationReason = TerminationReason.MAX_SIMULATIONS_REACHED;
-          break;
+        CachedSimulation cached = simulatedCache.get(node.bundleKey);
+        if (cached != null) {
+          snap = cached.snapshot;
+          inspector = cached.inspector;
+          loc = cached.localization;
+        } else {
+          if (simulationsRun >= config.getMaxSimulations()) {
+            minTruncatedCost = minNullable(minTruncatedCost, node.cost);
+            terminationReason = TerminationReason.MAX_SIMULATIONS_REACHED;
+            break;
+          }
+          SortedMap<String, Configuration> mutated;
+          try {
+            mutated =
+                BatfishConfigEditor.applyEdits(
+                    baseSnapshot.getConfigurations(), baseSnapshot.getLayer3Topology(), node.edits);
+          } catch (IllegalArgumentException | IllegalStateException e) {
+            // Skip infeasible edit combination without failing the search.
+            continue;
+          }
+          snap = BatfishSimulationAdapter.simulateFromConfigurations(mutated);
+          simulationsRun++;
+          inspector = new PolicySliceInspector(snap);
+          loc =
+              TriggerLocalizer.localizeIntents(
+                  snap, inspector, intents, config.getIntentEvaluator());
+          simulatedCache.put(node.bundleKey, new CachedSimulation(snap, inspector, loc));
         }
-        SortedMap<String, Configuration> mutated;
-        try {
-          mutated =
-              BatfishConfigEditor.applyEdits(
-                  baseSnapshot.getConfigurations(), baseSnapshot.getLayer3Topology(), node.edits);
-        } catch (IllegalArgumentException | IllegalStateException e) {
-          // Skip infeasible edit combination without failing the search.
-          continue;
-        }
-        snap = BatfishSimulationAdapter.simulateFromConfigurations(mutated);
-        simulationsRun++;
-        inspector = new PolicySliceInspector(snap);
-        loc =
-            TriggerLocalizer.localizeIntents(snap, inspector, intents, config.getIntentEvaluator());
       }
       statesExplored++;
 
       // Check full specification satisfaction on the verified IBDP snapshot.
       if (loc.isAllSatisfied()) {
+        solvedKeys.add(node.bundleKey);
         SynthesisResult syn =
             ContractSynthesizer.synthesize(
                 snap, inspector, intents, baseLoc.getViolatedIntents(), node.edits, node.steps);
@@ -610,8 +628,8 @@ public final class StarLoomEngine {
       // Non-early-pruning expansion: even if node did not reduce violation count yet, expand it
       // (within depth/cost budget) so multi-fault joint repairs compose cleanly.
       if (node.depth >= config.getMaxDepth()) {
-        // Depth truncation could prevent reaching a cheaper deeper descendant.
-        minTruncatedCost = minNullable(minTruncatedCost, node.cost + 1);
+        // Depth truncation could hide a zero-cost or low-cost deeper extension from this node.
+        minTruncatedCost = minNullable(minTruncatedCost, node.cost);
         continue;
       }
 
@@ -624,25 +642,31 @@ public final class StarLoomEngine {
               ReactiveDeviceHandler.DEFAULT_MAX_COMBINED_OPTIONS);
 
       List<TriggerOptionPair> bestPerTrigger = new ArrayList<>();
+      boolean[] expansionHadCutoff = new boolean[] {false};
       for (DeviceTrigger trigger : loc.getTriggers()) {
         List<Option> triggerOptions =
-            collectOptionsForTrigger(trigger, node.depth, handler, config);
+            collectOptionsForTrigger(trigger, node.depth, handler, config, expansionHadCutoff);
         if (triggerOptions.isEmpty()) {
           continue;
         }
         bestPerTrigger.add(new TriggerOptionPair(trigger, triggerOptions.get(0)));
         for (Option opt : triggerOptions) {
           Integer truncated =
-              tryEnqueueChild(node, trigger, opt, bestCost, config, enqueuedKeys, pq);
+              tryEnqueueChild(node, trigger, opt, bestCost, config, bestDepthByKey, pq);
           minTruncatedCost = minNullable(minTruncatedCost, truncated);
         }
+      }
+      if (expansionHadCutoff[0]) {
+        // A recursive hop-depth or message-budget cutoff during this node's reactive dispatch
+        // may have hidden a cheaper option extending node.
+        minTruncatedCost = minNullable(minTruncatedCost, node.cost);
       }
 
       // Disjoint-batch fast-path: opportunistically merge min-cost options across multiple
       // independent triggers while retaining single-step edges for optimality.
       if (config.isEnableDisjointBatching() && bestPerTrigger.size() > 1) {
         Integer truncated =
-            tryEnqueueDisjointBatch(node, bestPerTrigger, bestCost, config, enqueuedKeys, pq);
+            tryEnqueueDisjointBatch(node, bestPerTrigger, bestCost, config, bestDepthByKey, pq);
         minTruncatedCost = minNullable(minTruncatedCost, truncated);
       }
     }
@@ -669,8 +693,33 @@ public final class StarLoomEngine {
         baseLoc.getIntactIntents());
   }
 
+  private static final class CachedSimulation {
+    final SimulationSnapshot snapshot;
+    final PolicySliceInspector inspector;
+    final LocalizationResult localization;
+
+    CachedSimulation(
+        SimulationSnapshot snapshot,
+        PolicySliceInspector inspector,
+        LocalizationResult localization) {
+      this.snapshot = snapshot;
+      this.inspector = inspector;
+      this.localization = localization;
+    }
+  }
+
+  private static long costCeiling(int bestCost, EngineConfig config) {
+    return config.getSearchMode() == SearchMode.WITH_COST_SLACK
+        ? (long) bestCost + (long) config.getCostSlack()
+        : (long) bestCost;
+  }
+
   private static List<Option> collectOptionsForTrigger(
-      DeviceTrigger trigger, int depth, ReactiveDeviceHandler handler, EngineConfig config) {
+      DeviceTrigger trigger,
+      int depth,
+      ReactiveDeviceHandler handler,
+      EngineConfig config,
+      boolean[] expansionHadCutoff) {
     Map<String, Option> dedup = new LinkedHashMap<>();
 
     // 1. Dispatch combined trigger query covering all local goals on (device, vrf).
@@ -683,7 +732,8 @@ public final class StarLoomEngine {
         "comb",
         handler,
         config,
-        dedup);
+        dedup,
+        expansionHadCutoff);
 
     // 2. When multiple violated intents coexist on the same trigger, also dispatch per-intent
     // queries so an UNSAT or cap-truncated sibling goal cannot deadlock solvable intents.
@@ -705,7 +755,8 @@ public final class StarLoomEngine {
             "ind" + (idx++),
             handler,
             config,
-            dedup);
+            dedup,
+            expansionHadCutoff);
       }
     }
 
@@ -726,7 +777,8 @@ public final class StarLoomEngine {
       String branchSuffix,
       ReactiveDeviceHandler handler,
       EngineConfig config,
-      Map<String, Option> dedup) {
+      Map<String, Option> dedup,
+      boolean[] expansionHadCutoff) {
     if (goals.isEmpty() || prefixes.isEmpty()) {
       return;
     }
@@ -748,6 +800,9 @@ public final class StarLoomEngine {
             goals,
             0);
     ReactiveReply reply = messenger.dispatch(req);
+    if (messenger.getDepthCutoffs() > 0 || messenger.getBudgetCutoffs() > 0) {
+      expansionHadCutoff[0] = true;
+    }
     if (reply.getStatus() == ReplyStatus.CONDITIONAL) {
       for (Option opt : reply.getOptions()) {
         if (opt.getEdits().isEmpty()) {
@@ -766,7 +821,7 @@ public final class StarLoomEngine {
       Option opt,
       @Nullable Integer bestCost,
       EngineConfig config,
-      Set<String> enqueuedKeys,
+      Map<String, Integer> bestDepthByKey,
       PriorityQueue<SearchNode> pq) {
     Option parentEnvelope =
         new Option(
@@ -792,23 +847,20 @@ public final class StarLoomEngine {
     if (nextCost > config.getMaxCost()) {
       return nextCost;
     }
-    if (bestCost != null) {
-      int ceiling =
-          config.getSearchMode() == SearchMode.WITH_COST_SLACK
-              ? bestCost + config.getCostSlack()
-              : bestCost;
-      if (nextCost > ceiling) {
-        return null;
-      }
-    }
-    String key = StarLoomEdit.bundleKey(nextEdits);
-    if (!enqueuedKeys.add(key)) {
+    if (bestCost != null && (long) nextCost > costCeiling(bestCost, config)) {
       return null;
     }
+    int nextDepth = parent.depth + 1;
+    String key = StarLoomEdit.bundleKey(nextEdits);
+    Integer prevDepth = bestDepthByKey.get(key);
+    if (prevDepth != null && prevDepth <= nextDepth) {
+      return null;
+    }
+    bestDepthByKey.put(key, nextDepth);
     List<DerivationStep> nextSteps = new ArrayList<>(parent.steps.size() + 1);
     nextSteps.addAll(parent.steps);
-    nextSteps.add(new DerivationStep(parent.depth + 1, trigger.getDevice(), trigger.getVrf(), opt));
-    pq.add(new SearchNode(nextEdits, nextCost, parent.depth + 1, key, nextSteps, null, null, null));
+    nextSteps.add(new DerivationStep(nextDepth, trigger.getDevice(), trigger.getVrf(), opt));
+    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null, null, null));
     return null;
   }
 
@@ -818,7 +870,7 @@ public final class StarLoomEngine {
       List<TriggerOptionPair> bestPerTrigger,
       @Nullable Integer bestCost,
       EngineConfig config,
-      Set<String> enqueuedKeys,
+      Map<String, Integer> bestDepthByKey,
       PriorityQueue<SearchNode> pq) {
     List<Option> toMerge = new ArrayList<>(bestPerTrigger.size() + 1);
     toMerge.add(
@@ -848,27 +900,24 @@ public final class StarLoomEngine {
     if (nextCost > config.getMaxCost()) {
       return nextCost;
     }
-    if (bestCost != null) {
-      int ceiling =
-          config.getSearchMode() == SearchMode.WITH_COST_SLACK
-              ? bestCost + config.getCostSlack()
-              : bestCost;
-      if (nextCost > ceiling) {
-        return null;
-      }
-    }
-    String key = StarLoomEdit.bundleKey(nextEdits);
-    if (!enqueuedKeys.add(key)) {
+    if (bestCost != null && (long) nextCost > costCeiling(bestCost, config)) {
       return null;
     }
+    int nextDepth = parent.depth + 1;
+    String key = StarLoomEdit.bundleKey(nextEdits);
+    Integer prevDepth = bestDepthByKey.get(key);
+    if (prevDepth != null && prevDepth <= nextDepth) {
+      return null;
+    }
+    bestDepthByKey.put(key, nextDepth);
     List<DerivationStep> nextSteps = new ArrayList<>(parent.steps.size() + bestPerTrigger.size());
     nextSteps.addAll(parent.steps);
     for (TriggerOptionPair pair : bestPerTrigger) {
       nextSteps.add(
           new DerivationStep(
-              parent.depth + 1, pair.trigger.getDevice(), pair.trigger.getVrf(), pair.option));
+              nextDepth, pair.trigger.getDevice(), pair.trigger.getVrf(), pair.option));
     }
-    pq.add(new SearchNode(nextEdits, nextCost, parent.depth + 1, key, nextSteps, null, null, null));
+    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null, null, null));
     return null;
   }
 

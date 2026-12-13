@@ -946,8 +946,14 @@ final class PolicyObjectRepairHelper {
       String direction,
       Prefix targetPrefix,
       ReactiveContext ctx) {
+    String receiverDev = "out".equals(direction) ? peer : owner;
     for (NetworkIntent intact : ctx.getIntactIntents()) {
       if (!"isolation".equals(intact.getCategory())) {
+        continue;
+      }
+      // Only treat this deny clause as protecting intact's isolation if intact.getDevice() is
+      // reachable from the receiving side of this edge in the L3 topology.
+      if (!isLayer3Connected(receiverDev, intact.getDevice(), ctx)) {
         continue;
       }
       for (Prefix p : intact.getTarget().getMembers()) {
@@ -969,6 +975,28 @@ final class PolicyObjectRepairHelper {
     return false;
   }
 
+  private static boolean isLayer3Connected(String src, String dst, ReactiveContext ctx) {
+    if (src.equals(dst)) {
+      return true;
+    }
+    Set<String> visited = new LinkedHashSet<>();
+    java.util.Deque<String> queue = new java.util.ArrayDeque<>();
+    visited.add(src);
+    queue.add(src);
+    while (!queue.isEmpty()) {
+      String cur = queue.poll();
+      for (String nbr : ctx.getInspector().getPhysicalL3Neighbors(cur)) {
+        if (dst.equals(nbr)) {
+          return true;
+        }
+        if (visited.add(nbr)) {
+          queue.add(nbr);
+        }
+      }
+    }
+    return false;
+  }
+
   @Nullable
   private static Integer findFreeSeqBefore(List<ClauseView> clauses, int denySeq) {
     int prevSeq = 0;
@@ -977,14 +1005,22 @@ final class PolicyObjectRepairHelper {
         prevSeq = cv.seq;
       }
     }
-    if (denySeq - prevSeq <= 1) {
-      return null;
-    }
     int preferred = denySeq - 5;
-    if (preferred > prevSeq && preferred < denySeq) {
+    if (preferred > prevSeq && preferred < denySeq && !hasClauseSeq(clauses, preferred)) {
       return preferred;
     }
-    return prevSeq + (denySeq - prevSeq) / 2;
+    if (denySeq - prevSeq > 1) {
+      return prevSeq + (denySeq - prevSeq) / 2;
+    }
+    // Contiguous clauses immediately precede denySeq (e.g., 9 and 10). Since trace reached
+    // denySeq, no earlier clause matched targetPrefix, so any earlier free seq in [1, denySeq-1]
+    // safely permits targetPrefix without altering any other prefix.
+    for (int cand = denySeq - 1; cand >= 1; cand--) {
+      if (!hasClauseSeq(clauses, cand)) {
+        return cand;
+      }
+    }
+    return null;
   }
 
   @Nullable
