@@ -1,10 +1,12 @@
 package org.batfish.starloom.reactive;
 
 import com.google.common.collect.ImmutableSortedSet;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -16,7 +18,10 @@ import javax.annotation.Nullable;
 import org.batfish.datamodel.AbstractRoute;
 import org.batfish.datamodel.AnnotatedRoute;
 import org.batfish.datamodel.Bgpv4Route;
+import org.batfish.datamodel.ConcreteInterfaceAddress;
+import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.GenericRib;
+import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RoutingProtocol;
@@ -239,19 +244,64 @@ public final class ConstraintEvaluator {
 
   private boolean rowMatchesPeer(BatfishSimulationAdapter.ForwardingRow row, String peerDevice) {
     Ip nhIp = row.getNextHopIp();
+    String iface = row.getNextHopInterface();
     if (nhIp != null && !Ip.AUTO.equals(nhIp)) {
-      Set<String> owners = _snapshot.getIpOwners().get(nhIp);
-      if (owners != null && owners.contains(peerDevice)) {
-        return true;
+      Set<String> resolved = new LinkedHashSet<>();
+      if (iface != null) {
+        NodeInterfacePair src = NodeInterfacePair.of(row.getNode(), iface);
+        for (NodeInterfacePair nbr : _snapshot.getLayer3Topology().getNeighbors(src)) {
+          if (nbr.getHostname().equals(row.getNode())) {
+            continue;
+          }
+          Configuration remote = _snapshot.getConfigurations().get(nbr.getHostname());
+          Interface remoteIface =
+              remote == null ? null : remote.getAllInterfaces().get(nbr.getInterface());
+          if (remoteIface != null && remoteIface.getActive() && interfaceHasIp(remoteIface, nhIp)) {
+            resolved.add(nbr.getHostname());
+          }
+        }
+      }
+      if (resolved.isEmpty()) {
+        for (Configuration cfg : _snapshot.getConfigurations().values()) {
+          if (cfg.getHostname().equals(row.getNode())) {
+            continue;
+          }
+          for (Interface cand : cfg.getAllInterfaces(row.getVrf()).values()) {
+            if (cand.getActive() && interfaceHasIp(cand, nhIp)) {
+              resolved.add(cfg.getHostname());
+            }
+          }
+        }
+      }
+      if (resolved.isEmpty()) {
+        Set<String> owners = _snapshot.getIpOwners().get(nhIp);
+        if (owners != null) {
+          for (String owner : owners) {
+            if (!owner.equals(row.getNode())) {
+              resolved.add(owner);
+            }
+          }
+        }
+      }
+      if (!resolved.isEmpty()) {
+        return resolved.contains(peerDevice);
       }
     }
-    String iface = row.getNextHopInterface();
     if (iface != null) {
       NodeInterfacePair src = NodeInterfacePair.of(row.getNode(), iface);
-      for (org.batfish.datamodel.Edge edge : _snapshot.getLayer3Topology().getEdges()) {
-        if (src.equals(edge.getTail()) && peerDevice.equals(edge.getNode2())) {
+      for (NodeInterfacePair nbr : _snapshot.getLayer3Topology().getNeighbors(src)) {
+        if (peerDevice.equals(nbr.getHostname())) {
           return true;
         }
+      }
+    }
+    return false;
+  }
+
+  private static boolean interfaceHasIp(Interface iface, Ip ip) {
+    for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
+      if (ip.equals(addr.getIp())) {
+        return true;
       }
     }
     return false;
@@ -316,32 +366,33 @@ public final class ConstraintEvaluator {
 
   private boolean compareNumeric(
       long actual, ConstraintOp op, ConstraintValue rhs, Prefix lhsMemberPrefix) {
-    Long rhsValue = resolveNumericRhs(rhs, lhsMemberPrefix);
+    BigInteger rhsValue = resolveNumericRhs(rhs, lhsMemberPrefix);
     if (rhsValue == null) {
       return false;
     }
+    int cmp = BigInteger.valueOf(actual).compareTo(rhsValue);
     switch (op) {
       case EQ:
-        return actual == rhsValue;
+        return cmp == 0;
       case NE:
-        return actual != rhsValue;
+        return cmp != 0;
       case LT:
-        return actual < rhsValue;
+        return cmp < 0;
       case LE:
-        return actual <= rhsValue;
+        return cmp <= 0;
       case GT:
-        return actual > rhsValue;
+        return cmp > 0;
       case GE:
-        return actual >= rhsValue;
+        return cmp >= 0;
       default:
         throw new IllegalArgumentException("Non-numeric operator: " + op);
     }
   }
 
   @Nullable
-  private Long resolveNumericRhs(ConstraintValue rhs, Prefix lhsMemberPrefix) {
+  private BigInteger resolveNumericRhs(ConstraintValue rhs, Prefix lhsMemberPrefix) {
     if (rhs.getKind() == ConstraintValue.Kind.LONG) {
-      return rhs.getLongValue();
+      return BigInteger.valueOf(rhs.getLongValue());
     }
     if (rhs.getKind() == ConstraintValue.Kind.RELATIVE_REF) {
       ObservationPoint ref = rhs.getRefPoint();
@@ -350,7 +401,9 @@ public final class ConstraintEvaluator {
               ? lhsMemberPrefix
               : ref.getTarget().getRepresentative();
       Long base = readNumericField(ref, refPrefix);
-      return base == null ? null : base + rhs.getOffset();
+      return base == null
+          ? null
+          : BigInteger.valueOf(base).add(BigInteger.valueOf(rhs.getOffset()));
     }
     return null;
   }

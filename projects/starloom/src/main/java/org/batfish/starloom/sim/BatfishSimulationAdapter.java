@@ -396,7 +396,7 @@ public final class BatfishSimulationAdapter {
 
     List<ForwardingRow> rows = collectCornettoRows(configs, idp, l3);
     Map<String, Map<Prefix, ForwardingGraph>> graphsByVrf =
-        buildCornettoForwardingGraphsByVrf(rows, l3NeighborsByIface, ipOwners);
+        buildCornettoForwardingGraphsByVrf(rows, configs, l3, l3NeighborsByIface, ipOwners);
 
     return new SimulationSnapshot(
         configs,
@@ -514,7 +514,7 @@ public final class BatfishSimulationAdapter {
         for (AbstractRoute route : sortedRoutes) {
           String iface = resolveInterface(route, rib);
           List<Ip> samples = sampleDestinations(route.getNetwork());
-          String action = filterAction(config, iface, samples, configs, l3);
+          String action = filterAction(config, iface, route.getNextHopIp(), samples, configs, l3);
           if (action == null) {
             action = routeAction(node, vrf, route, iface, samples, fa, config.getIpSpaces());
           }
@@ -529,6 +529,8 @@ public final class BatfishSimulationAdapter {
 
   private static Map<String, Map<Prefix, ForwardingGraph>> buildCornettoForwardingGraphsByVrf(
       List<ForwardingRow> rows,
+      Map<String, Configuration> configs,
+      Topology l3,
       Map<NodeInterfacePair, Set<String>> l3NeighborsByIface,
       Map<Ip, Set<String>> ipOwners) {
     Map<String, Map<Prefix, List<ForwardingRow>>> byVrfAndPrefix = new LinkedHashMap<>();
@@ -541,13 +543,15 @@ public final class BatfishSimulationAdapter {
 
     Map<String, Map<Prefix, ForwardingGraph>> graphsByVrf = new LinkedHashMap<>();
     for (Map.Entry<String, Map<Prefix, List<ForwardingRow>>> vrfEntry : byVrfAndPrefix.entrySet()) {
+      String vrf = vrfEntry.getKey();
       Map<Prefix, ForwardingGraph> graphs = new LinkedHashMap<>();
       for (Map.Entry<Prefix, List<ForwardingRow>> entry : vrfEntry.getValue().entrySet()) {
         Prefix prefix = entry.getKey();
         String sink = "prefix:" + prefix;
         Set<ForwardingGraph.Edge> edges = new LinkedHashSet<>();
         Set<String> blockedNodes = new HashSet<>();
-        Set<NodeInterfacePair> blockedEgress = new HashSet<>();
+        Set<NodeInterfacePair> blockedOutgoingEgress = new HashSet<>();
+        Set<String> blockedIncomingPeers = new HashSet<>();
 
         for (ForwardingRow row : entry.getValue()) {
           String node = row.getNode();
@@ -559,7 +563,8 @@ public final class BatfishSimulationAdapter {
 
           if ("forwarded".equals(norm)) {
             Set<String> targets =
-                resolveForwardTargets(node, iface, nhIp, l3NeighborsByIface, ipOwners);
+                resolveForwardTargets(
+                    node, vrf, iface, nhIp, configs, l3, l3NeighborsByIface, ipOwners);
             for (String target : targets) {
               edges.add(new ForwardingGraph.Edge(node, target, action, iface, nhIpStr));
             }
@@ -567,8 +572,15 @@ public final class BatfishSimulationAdapter {
             String terminal = "accepted".equals(norm) ? sink : "terminal:" + norm;
             edges.add(new ForwardingGraph.Edge(node, terminal, action, iface, nhIpStr));
             if (BLOCKING_ACTIONS.contains(norm) || norm.startsWith("forwarded_blocked")) {
-              if (norm.startsWith("forwarded_blocked") && iface != null) {
-                blockedEgress.add(NodeInterfacePair.of(node, iface));
+              if (norm.startsWith("forwarded_blocked_incoming") && iface != null) {
+                Set<String> blockedTargets =
+                    resolveForwardTargets(
+                        node, vrf, iface, nhIp, configs, l3, l3NeighborsByIface, ipOwners);
+                for (String target : blockedTargets) {
+                  blockedIncomingPeers.add(node + "|" + iface + "|" + target);
+                }
+              } else if (norm.startsWith("forwarded_blocked") && iface != null) {
+                blockedOutgoingEgress.add(NodeInterfacePair.of(node, iface));
               } else {
                 blockedNodes.add(node);
               }
@@ -576,38 +588,75 @@ public final class BatfishSimulationAdapter {
           }
         }
 
-        if (!blockedNodes.isEmpty() || !blockedEgress.isEmpty()) {
+        if (!blockedNodes.isEmpty()
+            || !blockedOutgoingEgress.isEmpty()
+            || !blockedIncomingPeers.isEmpty()) {
           edges.removeIf(
               e ->
                   "forwarded".equalsIgnoreCase(e.getAction())
                       && (blockedNodes.contains(e.getSrc())
                           || (e.getNextHopInterface() != null
-                              && blockedEgress.contains(
-                                  NodeInterfacePair.of(e.getSrc(), e.getNextHopInterface())))));
+                              && (blockedOutgoingEgress.contains(
+                                      NodeInterfacePair.of(e.getSrc(), e.getNextHopInterface()))
+                                  || blockedIncomingPeers.contains(
+                                      e.getSrc()
+                                          + "|"
+                                          + e.getNextHopInterface()
+                                          + "|"
+                                          + e.getDst())))));
         }
 
         if (!edges.isEmpty()) {
           graphs.put(prefix, new ForwardingGraph(prefix, edges));
         }
       }
-      graphsByVrf.put(vrfEntry.getKey(), ImmutableMap.copyOf(graphs));
+      graphsByVrf.put(vrf, ImmutableMap.copyOf(graphs));
     }
     return graphsByVrf;
   }
 
   private static Set<String> resolveForwardTargets(
       String node,
+      String vrf,
       @Nullable String iface,
       @Nullable Ip nextHopIp,
+      Map<String, Configuration> configs,
+      Topology l3,
       Map<NodeInterfacePair, Set<String>> l3NeighborsByIface,
       Map<Ip, Set<String>> ipOwners) {
     Set<String> targets = new LinkedHashSet<>();
     if (nextHopIp != null && !Ip.AUTO.equals(nextHopIp)) {
-      Set<String> owners = ipOwners.get(nextHopIp);
-      if (owners != null) {
-        for (String owner : owners) {
-          if (!owner.equals(node)) {
-            targets.add(owner);
+      // 1. Prefer directly attached L3 neighbor interfaces on the egress link owning nextHopIp.
+      if (iface != null) {
+        for (NodeInterfacePair peer : l3.getNeighbors(NodeInterfacePair.of(node, iface))) {
+          if (peer.getHostname().equals(node)) {
+            continue;
+          }
+          if (interfaceOwnsIp(configs.get(peer.getHostname()), peer.getInterface(), nextHopIp)) {
+            targets.add(peer.getHostname());
+          }
+        }
+      }
+      // 2. Fallback to same-VRF interface IP owners before consulting global ipOwners.
+      if (targets.isEmpty()) {
+        for (Configuration cfg : configs.values()) {
+          if (cfg.getHostname().equals(node)) {
+            continue;
+          }
+          for (Interface cand : cfg.getAllInterfaces(vrf).values()) {
+            if (cand.getActive() && hasConcreteIp(cand, nextHopIp)) {
+              targets.add(cfg.getHostname());
+            }
+          }
+        }
+      }
+      if (targets.isEmpty()) {
+        Set<String> owners = ipOwners.get(nextHopIp);
+        if (owners != null) {
+          for (String owner : owners) {
+            if (!owner.equals(node)) {
+              targets.add(owner);
+            }
           }
         }
       }
@@ -799,6 +848,7 @@ public final class BatfishSimulationAdapter {
   private static String filterAction(
       Configuration config,
       @Nullable String iface,
+      @Nullable Ip nextHopIp,
       List<Ip> samples,
       Map<String, Configuration> configs,
       Topology l3) {
@@ -813,15 +863,45 @@ public final class BatfishSimulationAdapter {
     if (deniesAll(output, output.getOutgoingFilter(), source, samples)) {
       return "forwarded_blocked_outgoing_filter";
     }
-    Set<NodeInterfacePair> peers =
+    Set<NodeInterfacePair> allPeers =
         l3.getNeighbors(NodeInterfacePair.of(config.getHostname(), iface));
-    for (NodeInterfacePair peer : peers) {
+    Set<NodeInterfacePair> selectedPeers = allPeers;
+    if (nextHopIp != null && !Ip.AUTO.equals(nextHopIp)) {
+      Set<NodeInterfacePair> ipMatched = new LinkedHashSet<>();
+      for (NodeInterfacePair peer : allPeers) {
+        if (interfaceOwnsIp(configs.get(peer.getHostname()), peer.getInterface(), nextHopIp)) {
+          ipMatched.add(peer);
+        }
+      }
+      if (!ipMatched.isEmpty()) {
+        selectedPeers = ipMatched;
+      }
+    }
+    for (NodeInterfacePair peer : selectedPeers) {
       Configuration remote = configs.get(peer.getHostname());
       Interface input = remote == null ? null : remote.getAllInterfaces().get(peer.getInterface());
       if (input == null || !deniesAll(input, input.getIncomingFilter(), source, samples)) {
         return null;
       }
     }
-    return peers.isEmpty() ? null : "forwarded_blocked_incoming_filter";
+    return selectedPeers.isEmpty() ? null : "forwarded_blocked_incoming_filter";
+  }
+
+  private static boolean interfaceOwnsIp(
+      @Nullable Configuration cfg, String ifaceName, Ip targetIp) {
+    if (cfg == null) {
+      return false;
+    }
+    Interface iface = cfg.getAllInterfaces().get(ifaceName);
+    return iface != null && iface.getActive() && hasConcreteIp(iface, targetIp);
+  }
+
+  private static boolean hasConcreteIp(Interface iface, Ip targetIp) {
+    for (org.batfish.datamodel.ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
+      if (targetIp.equals(addr.getIp())) {
+        return true;
+      }
+    }
+    return false;
   }
 }

@@ -51,6 +51,9 @@ public final class TriggerLocalizer {
      */
     IntentEvaluator DEFAULT =
         (intent, snapshot, evaluator) -> {
+          if (!snapshot.getConfigurations().containsKey(intent.getDevice())) {
+            return false;
+          }
           SpecPredicate sp = intent.getSourcePredicate();
           if (sp != null) {
             return snapshot.evaluatePredicate(sp, intent.getVrf()) == sp.expectedInRepaired();

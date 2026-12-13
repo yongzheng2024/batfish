@@ -5,23 +5,30 @@ import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSortedSet;
+import java.math.BigInteger;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Prefix;
 import org.batfish.starloom.model.NetworkIntent;
 import org.batfish.starloom.model.ReactiveMessage.FailureReason;
 import org.batfish.starloom.model.ReactiveMessage.Option;
+import org.batfish.starloom.model.ReactiveMessage.QueryMode;
 import org.batfish.starloom.model.ReactiveMessage.ReactiveQuery;
 import org.batfish.starloom.model.ReactiveMessage.ReactiveReply;
 import org.batfish.starloom.model.StarLoomEdit;
@@ -29,13 +36,14 @@ import org.batfish.starloom.model.SymbolicConstraint;
 import org.batfish.starloom.model.SymbolicConstraint.ConstraintOp;
 import org.batfish.starloom.model.SymbolicConstraint.ConstraintValue;
 import org.batfish.starloom.model.SymbolicConstraint.ObservationPoint;
+import org.batfish.starloom.model.SymbolicConstraint.ObservationStage;
 import org.batfish.starloom.model.SymbolicConstraint.RouteField;
 
 /**
- * Distributed reactive message dispatcher enforcing branch fencing, idempotent deduplication
- * caching (without poisoning cache with transient, path-dependent, or cutoff-tainted subtree
- * replies), device-VRF-prefix cycle detection, hop/message budgets, and optimistic concurrency +
- * assumption consistency checks when merging options across device slices.
+ * Distributed reactive message dispatcher enforcing branch/endpoint fencing, idempotent
+ * deduplication caching (without poisoning cache with transient, path-dependent, or cutoff-tainted
+ * subtree replies), mode-aware device-VRF-prefix cycle detection, hop/message budgets, and
+ * optimistic concurrency + assumption consistency checks when merging options across device slices.
  */
 public final class ReactiveMessenger {
 
@@ -151,6 +159,7 @@ public final class ReactiveMessenger {
   @Nonnull private final Map<String, ReactiveReply> _cache;
   @Nonnull private final Set<String> _activeCallStack;
   @Nonnull private final Set<String> _activeDevicePrefixStack;
+  @Nonnull private final Deque<boolean[]> _frameCutoffTainted;
 
   private int _totalDispatched;
   private int _cacheHits;
@@ -171,6 +180,7 @@ public final class ReactiveMessenger {
     _cache = new LinkedHashMap<>();
     _activeCallStack = new LinkedHashSet<>();
     _activeDevicePrefixStack = new LinkedHashSet<>();
+    _frameCutoffTainted = new ArrayDeque<>();
   }
 
   /** Allocates a deterministic unique query identifier scoped to this branch messenger. */
@@ -232,10 +242,16 @@ public final class ReactiveMessenger {
     String vrf = query.getScope().getVrf();
     SortedSet<Prefix> scopePrefixes = query.getScope().getAllMemberPrefixes();
 
-    // 2. Cycle detection on both exact query and active (device, vrf, prefix) call chain.
+    // 2. Mode-aware cycle detection:
+    // - Always reject exact recursive replay of an active query (both REQUEST and OFFER).
+    // - For REQUEST, check whether target provider (to) is already active on (vrf, prefix).
+    // - For OFFER, check whether offering provider (from) is already active on (vrf, prefix) so an
+    //   active consumer (to) can evaluate incoming candidate offers without false cycle cutoffs.
+    String probedEndpoint = query.getMode() == QueryMode.REQUEST ? query.getTo() : query.getFrom();
     if (_activeCallStack.contains(cacheKey)
-        || hasActiveDevicePrefixCycle(query.getTo(), vrf, scopePrefixes)) {
+        || hasActiveDevicePrefixCycle(probedEndpoint, vrf, scopePrefixes)) {
       _cycleCount++;
+      taintActiveAncestors();
       return ReactiveReply.unknown(query, FailureReason.CYCLE);
     }
 
@@ -249,37 +265,53 @@ public final class ReactiveMessenger {
     // 4. Hop depth and message budget bounds (transient cutoffs, never cached).
     if (query.getHopDepth() > _maxHopDepth) {
       _depthCutoffs++;
+      taintActiveAncestors();
       return ReactiveReply.unknown(query, FailureReason.DEPTH_LIMIT);
     }
     if (_totalDispatched >= _maxMessages) {
       _budgetCutoffs++;
+      taintActiveAncestors();
       return ReactiveReply.unknown(query, FailureReason.BUDGET_EXCEEDED);
     }
 
     _totalDispatched++;
     _activeCallStack.add(cacheKey);
     List<String> pushedDevicePrefixes = pushActiveDevicePrefixes(query, vrf, scopePrefixes);
-    int cutoffsBefore = _cycleCount + _depthCutoffs + _budgetCutoffs;
+    boolean[] currentFrameTaint = new boolean[] {false};
+    _frameCutoffTainted.push(currentFrameTaint);
+
     ReactiveReply reply;
     try {
       reply = requireNonNull(_handler.handle(query, this), "QueryHandler returned null reply");
     } finally {
+      _frameCutoffTainted.pop();
       _activeCallStack.remove(cacheKey);
       _activeDevicePrefixStack.removeAll(pushedDevicePrefixes);
     }
 
-    // Validate reply fencing against the originating query.
+    // Validate complete reply fencing (branchId, queryId, and reversed sender/recipient).
     if (!query.getBranchId().equals(reply.getBranchId())
-        || !query.getQueryId().equals(reply.getQueryId())) {
+        || !query.getQueryId().equals(reply.getQueryId())
+        || !query.getTo().equals(reply.getFrom())
+        || !query.getFrom().equals(reply.getTo())) {
       return ReactiveReply.invalid(query, FailureReason.STALE_BRANCH);
     }
 
-    // Never cache replies whose subtree encountered transient cutoffs (cycle/depth/budget).
-    boolean subtreeHadCutoffs = (_cycleCount + _depthCutoffs + _budgetCutoffs) > cutoffsBefore;
-    if (reply.isCacheable() && !subtreeHadCutoffs) {
+    // Propagate both local and handler-reported transient cutoffs to all active ancestors.
+    boolean replyIsTransient =
+        reply.getReason() != null && reply.getReason().isTransientOrPathDependent();
+    if (replyIsTransient || currentFrameTaint[0]) {
+      taintActiveAncestors();
+    } else if (reply.isCacheable()) {
       _cache.put(cacheKey, reply);
     }
     return reply;
+  }
+
+  private void taintActiveAncestors() {
+    for (boolean[] frame : _frameCutoffTainted) {
+      frame[0] = true;
+    }
   }
 
   private boolean hasActiveDevicePrefixCycle(String targetDevice, String vrf, Set<Prefix> pfxs) {
@@ -294,13 +326,21 @@ public final class ReactiveMessenger {
   private List<String> pushActiveDevicePrefixes(ReactiveQuery query, String vrf, Set<Prefix> pfxs) {
     List<String> pushed = new ArrayList<>(pfxs.size() * 2);
     for (Prefix p : pfxs) {
-      String fromKey = devicePrefixKey(query.getFrom(), vrf, p);
-      if (_activeDevicePrefixStack.add(fromKey)) {
-        pushed.add(fromKey);
-      }
-      String toKey = devicePrefixKey(query.getTo(), vrf, p);
-      if (_activeDevicePrefixStack.add(toKey)) {
-        pushed.add(toKey);
+      if (query.getMode() == QueryMode.REQUEST) {
+        String fromKey = devicePrefixKey(query.getFrom(), vrf, p);
+        if (_activeDevicePrefixStack.add(fromKey)) {
+          pushed.add(fromKey);
+        }
+        String toKey = devicePrefixKey(query.getTo(), vrf, p);
+        if (_activeDevicePrefixStack.add(toKey)) {
+          pushed.add(toKey);
+        }
+      } else {
+        // OFFER probes candidate provider (from) while consumer (to) may already be active.
+        String providerKey = devicePrefixKey(query.getFrom(), vrf, p);
+        if (_activeDevicePrefixStack.add(providerKey)) {
+          pushed.add(providerKey);
+        }
       }
     }
     return pushed;
@@ -312,8 +352,9 @@ public final class ReactiveMessenger {
 
   /**
    * Merges candidate {@link Option}s from one or more device slices, checking Write-Write conflicts
-   * (including cross-slot delete-vs-mutate conflicts), Read-Write hazards on shared configuration
-   * objects, and direct symbolic assumption contradictions.
+   * (including cross-slot delete-vs-mutate, static selector overlaps, and ACL positional shifts),
+   * Read-Write hazards on shared configuration objects, and direct symbolic assumption
+   * contradictions.
    */
   @Nonnull
   public static MergeResult mergeOptions(@Nonnull Collection<Option> options) {
@@ -334,15 +375,16 @@ public final class ReactiveMessenger {
     }
     List<StarLoomEdit> normalized = StarLoomEdit.normalize(allEdits);
 
-    // 1. Detect Write-Write conflicts on identical mutable slots and delete-vs-mutate collisions.
+    // 1. Detect Write-Write conflicts on single-writer slots and cross-edit interactions.
     Map<String, StarLoomEdit> byWriteSlot = new TreeMap<>();
     Set<String> deletedRmClauses = new HashSet<>();
-    Set<String> deletedAclLines = new HashSet<>();
+    Map<String, List<StarLoomEdit>> staticAddsByScope = new LinkedHashMap<>();
+    Map<String, List<StarLoomEdit>> staticDeletesByScope = new LinkedHashMap<>();
+    Map<String, List<StarLoomEdit>> aclEditsByTarget = new LinkedHashMap<>();
     List<String> conflicts = new ArrayList<>();
 
     for (StarLoomEdit edit : normalized) {
-      String slot = writeSlotKey(edit);
-      if (slot != null) {
+      for (String slot : writeSlotKeys(edit)) {
         StarLoomEdit prev = byWriteSlot.get(slot);
         if (prev != null && !prev.canonicalKey().equals(edit.canonicalKey())) {
           conflicts.add(
@@ -353,11 +395,23 @@ public final class ReactiveMessenger {
       }
       if (edit.getKind() == StarLoomEdit.Kind.DELETE_RM_CLAUSE) {
         deletedRmClauses.add(rmClauseIdentity(edit));
-      } else if (edit.getKind() == StarLoomEdit.Kind.DELETE_ACL_LINE) {
-        deletedAclLines.add(aclLineIdentity(edit));
+      } else if (edit.getKind() == StarLoomEdit.Kind.ADD_STATIC_ROUTE) {
+        staticAddsByScope.computeIfAbsent(staticScopeKey(edit), k -> new ArrayList<>()).add(edit);
+      } else if (edit.getKind() == StarLoomEdit.Kind.DELETE_STATIC_ROUTE) {
+        staticDeletesByScope
+            .computeIfAbsent(staticScopeKey(edit), k -> new ArrayList<>())
+            .add(edit);
+      } else if (edit.getKind() == StarLoomEdit.Kind.ADD_ACL_LINE
+          || edit.getKind() == StarLoomEdit.Kind.DELETE_ACL_LINE
+          || edit.getKind() == StarLoomEdit.Kind.FLIP_ACL_LINE) {
+        aclEditsByTarget
+            .computeIfAbsent(
+                edit.getDevice() + "|" + edit.getTargetObject(), k -> new ArrayList<>())
+            .add(edit);
       }
     }
 
+    // 1b. Route-map clause delete-vs-mutate conflicts.
     for (StarLoomEdit edit : normalized) {
       switch (edit.getKind()) {
         case SET_RM_ATTRIBUTE:
@@ -369,15 +423,64 @@ public final class ReactiveMessenger {
             conflicts.add(rmClause + ": DELETE_RM_CLAUSE conflicts with " + edit.getDescription());
           }
           break;
-        case FLIP_ACL_LINE:
-        case ADD_ACL_LINE:
-          String aclLine = aclLineIdentity(edit);
-          if (deletedAclLines.contains(aclLine)) {
-            conflicts.add(aclLine + ": DELETE_ACL_LINE conflicts with " + edit.getDescription());
-          }
-          break;
         default:
           break;
+      }
+    }
+
+    // 1c. Static route add-vs-delete selector overlap conflicts.
+    for (Map.Entry<String, List<StarLoomEdit>> e : staticAddsByScope.entrySet()) {
+      List<StarLoomEdit> deletes = staticDeletesByScope.get(e.getKey());
+      if (deletes == null) {
+        continue;
+      }
+      for (StarLoomEdit add : e.getValue()) {
+        for (StarLoomEdit del : deletes) {
+          if (staticDeleteMatchesAdd(del, add)) {
+            conflicts.add(
+                e.getKey()
+                    + ": ["
+                    + add.getDescription()
+                    + "] conflicts with ["
+                    + del.getDescription()
+                    + "]");
+          }
+        }
+      }
+    }
+
+    // 1d. ACL positional index shift and delete-vs-mutate conflicts.
+    for (Map.Entry<String, List<StarLoomEdit>> e : aclEditsByTarget.entrySet()) {
+      List<StarLoomEdit> aclEdits = e.getValue();
+      for (int i = 0; i < aclEdits.size(); i++) {
+        StarLoomEdit first = aclEdits.get(i);
+        if (first.getKind() != StarLoomEdit.Kind.DELETE_ACL_LINE
+            && first.getKind() != StarLoomEdit.Kind.ADD_ACL_LINE) {
+          continue;
+        }
+        Integer shiftIdx = parseAclIndex(first);
+        if (shiftIdx == null) {
+          continue;
+        }
+        for (int j = 0; j < aclEdits.size(); j++) {
+          if (i == j) {
+            continue;
+          }
+          StarLoomEdit other = aclEdits.get(j);
+          if (first.canonicalKey().equals(other.canonicalKey())) {
+            continue;
+          }
+          Integer otherIdx = parseAclIndex(other);
+          if (otherIdx != null && otherIdx >= shiftIdx) {
+            conflicts.add(
+                e.getKey()
+                    + ": ["
+                    + first.getDescription()
+                    + "] shifts/conflicts with ["
+                    + other.getDescription()
+                    + "]");
+          }
+        }
       }
     }
 
@@ -428,10 +531,7 @@ public final class ReactiveMessenger {
       ObservationPoint lhs = c.getLhs();
       for (Prefix p : lhs.getTarget().getMembers()) {
         String routeCoord = lhs.getVrf() + "|" + lhs.getDevice() + "|" + lhs.getStage() + "|" + p;
-        if (lhs.getField() == RouteField.PRESENT
-            && ((c.getOp() == ConstraintOp.EQ && Boolean.FALSE.equals(c.getRhs().getBoolValue()))
-                || (c.getOp() == ConstraintOp.NE
-                    && Boolean.TRUE.equals(c.getRhs().getBoolValue())))) {
+        if (lhs.getField() == RouteField.PRESENT && isBooleanFalse(c)) {
           absentRouteCoords.add(routeCoord);
         }
         String fieldCoord =
@@ -452,9 +552,11 @@ public final class ReactiveMessenger {
       if (field == RouteField.PRESENT) {
         continue;
       }
-      if ((field == RouteField.WAYPOINT_ALL_PATHS || field == RouteField.LOAD_BALANCING_MATCH)
-          && c.getOp() == ConstraintOp.EQ
-          && Boolean.FALSE.equals(c.getRhs().getBoolValue())) {
+      if (lhs.getStage() == ObservationStage.FORWARDING
+          && (field == RouteField.WAYPOINT_ALL_PATHS
+              || field == RouteField.LOAD_BALANCING_MATCH
+              || field == RouteField.DATA_PLANE_PERMITTED)
+          && isBooleanFalse(c)) {
         continue;
       }
       for (Prefix p : lhs.getTarget().getMembers()) {
@@ -465,17 +567,25 @@ public final class ReactiveMessenger {
       }
     }
 
-    // Check per-field equality, numeric interval, and set membership contradictions.
+    // Check per-field equality, set membership, and numeric interval contradictions.
     for (Map.Entry<String, List<SymbolicConstraint>> entry : byCoordinate.entrySet()) {
       String coord = entry.getKey();
       List<SymbolicConstraint> group = entry.getValue();
+      checkNumericIntervalContradictions(coord, group, conflicts);
       if (group.size() < 2) {
         continue;
       }
       checkEqualityAndSetContradictions(coord, group, conflicts);
-      checkNumericIntervalContradictions(coord, group, conflicts);
     }
     return conflicts;
+  }
+
+  private static boolean isBooleanFalse(SymbolicConstraint c) {
+    if (c.getRhs().getKind() != ConstraintValue.Kind.BOOLEAN) {
+      return false;
+    }
+    return (c.getOp() == ConstraintOp.EQ && Boolean.FALSE.equals(c.getRhs().getBoolValue()))
+        || (c.getOp() == ConstraintOp.NE && Boolean.TRUE.equals(c.getRhs().getBoolValue()));
   }
 
   private static void checkEqualityAndSetContradictions(
@@ -489,6 +599,14 @@ public final class ReactiveMessenger {
       ConstraintOp op = c.getOp();
       ConstraintValue rhs = c.getRhs();
       if (rhs.getKind() == ConstraintValue.Kind.RELATIVE_REF) {
+        continue;
+      }
+      if (rhs.getKind() == ConstraintValue.Kind.BOOLEAN) {
+        ConstraintValue normalizedBool = ConstraintValue.ofBool(!isBooleanFalse(c));
+        if (requiredEq != null && !requiredEq.equals(normalizedBool)) {
+          conflicts.add(coord + ": conflicting boolean constraints");
+        }
+        requiredEq = normalizedBool;
         continue;
       }
       if (op == ConstraintOp.EQ) {
@@ -521,6 +639,27 @@ public final class ReactiveMessenger {
     if (!Collections.disjoint(requiredElements, forbiddenElements)) {
       conflicts.add(coord + ": element both required (CONTAINS) and forbidden (NOT_CONTAINS)");
     }
+
+    // Validate exact set equality against required and forbidden element constraints.
+    if (requiredEq != null
+        && (requiredEq.getKind() == ConstraintValue.Kind.STRING_SET
+            || requiredEq.getKind() == ConstraintValue.Kind.COMMUNITY_SET)) {
+      Set<String> exactMembers = new HashSet<>();
+      for (String s : requiredEq.getStringSet()) {
+        exactMembers.add("STR:" + s);
+      }
+      requiredEq.getCommunitySet().forEach(cm -> exactMembers.add("COMM:" + cm));
+      for (String req : requiredElements) {
+        if (!exactMembers.contains(req)) {
+          conflicts.add(coord + ": exact set " + requiredEq + " does not contain required " + req);
+        }
+      }
+      for (String forb : forbiddenElements) {
+        if (exactMembers.contains(forb)) {
+          conflicts.add(coord + ": exact set " + requiredEq + " contains forbidden " + forb);
+        }
+      }
+    }
   }
 
   private static void checkNumericIntervalContradictions(
@@ -529,6 +668,7 @@ public final class ReactiveMessenger {
     long maxVal = Long.MAX_VALUE;
     Set<Long> excluded = new HashSet<>();
     boolean hasNumeric = false;
+    boolean impossible = false;
 
     for (SymbolicConstraint c : group) {
       if (c.getRhs().getKind() != ConstraintValue.Kind.LONG) {
@@ -545,18 +685,20 @@ public final class ReactiveMessenger {
           minVal = Math.max(minVal, v);
           break;
         case GT:
-          minVal = v == Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(minVal, v + 1L);
           if (v == Long.MAX_VALUE) {
-            maxVal = Long.MIN_VALUE;
+            impossible = true;
+          } else {
+            minVal = Math.max(minVal, v + 1L);
           }
           break;
         case LE:
           maxVal = Math.min(maxVal, v);
           break;
         case LT:
-          maxVal = v == Long.MIN_VALUE ? Long.MIN_VALUE : Math.min(maxVal, v - 1L);
           if (v == Long.MIN_VALUE) {
-            minVal = Long.MAX_VALUE;
+            impossible = true;
+          } else {
+            maxVal = Math.min(maxVal, v - 1L);
           }
           break;
         case NE:
@@ -570,9 +712,55 @@ public final class ReactiveMessenger {
     if (!hasNumeric) {
       return;
     }
-    if (minVal > maxVal || (minVal == maxVal && excluded.contains(minVal))) {
+    if (impossible || minVal > maxVal) {
       conflicts.add(coord + ": unsatisfiable numeric interval [" + minVal + ", " + maxVal + "]");
+      return;
     }
+    if (!excluded.isEmpty()) {
+      long excludedInRange = 0L;
+      for (long ex : excluded) {
+        if (ex >= minVal && ex <= maxVal) {
+          excludedInRange++;
+        }
+      }
+      BigInteger intervalCount =
+          BigInteger.valueOf(maxVal).subtract(BigInteger.valueOf(minVal)).add(BigInteger.ONE);
+      if (BigInteger.valueOf(excludedInRange).compareTo(intervalCount) >= 0) {
+        conflicts.add(
+            coord + ": excluded values cover entire interval [" + minVal + "," + maxVal + "]");
+      }
+    }
+  }
+
+  private static String staticScopeKey(StarLoomEdit edit) {
+    Map<String, String> p = edit.getParams();
+    String vrf = p.getOrDefault("vrf", Configuration.DEFAULT_VRF_NAME);
+    return edit.getDevice() + "|VRF|" + vrf + "|STATIC|" + p.get("prefix");
+  }
+
+  private static boolean staticDeleteMatchesAdd(StarLoomEdit del, StarLoomEdit add) {
+    Map<String, String> dp = del.getParams();
+    Map<String, String> ap = add.getParams();
+    String delNhIp = dp.get("nextHopIp");
+    if (delNhIp != null && !delNhIp.trim().isEmpty()) {
+      if (!delNhIp.trim().equals(ap.get("nextHopIp"))) {
+        return false;
+      }
+    }
+    String delNhIface = dp.get("nextHopInterface");
+    if (delNhIface != null && !delNhIface.trim().isEmpty()) {
+      if (!delNhIface.trim().equals(ap.get("nextHopInterface"))) {
+        return false;
+      }
+    }
+    String delAdmin = dp.get("admin");
+    if (delAdmin != null && !delAdmin.trim().isEmpty()) {
+      String addAdmin = ap.getOrDefault("admin", "1").trim();
+      if (!delAdmin.trim().equals(addAdmin)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static String rmClauseIdentity(StarLoomEdit edit) {
@@ -583,17 +771,99 @@ public final class ReactiveMessenger {
         + edit.getParams().get("seq");
   }
 
-  private static String aclLineIdentity(StarLoomEdit edit) {
+  @Nullable
+  private static Integer parseAclIndex(StarLoomEdit edit) {
     Map<String, String> p = edit.getParams();
-    String idx = p.getOrDefault("index", p.getOrDefault("lineIndex", ""));
-    return edit.getDevice() + "|" + edit.getTargetObject() + "|ACL_LINE|" + idx;
+    String raw = p.getOrDefault("index", p.get("lineIndex"));
+    if (raw == null || raw.trim().isEmpty()) {
+      return null;
+    }
+    try {
+      return Integer.parseInt(raw.trim());
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  private static String normalizePeerDirection(@Nullable String raw) {
+    if (raw == null) {
+      return "";
+    }
+    String d = raw.trim().toLowerCase(Locale.ROOT);
+    if ("import".equals(d) || "in".equals(d)) {
+      return "in";
+    }
+    if ("export".equals(d) || "out".equals(d)) {
+      return "out";
+    }
+    return d;
+  }
+
+  private static String normalizeAclDirection(@Nullable String raw) {
+    if (raw == null) {
+      return "";
+    }
+    String d = raw.trim().toLowerCase(Locale.ROOT);
+    if ("incoming".equals(d) || "in".equals(d)) {
+      return "in";
+    }
+    if ("outgoing".equals(d) || "out".equals(d)) {
+      return "out";
+    }
+    return d;
+  }
+
+  private static String normalizeRouteMapAttribute(@Nullable String raw) {
+    if (raw == null) {
+      return "";
+    }
+    String a = raw.trim().toLowerCase(Locale.ROOT);
+    if ("metric".equals(a)) {
+      return "med";
+    }
+    return a;
+  }
+
+  private static String normalizePrefixRangeKey(Map<String, String> p) {
+    String rawPfx = p.get("prefix");
+    if (rawPfx == null) {
+      return "";
+    }
+    Prefix pfx = Prefix.parse(rawPfx.trim());
+    int baseLen = pfx.getPrefixLength();
+    String geStr = p.get("ge");
+    String leStr = p.get("le");
+    boolean hasGe = geStr != null && !geStr.trim().isEmpty();
+    boolean hasLe = leStr != null && !leStr.trim().isEmpty();
+    int minLen = hasGe ? Integer.parseInt(geStr.trim()) : baseLen;
+    int maxLen;
+    if (hasLe) {
+      maxLen = Integer.parseInt(leStr.trim());
+    } else if (hasGe) {
+      maxLen = Prefix.MAX_PREFIX_LENGTH;
+    } else {
+      maxLen = baseLen;
+    }
+    return pfx + "|" + minLen + ".." + maxLen;
+  }
+
+  private static String normalizeCommunitySetKey(Map<String, String> p) {
+    String raw = p.getOrDefault("communities", p.getOrDefault("community", ""));
+    Set<String> sorted = new TreeSet<>();
+    for (String token : raw.split("[,\\s]+")) {
+      String trimmed = token.trim();
+      if (!trimmed.isEmpty()) {
+        sorted.add(trimmed);
+      }
+    }
+    return sorted.toString();
   }
 
   /**
-   * Identifies the logical single-writer slot of an edit across all edit domains so incompatible
+   * Identifies the logical single-writer slot(s) of an edit across all edit domains so incompatible
    * concurrent writes are rejected before Stage 3 IBDP re-propagation.
    */
-  private static String writeSlotKey(StarLoomEdit edit) {
+  private static List<String> writeSlotKeys(StarLoomEdit edit) {
     Map<String, String> p = edit.getParams();
     String vrf = p.getOrDefault("vrf", Configuration.DEFAULT_VRF_NAME);
     String base = edit.getDevice() + "|" + edit.getTargetObject();
@@ -603,69 +873,87 @@ public final class ReactiveMessenger {
         String peer = p.getOrDefault("peerDevice", edit.getTargetObject());
         String a = edit.getDevice().compareTo(peer) <= 0 ? edit.getDevice() : peer;
         String b = edit.getDevice().compareTo(peer) <= 0 ? peer : edit.getDevice();
-        return a + "<->" + b + "|VRF|" + vrf + "|BGP_PEER";
+        return Collections.singletonList(a + "<->" + b + "|VRF|" + vrf + "|BGP_PEER");
       case ADD_BGP_NETWORK:
-        return edit.getDevice() + "|VRF|" + vrf + "|BGP_NET|" + p.get("prefix");
+        return Collections.singletonList(
+            edit.getDevice() + "|VRF|" + vrf + "|BGP_NET|" + p.get("prefix"));
       case ADD_STATIC_ROUTE:
+        String nh =
+            p.getOrDefault("nextHopIp", "")
+                + "|"
+                + p.getOrDefault("nextHopInterface", "")
+                + "|"
+                + p.getOrDefault("admin", "1");
+        return Collections.singletonList(staticScopeKey(edit) + "|ADD|" + nh);
       case DELETE_STATIC_ROUTE:
-        String nh = p.getOrDefault("nextHopIp", "") + "|" + p.getOrDefault("nextHopInterface", "");
-        return edit.getDevice() + "|VRF|" + vrf + "|STATIC|" + p.get("prefix") + "|" + nh;
+        return Collections.emptyList();
       case SET_OSPF_COST:
-        return base + "|OSPF_COST";
+        return Collections.singletonList(base + "|OSPF_COST");
       case SET_OSPF_PASSIVE:
-        return base + "|OSPF_PASSIVE";
+        return Collections.singletonList(base + "|OSPF_PASSIVE");
       case SET_ISIS_METRIC:
-        return base + "|ISIS_METRIC|" + p.getOrDefault("level", "both");
+        String level = p.getOrDefault("level", "both").trim().toLowerCase(Locale.ROOT);
+        if ("both".equals(level) || level.isEmpty()) {
+          return ImmutableList.of(base + "|ISIS_METRIC|l1", base + "|ISIS_METRIC|l2");
+        }
+        if ("level-1".equals(level) || "l1".equals(level)) {
+          return Collections.singletonList(base + "|ISIS_METRIC|l1");
+        }
+        if ("level-2".equals(level) || "l2".equals(level)) {
+          return Collections.singletonList(base + "|ISIS_METRIC|l2");
+        }
+        return Collections.singletonList(base + "|ISIS_METRIC|" + level);
       case CREATE_PREFIX_LIST:
-        return base + "|CREATE_PL";
+        return Collections.singletonList(base + "|CREATE_PL");
       case CREATE_COMMUNITY_LIST:
-        return base + "|CREATE_CL";
+        return Collections.singletonList(base + "|CREATE_CL");
       case CREATE_ROUTE_MAP:
-        return base + "|CREATE_RM";
+        return Collections.singletonList(base + "|CREATE_RM");
       case CREATE_ACL:
-        return base + "|CREATE_ACL";
+        return Collections.singletonList(base + "|CREATE_ACL");
       case ATTACH_PEER_POLICY:
       case DETACH_PEER_POLICY:
-        return edit.getDevice()
-            + "|VRF|"
-            + vrf
-            + "|PEER_POLICY|"
-            + p.get("peerDevice")
-            + "|"
-            + p.get("direction");
+        return Collections.singletonList(
+            edit.getDevice()
+                + "|VRF|"
+                + vrf
+                + "|PEER_POLICY|"
+                + p.get("peerDevice")
+                + "|"
+                + normalizePeerDirection(p.get("direction")));
       case ATTACH_INTERFACE_ACL:
       case DETACH_INTERFACE_ACL:
-        return base + "|IFACE_ACL|" + p.get("direction");
+        return Collections.singletonList(
+            base + "|IFACE_ACL|" + normalizeAclDirection(p.get("direction")));
       case ADD_PREFIX_LIST_ENTRY:
-        return base
-            + "|PL_ENTRY|"
-            + p.get("prefix")
-            + "|"
-            + p.getOrDefault("ge", "")
-            + "|"
-            + p.getOrDefault("le", "");
+        return Collections.singletonList(base + "|PL_ENTRY|" + normalizePrefixRangeKey(p));
       case ADD_COMMUNITY_LIST_ENTRY:
-        return base + "|CL_ENTRY|" + p.get("community");
+        return Collections.singletonList(base + "|CL_ENTRY|" + normalizeCommunitySetKey(p));
       case ADD_RM_CLAUSE:
       case DELETE_RM_CLAUSE:
       case FLIP_RM_CLAUSE:
-        return rmClauseIdentity(edit);
+        return Collections.singletonList(rmClauseIdentity(edit));
       case REBIND_RM_OBJECT:
-        return base
-            + "|RM_REBIND|"
-            + p.get("seq")
-            + "|"
-            + p.get("objectType")
-            + "|"
-            + p.get("oldObject");
+        String objType =
+            p.getOrDefault("objectType", "prefix_list").trim().toLowerCase(Locale.ROOT);
+        return Collections.singletonList(
+            base + "|RM_REBIND|" + p.get("seq") + "|" + objType + "|" + p.get("oldObject"));
       case SET_RM_ATTRIBUTE:
-        return base + "|RM_ATTR|" + p.get("seq") + "|" + p.get("attribute");
+        return Collections.singletonList(
+            base
+                + "|RM_ATTR|"
+                + p.get("seq")
+                + "|"
+                + normalizeRouteMapAttribute(p.get("attribute")));
       case ADD_ACL_LINE:
       case DELETE_ACL_LINE:
       case FLIP_ACL_LINE:
-        return aclLineIdentity(edit);
+        Integer idx = parseAclIndex(edit);
+        return idx == null
+            ? Collections.emptyList()
+            : Collections.singletonList(base + "|ACL_LINE|" + idx);
       default:
-        return null;
+        return Collections.emptyList();
     }
   }
 }

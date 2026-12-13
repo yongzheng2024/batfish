@@ -109,6 +109,9 @@ public final class PrefixTarget implements Comparable<PrefixTarget> {
     if (built.isEmpty()) {
       return null;
     }
+    if (built.size() == _members.size()) {
+      return this;
+    }
     return built.size() == 1 ? of(built.first()) : bundle(built);
   }
 

@@ -17,6 +17,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.BgpActivePeerConfig;
 import org.batfish.datamodel.BgpProcess;
+import org.batfish.datamodel.ConcreteInterfaceAddress;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Edge;
 import org.batfish.datamodel.Interface;
@@ -94,10 +95,20 @@ public final class BgpEditApplier implements EditApplier {
         break;
       case ATTACH_PEER_POLICY:
         applyAttachPeerPolicy(
-            configs, edit.getDevice(), p.get("peerDevice"), p.get("direction"), p.get("routeMap"));
+            configs,
+            edit.getDevice(),
+            p.getOrDefault("vrf", Configuration.DEFAULT_VRF_NAME),
+            p.get("peerDevice"),
+            p.get("direction"),
+            p.get("routeMap"));
         break;
       case DETACH_PEER_POLICY:
-        applyDetachPeerPolicy(configs, edit.getDevice(), p.get("peerDevice"), p.get("direction"));
+        applyDetachPeerPolicy(
+            configs,
+            edit.getDevice(),
+            p.getOrDefault("vrf", Configuration.DEFAULT_VRF_NAME),
+            p.get("peerDevice"),
+            p.get("direction"));
         break;
       default:
         throw new IllegalArgumentException("Unsupported BGP edit kind: " + edit.getKind());
@@ -362,6 +373,7 @@ public final class BgpEditApplier implements EditApplier {
   private static void applyAttachPeerPolicy(
       SortedMap<String, Configuration> configs,
       String deviceName,
+      String vrfName,
       String peerDeviceName,
       String direction,
       String routeMapName) {
@@ -375,11 +387,17 @@ public final class BgpEditApplier implements EditApplier {
         routeMapName,
         deviceName);
 
-    BgpProcess bgp = localCfg.getDefaultVrf().getBgpProcess();
-    checkArgument(bgp != null, "No BGP process on %s", deviceName);
-    Prefix peerPrefix = findActivePeerPrefix(bgp, peerCfg);
+    Vrf vrf = localCfg.getVrfs().get(vrfName);
+    checkArgument(vrf != null, "VRF %s not found on %s", vrfName, deviceName);
+    BgpProcess bgp = vrf.getBgpProcess();
+    checkArgument(bgp != null, "No BGP process on %s VRF %s", deviceName, vrfName);
+    Prefix peerPrefix = findActivePeerPrefix(bgp, peerCfg, vrfName);
     checkArgument(
-        peerPrefix != null, "No active BGP peer from %s to %s", deviceName, peerDeviceName);
+        peerPrefix != null,
+        "No active BGP peer from %s to %s in VRF %s",
+        deviceName,
+        peerDeviceName,
+        vrfName);
 
     BgpActivePeerConfig peer = bgp.getActiveNeighbors().get(peerPrefix);
     Ipv4UnicastAddressFamily af = peer.getIpv4UnicastAddressFamily();
@@ -392,8 +410,7 @@ public final class BgpEditApplier implements EditApplier {
           exportPolicyName == null ? null : localCfg.getRoutingPolicies().get(exportPolicyName);
       SortedSet<String> newExportSources = new TreeSet<>(Collections.singletonList(routeMapName));
       if (wrapper != null && exportPolicyName.startsWith("~")) {
-        String commonExport =
-            Names.generatedBgpCommonExportPolicyName(localCfg.getDefaultVrf().getName());
+        String commonExport = Names.generatedBgpCommonExportPolicyName(vrfName);
         BooleanExpr guard =
             localCfg.getRoutingPolicies().containsKey(commonExport)
                 ? new Conjunction(
@@ -428,6 +445,7 @@ public final class BgpEditApplier implements EditApplier {
   private static void applyDetachPeerPolicy(
       SortedMap<String, Configuration> configs,
       String deviceName,
+      String vrfName,
       String peerDeviceName,
       String direction) {
     Configuration localCfg = configs.get(deviceName);
@@ -435,11 +453,17 @@ public final class BgpEditApplier implements EditApplier {
     checkArgument(
         localCfg != null && peerCfg != null, "Missing device: %s / %s", deviceName, peerDeviceName);
 
-    BgpProcess bgp = localCfg.getDefaultVrf().getBgpProcess();
-    checkArgument(bgp != null, "No BGP process on %s", deviceName);
-    Prefix peerPrefix = findActivePeerPrefix(bgp, peerCfg);
+    Vrf vrf = localCfg.getVrfs().get(vrfName);
+    checkArgument(vrf != null, "VRF %s not found on %s", vrfName, deviceName);
+    BgpProcess bgp = vrf.getBgpProcess();
+    checkArgument(bgp != null, "No BGP process on %s VRF %s", deviceName, vrfName);
+    Prefix peerPrefix = findActivePeerPrefix(bgp, peerCfg, vrfName);
     checkArgument(
-        peerPrefix != null, "No active BGP peer from %s to %s", deviceName, peerDeviceName);
+        peerPrefix != null,
+        "No active BGP peer from %s to %s in VRF %s",
+        deviceName,
+        peerDeviceName,
+        vrfName);
 
     BgpActivePeerConfig peer = bgp.getActiveNeighbors().get(peerPrefix);
     Ipv4UnicastAddressFamily af = peer.getIpv4UnicastAddressFamily();
@@ -451,8 +475,7 @@ public final class BgpEditApplier implements EditApplier {
       RoutingPolicy wrapper =
           exportPolicyName == null ? null : localCfg.getRoutingPolicies().get(exportPolicyName);
       if (wrapper != null && exportPolicyName.startsWith("~")) {
-        String commonExport =
-            Names.generatedBgpCommonExportPolicyName(localCfg.getDefaultVrf().getName());
+        String commonExport = Names.generatedBgpCommonExportPolicyName(vrfName);
         BooleanExpr guard =
             localCfg.getRoutingPolicies().containsKey(commonExport)
                 ? new CallExpr(commonExport)
@@ -608,7 +631,7 @@ public final class BgpEditApplier implements EditApplier {
     if (bgp == null) {
       return;
     }
-    Prefix peerPrefix = findActivePeerPrefix(bgp, peerCfg);
+    Prefix peerPrefix = findActivePeerPrefix(bgp, peerCfg, localCfg.getDefaultVrf().getName());
     if (peerPrefix != null) {
       bgp.getActiveNeighbors().remove(peerPrefix);
     }
@@ -659,15 +682,27 @@ public final class BgpEditApplier implements EditApplier {
   }
 
   @Nullable
-  private static Prefix findActivePeerPrefix(BgpProcess bgp, Configuration peerCfg) {
-    Set<Ip> peerIps = new LinkedHashSet<>();
-    for (Interface iface : peerCfg.getAllInterfaces().values()) {
-      if (iface.getConcreteAddress() != null) {
-        peerIps.add(iface.getConcreteAddress().getIp());
+  private static Prefix findActivePeerPrefix(
+      BgpProcess bgp, Configuration peerCfg, String vrfName) {
+    Set<Ip> vrfPeerIps = new LinkedHashSet<>();
+    for (Interface iface : peerCfg.getAllInterfaces(vrfName).values()) {
+      for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
+        vrfPeerIps.add(addr.getIp());
       }
     }
     for (Map.Entry<Prefix, BgpActivePeerConfig> e : bgp.getActiveNeighbors().entrySet()) {
-      if (peerIps.contains(e.getValue().getPeerAddress())) {
+      if (vrfPeerIps.contains(e.getValue().getPeerAddress())) {
+        return e.getKey();
+      }
+    }
+    Set<Ip> allPeerIps = new LinkedHashSet<>();
+    for (Interface iface : peerCfg.getAllInterfaces().values()) {
+      for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
+        allPeerIps.add(addr.getIp());
+      }
+    }
+    for (Map.Entry<Prefix, BgpActivePeerConfig> e : bgp.getActiveNeighbors().entrySet()) {
+      if (allPeerIps.contains(e.getValue().getPeerAddress())) {
         return e.getKey();
       }
     }
