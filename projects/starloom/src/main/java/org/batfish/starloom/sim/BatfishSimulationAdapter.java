@@ -169,7 +169,7 @@ public final class BatfishSimulationAdapter {
     @Nonnull private final IncrementalDataPlane _dataPlane;
     @Nonnull private final Topology _layer3Topology;
     @Nonnull private final BgpTopology _bgpTopology;
-    @Nonnull private final Map<Prefix, ForwardingGraph> _forwardingGraphs;
+    @Nonnull private final Map<String, Map<Prefix, ForwardingGraph>> _forwardingGraphsByVrf;
     @Nonnull private final List<ForwardingRow> _forwardingRows;
     @Nonnull private final Map<Ip, Set<String>> _ipOwners;
 
@@ -178,14 +178,14 @@ public final class BatfishSimulationAdapter {
         IncrementalDataPlane dataPlane,
         Topology layer3Topology,
         BgpTopology bgpTopology,
-        Map<Prefix, ForwardingGraph> forwardingGraphs,
+        Map<String, Map<Prefix, ForwardingGraph>> forwardingGraphsByVrf,
         List<ForwardingRow> forwardingRows,
         Map<Ip, Set<String>> ipOwners) {
       _configurations = configurations;
       _dataPlane = dataPlane;
       _layer3Topology = layer3Topology;
       _bgpTopology = bgpTopology;
-      _forwardingGraphs = forwardingGraphs;
+      _forwardingGraphsByVrf = forwardingGraphsByVrf;
       _forwardingRows = forwardingRows;
       _ipOwners = ipOwners;
     }
@@ -222,7 +222,12 @@ public final class BatfishSimulationAdapter {
 
     @Nonnull
     public Map<Prefix, ForwardingGraph> getForwardingGraphs() {
-      return _forwardingGraphs;
+      return getForwardingGraphs(Configuration.DEFAULT_VRF_NAME);
+    }
+
+    @Nonnull
+    public Map<Prefix, ForwardingGraph> getForwardingGraphs(String vrf) {
+      return _forwardingGraphsByVrf.getOrDefault(vrf, Collections.emptyMap());
     }
 
     @Nonnull
@@ -242,7 +247,11 @@ public final class BatfishSimulationAdapter {
     }
 
     public boolean evaluatePredicate(SpecPredicate pred) {
-      ForwardingGraph graph = _forwardingGraphs.get(pred.getPrefix());
+      return evaluatePredicate(pred, Configuration.DEFAULT_VRF_NAME);
+    }
+
+    public boolean evaluatePredicate(SpecPredicate pred, String vrf) {
+      ForwardingGraph graph = getForwardingGraphs(vrf).get(pred.getPrefix());
       if (graph == null) {
         return pred.getType() == SpecPredicate.Type.ISOLATION
             && _configurations.containsKey(pred.getNode());
@@ -386,15 +395,15 @@ public final class BatfishSimulationAdapter {
                     .add(edge.getNode2()));
 
     List<ForwardingRow> rows = collectCornettoRows(configs, idp, l3);
-    Map<Prefix, ForwardingGraph> graphs =
-        buildCornettoForwardingGraphs(rows, l3NeighborsByIface, ipOwners);
+    Map<String, Map<Prefix, ForwardingGraph>> graphsByVrf =
+        buildCornettoForwardingGraphsByVrf(rows, l3NeighborsByIface, ipOwners);
 
     return new SimulationSnapshot(
         configs,
         idp,
         l3,
         bgpTopo,
-        ImmutableMap.copyOf(graphs),
+        ImmutableMap.copyOf(graphsByVrf),
         ImmutableList.copyOf(rows),
         ImmutableMap.copyOf(ipOwners));
   }
@@ -518,55 +527,72 @@ public final class BatfishSimulationAdapter {
     return rows;
   }
 
-  private static Map<Prefix, ForwardingGraph> buildCornettoForwardingGraphs(
+  private static Map<String, Map<Prefix, ForwardingGraph>> buildCornettoForwardingGraphsByVrf(
       List<ForwardingRow> rows,
       Map<NodeInterfacePair, Set<String>> l3NeighborsByIface,
       Map<Ip, Set<String>> ipOwners) {
-    Map<Prefix, List<ForwardingRow>> byPrefix = new LinkedHashMap<>();
+    Map<String, Map<Prefix, List<ForwardingRow>>> byVrfAndPrefix = new LinkedHashMap<>();
     for (ForwardingRow row : rows) {
-      byPrefix.computeIfAbsent(row.getPrefix(), k -> new ArrayList<>()).add(row);
+      byVrfAndPrefix
+          .computeIfAbsent(row.getVrf(), k -> new LinkedHashMap<>())
+          .computeIfAbsent(row.getPrefix(), k -> new ArrayList<>())
+          .add(row);
     }
 
-    Map<Prefix, ForwardingGraph> graphs = new LinkedHashMap<>();
-    for (Map.Entry<Prefix, List<ForwardingRow>> entry : byPrefix.entrySet()) {
-      Prefix prefix = entry.getKey();
-      String sink = "prefix:" + prefix;
-      Set<ForwardingGraph.Edge> edges = new LinkedHashSet<>();
-      Set<String> blockedNodes = new HashSet<>();
+    Map<String, Map<Prefix, ForwardingGraph>> graphsByVrf = new LinkedHashMap<>();
+    for (Map.Entry<String, Map<Prefix, List<ForwardingRow>>> vrfEntry : byVrfAndPrefix.entrySet()) {
+      Map<Prefix, ForwardingGraph> graphs = new LinkedHashMap<>();
+      for (Map.Entry<Prefix, List<ForwardingRow>> entry : vrfEntry.getValue().entrySet()) {
+        Prefix prefix = entry.getKey();
+        String sink = "prefix:" + prefix;
+        Set<ForwardingGraph.Edge> edges = new LinkedHashSet<>();
+        Set<String> blockedNodes = new HashSet<>();
+        Set<NodeInterfacePair> blockedEgress = new HashSet<>();
 
-      for (ForwardingRow row : entry.getValue()) {
-        String node = row.getNode();
-        String action = row.getAction();
-        String norm = action.toLowerCase(Locale.ROOT);
-        String iface = row.getNextHopInterface();
-        Ip nhIp = row.getNextHopIp();
-        String nhIpStr = (nhIp == null || Ip.AUTO.equals(nhIp)) ? null : nhIp.toString();
+        for (ForwardingRow row : entry.getValue()) {
+          String node = row.getNode();
+          String action = row.getAction();
+          String norm = action.toLowerCase(Locale.ROOT);
+          String iface = row.getNextHopInterface();
+          Ip nhIp = row.getNextHopIp();
+          String nhIpStr = (nhIp == null || Ip.AUTO.equals(nhIp)) ? null : nhIp.toString();
 
-        if ("forwarded".equals(norm)) {
-          Set<String> targets =
-              resolveForwardTargets(node, iface, nhIp, l3NeighborsByIface, ipOwners);
-          for (String target : targets) {
-            edges.add(new ForwardingGraph.Edge(node, target, action, iface, nhIpStr));
-          }
-        } else {
-          String terminal = "accepted".equals(norm) ? sink : "terminal:" + norm;
-          edges.add(new ForwardingGraph.Edge(node, terminal, action, iface, nhIpStr));
-          if (BLOCKING_ACTIONS.contains(norm) || norm.startsWith("forwarded_blocked")) {
-            blockedNodes.add(node);
+          if ("forwarded".equals(norm)) {
+            Set<String> targets =
+                resolveForwardTargets(node, iface, nhIp, l3NeighborsByIface, ipOwners);
+            for (String target : targets) {
+              edges.add(new ForwardingGraph.Edge(node, target, action, iface, nhIpStr));
+            }
+          } else {
+            String terminal = "accepted".equals(norm) ? sink : "terminal:" + norm;
+            edges.add(new ForwardingGraph.Edge(node, terminal, action, iface, nhIpStr));
+            if (BLOCKING_ACTIONS.contains(norm) || norm.startsWith("forwarded_blocked")) {
+              if (norm.startsWith("forwarded_blocked") && iface != null) {
+                blockedEgress.add(NodeInterfacePair.of(node, iface));
+              } else {
+                blockedNodes.add(node);
+              }
+            }
           }
         }
-      }
 
-      if (!blockedNodes.isEmpty()) {
-        edges.removeIf(
-            e -> "forwarded".equalsIgnoreCase(e.getAction()) && blockedNodes.contains(e.getSrc()));
-      }
+        if (!blockedNodes.isEmpty() || !blockedEgress.isEmpty()) {
+          edges.removeIf(
+              e ->
+                  "forwarded".equalsIgnoreCase(e.getAction())
+                      && (blockedNodes.contains(e.getSrc())
+                          || (e.getNextHopInterface() != null
+                              && blockedEgress.contains(
+                                  NodeInterfacePair.of(e.getSrc(), e.getNextHopInterface())))));
+        }
 
-      if (!edges.isEmpty()) {
-        graphs.put(prefix, new ForwardingGraph(prefix, edges));
+        if (!edges.isEmpty()) {
+          graphs.put(prefix, new ForwardingGraph(prefix, edges));
+        }
       }
+      graphsByVrf.put(vrfEntry.getKey(), ImmutableMap.copyOf(graphs));
     }
-    return graphs;
+    return graphsByVrf;
   }
 
   private static Set<String> resolveForwardTargets(
