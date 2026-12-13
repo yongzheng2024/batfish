@@ -13,10 +13,13 @@ import javax.annotation.Nullable;
 import org.batfish.datamodel.AclLine;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.ExprAclLine;
+import org.batfish.datamodel.IntegerSpace;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.IpAccessList;
+import org.batfish.datamodel.IpProtocol;
 import org.batfish.datamodel.LineAction;
 import org.batfish.datamodel.Prefix;
+import org.batfish.datamodel.SubRange;
 import org.batfish.datamodel.Topology;
 import org.batfish.datamodel.acl.AclLineMatchExpr;
 import org.batfish.datamodel.acl.AclLineMatchExprs;
@@ -120,7 +123,13 @@ public final class AclEditApplier implements EditApplier {
   private static void applyAddAclLine(Configuration config, String aclName, Map<String, String> p) {
     IpAccessList existing = requireAcl(config, aclName);
     LineAction action = LineAction.valueOf(p.get("action").trim().toUpperCase(Locale.ROOT));
-    AclLineMatchExpr match = buildMatchExpr(p.get("srcPrefix"), p.get("dstPrefix"));
+    AclLineMatchExpr match =
+        buildMatchExpr(
+            p.get("srcPrefix"),
+            p.get("dstPrefix"),
+            p.get("ipProtocol"),
+            p.get("srcPort"),
+            p.get("dstPort"));
     String lineName =
         p.getOrDefault("name", "starloom_" + action + "_" + existing.getLines().size());
     ExprAclLine newLine =
@@ -205,8 +214,13 @@ public final class AclEditApplier implements EditApplier {
     }
   }
 
-  private static AclLineMatchExpr buildMatchExpr(
-      @Nullable String srcPrefix, @Nullable String dstPrefix) {
+  /** Builds a Batfish {@link AclLineMatchExpr} from optional L3/L4 filter parameters. */
+  public static AclLineMatchExpr buildMatchExpr(
+      @Nullable String srcPrefix,
+      @Nullable String dstPrefix,
+      @Nullable String ipProtocol,
+      @Nullable String srcPort,
+      @Nullable String dstPort) {
     List<AclLineMatchExpr> parts = new ArrayList<>();
     if (srcPrefix != null && !srcPrefix.trim().isEmpty()) {
       parts.add(AclLineMatchExprs.matchSrc(Prefix.parse(srcPrefix.trim())));
@@ -214,10 +228,47 @@ public final class AclEditApplier implements EditApplier {
     if (dstPrefix != null && !dstPrefix.trim().isEmpty()) {
       parts.add(AclLineMatchExprs.matchDst(Prefix.parse(dstPrefix.trim())));
     }
+    if (ipProtocol != null && !ipProtocol.trim().isEmpty()) {
+      parts.add(AclLineMatchExprs.matchIpProtocol(parseIpProtocol(ipProtocol.trim())));
+    }
+    if (srcPort != null && !srcPort.trim().isEmpty()) {
+      parts.add(AclLineMatchExprs.matchSrcPort(parsePortSpace(srcPort.trim())));
+    }
+    if (dstPort != null && !dstPort.trim().isEmpty()) {
+      parts.add(AclLineMatchExprs.matchDstPort(parsePortSpace(dstPort.trim())));
+    }
     if (parts.isEmpty()) {
       return AclLineMatchExprs.TRUE;
     }
     return parts.size() == 1 ? parts.get(0) : AclLineMatchExprs.and(parts);
+  }
+
+  private static IpProtocol parseIpProtocol(String raw) {
+    try {
+      return IpProtocol.fromNumber(Integer.parseInt(raw));
+    } catch (NumberFormatException ignored) {
+      return IpProtocol.valueOf(raw.toUpperCase(Locale.ROOT));
+    }
+  }
+
+  private static IntegerSpace parsePortSpace(String raw) {
+    IntegerSpace.Builder b = IntegerSpace.builder();
+    for (String tok : raw.split(",")) {
+      String t = tok.trim();
+      if (t.isEmpty()) {
+        continue;
+      }
+      int dash = t.indexOf('-');
+      if (dash > 0) {
+        int low = Integer.parseInt(t.substring(0, dash).trim());
+        int high = Integer.parseInt(t.substring(dash + 1).trim());
+        b.including(new SubRange(low, high));
+      } else {
+        int port = Integer.parseInt(t);
+        b.including(SubRange.singleton(port));
+      }
+    }
+    return b.build();
   }
 
   private static IpAccessList requireAcl(Configuration config, String aclName) {

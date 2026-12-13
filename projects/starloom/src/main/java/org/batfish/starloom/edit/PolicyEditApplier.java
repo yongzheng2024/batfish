@@ -27,6 +27,7 @@ import org.batfish.datamodel.Topology;
 import org.batfish.datamodel.bgp.community.Community;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.expr.AsPathSetExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
@@ -41,8 +42,10 @@ import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
 import org.batfish.datamodel.routing_policy.expr.LiteralCommunityConjunction;
 import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.LiteralLong;
+import org.batfish.datamodel.routing_policy.expr.MatchAsPath;
 import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.MatchPrefixSet;
+import org.batfish.datamodel.routing_policy.expr.NamedAsPathSet;
 import org.batfish.datamodel.routing_policy.expr.NamedCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.NamedPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.Not;
@@ -74,6 +77,8 @@ public final class PolicyEditApplier implements EditApplier {
     @Nonnull public final LineAction action;
     @Nonnull public final List<String> prefixLists;
     @Nonnull public final List<String> communityLists;
+    @Nonnull public final List<String> asPathLists;
+    @Nonnull public final List<AsPathSetExpr> asPathExprs;
     @Nonnull public final List<Long> prependAsns;
     @Nullable public final Long localPref;
     @Nullable public final Long med;
@@ -89,6 +94,8 @@ public final class PolicyEditApplier implements EditApplier {
         LineAction action,
         List<String> prefixLists,
         List<String> communityLists,
+        List<String> asPathLists,
+        List<AsPathSetExpr> asPathExprs,
         List<Long> prependAsns,
         @Nullable Long localPref,
         @Nullable Long med,
@@ -102,6 +109,8 @@ public final class PolicyEditApplier implements EditApplier {
       this.action = action;
       this.prefixLists = ImmutableList.copyOf(prefixLists);
       this.communityLists = ImmutableList.copyOf(communityLists);
+      this.asPathLists = ImmutableList.copyOf(asPathLists);
+      this.asPathExprs = ImmutableList.copyOf(asPathExprs);
       this.prependAsns = ImmutableList.copyOf(prependAsns);
       this.localPref = localPref;
       this.med = med;
@@ -113,7 +122,10 @@ public final class PolicyEditApplier implements EditApplier {
     }
 
     public boolean isCatchAll() {
-      return prefixLists.isEmpty() && communityLists.isEmpty();
+      return prefixLists.isEmpty()
+          && communityLists.isEmpty()
+          && asPathLists.isEmpty()
+          && asPathExprs.isEmpty();
     }
   }
 
@@ -295,6 +307,8 @@ public final class PolicyEditApplier implements EditApplier {
                   action,
                   Collections.emptyList(),
                   Collections.emptyList(),
+                  Collections.emptyList(),
+                  Collections.emptyList(),
                   prepends,
                   localPref,
                   med,
@@ -311,7 +325,9 @@ public final class PolicyEditApplier implements EditApplier {
       LineAction action = inferClauseAction(ifStmt.getTrueStatements());
       List<String> pls = new ArrayList<>();
       List<String> cls = new ArrayList<>();
-      extractMatchObjects(ifStmt.getGuard(), pls, cls);
+      List<String> apls = new ArrayList<>();
+      List<AsPathSetExpr> apExprs = new ArrayList<>();
+      extractMatchObjects(ifStmt.getGuard(), pls, cls, apls, apExprs);
       List<Long> prepends = extractPrependAsns(ifStmt.getTrueStatements());
       Long localPref = extractLocalPref(ifStmt.getTrueStatements());
       Long med = extractMed(ifStmt.getTrueStatements());
@@ -327,6 +343,8 @@ public final class PolicyEditApplier implements EditApplier {
               action,
               pls,
               cls,
+              apls,
+              apExprs,
               prepends,
               localPref,
               med,
@@ -406,7 +424,11 @@ public final class PolicyEditApplier implements EditApplier {
   }
 
   private static void extractMatchObjects(
-      BooleanExpr expr, List<String> prefixLists, List<String> communityLists) {
+      BooleanExpr expr,
+      List<String> prefixLists,
+      List<String> communityLists,
+      List<String> asPathLists,
+      List<AsPathSetExpr> asPathExprs) {
     if (expr instanceof MatchPrefixSet) {
       MatchPrefixSet mps = (MatchPrefixSet) expr;
       if (mps.getPrefixSet() instanceof NamedPrefixSet) {
@@ -417,16 +439,24 @@ public final class PolicyEditApplier implements EditApplier {
       if (mcs.getExpr() instanceof NamedCommunitySet) {
         communityLists.add(((NamedCommunitySet) mcs.getExpr()).getName());
       }
+    } else if (expr instanceof MatchAsPath) {
+      AsPathSetExpr apExpr = ((MatchAsPath) expr).getExpr();
+      if (apExpr instanceof NamedAsPathSet) {
+        asPathLists.add(((NamedAsPathSet) apExpr).getName());
+      } else if (apExpr != null) {
+        asPathExprs.add(apExpr);
+      }
     } else if (expr instanceof Conjunction) {
       for (BooleanExpr c : ((Conjunction) expr).getConjuncts()) {
-        extractMatchObjects(c, prefixLists, communityLists);
+        extractMatchObjects(c, prefixLists, communityLists, asPathLists, asPathExprs);
       }
     } else if (expr instanceof Disjunction) {
       for (BooleanExpr d : ((Disjunction) expr).getDisjuncts()) {
-        extractMatchObjects(d, prefixLists, communityLists);
+        extractMatchObjects(d, prefixLists, communityLists, asPathLists, asPathExprs);
       }
     } else if (expr instanceof Not) {
-      extractMatchObjects(((Not) expr).getExpr(), prefixLists, communityLists);
+      extractMatchObjects(
+          ((Not) expr).getExpr(), prefixLists, communityLists, asPathLists, asPathExprs);
     }
   }
 
