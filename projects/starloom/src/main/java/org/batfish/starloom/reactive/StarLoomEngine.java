@@ -1,0 +1,885 @@
+package org.batfish.starloom.reactive;
+
+import static com.google.common.base.Preconditions.checkArgument;
+import static java.util.Objects.requireNonNull;
+
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSortedMap;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Set;
+import java.util.SortedMap;
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import org.batfish.datamodel.Configuration;
+import org.batfish.datamodel.Prefix;
+import org.batfish.starloom.edit.BatfishConfigEditor;
+import org.batfish.starloom.model.DeviceContract;
+import org.batfish.starloom.model.NetworkIntent;
+import org.batfish.starloom.model.PrefixTarget;
+import org.batfish.starloom.model.ReactiveMessage.MessageScope;
+import org.batfish.starloom.model.ReactiveMessage.Option;
+import org.batfish.starloom.model.ReactiveMessage.ReactiveQuery;
+import org.batfish.starloom.model.ReactiveMessage.ReactiveReply;
+import org.batfish.starloom.model.ReactiveMessage.ReplyStatus;
+import org.batfish.starloom.model.SpecPredicate;
+import org.batfish.starloom.model.StarLoomEdit;
+import org.batfish.starloom.model.SymbolicConstraint;
+import org.batfish.starloom.reactive.ContractSynthesizer.DerivationStep;
+import org.batfish.starloom.reactive.ContractSynthesizer.SynthesisResult;
+import org.batfish.starloom.reactive.ReactiveMessenger.MergeResult;
+import org.batfish.starloom.reactive.TriggerLocalizer.DeviceTrigger;
+import org.batfish.starloom.reactive.TriggerLocalizer.IntentEvaluator;
+import org.batfish.starloom.reactive.TriggerLocalizer.LocalizationResult;
+import org.batfish.starloom.sim.BatfishSimulationAdapter;
+import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
+import org.batfish.starloom.sim.PolicySliceInspector;
+
+/**
+ * Pure-Java StarLoom Stage 2 &lt;-&gt; Stage 3 closed-loop repair and symbolic Assume-Guarantee
+ * contract synthesis engine.
+ *
+ * <p>Uses lazy best-first (Dijkstra) search over normalized net configuration diffs {@code Δ} from
+ * baseline {@code C0}, enforcing monotonic edit costs via OCC conflict checking, non-early-pruning
+ * multi-fault composition, full in-memory Batfish IBDP verification on pop, and backward
+ * compositional closure of per-device symbolic {@link DeviceContract}s ({@code A_R => G_R}).
+ */
+public final class StarLoomEngine {
+
+  /** Stopping policy once verified zero-violation solutions are discovered. */
+  public enum SearchMode {
+    /** Stop immediately upon popping the first verified optimal solution. */
+    FIRST_OPTIMAL,
+    /** Drain all queued candidates at the optimal cost to collect every optimal solution family. */
+    ALL_OPTIMAL,
+    /** Continue exploring up to {@code bestCost + costSlack} to collect alternative families. */
+    WITH_COST_SLACK
+  }
+
+  /** Reason why {@link StarLoomEngine} terminated search. */
+  public enum TerminationReason {
+    ALREADY_SATISFIED,
+    FIRST_OPTIMAL_FOUND,
+    OPTIMAL_EXHAUSTED,
+    SLACK_EXHAUSTED,
+    MAX_SOLUTIONS_REACHED,
+    MAX_SIMULATIONS_REACHED,
+    SEARCH_SPACE_EXHAUSTED
+  }
+
+  /** Immutable configuration controlling search budgets, optimality mode, and plugins. */
+  public static final class EngineConfig {
+    @Nonnull private final SearchMode _searchMode;
+    private final int _costSlack;
+    private final int _maxCost;
+    private final int _maxSimulations;
+    private final int _maxDepth;
+    private final int _maxSolutions;
+    private final int _maxHopDepth;
+    private final int _maxMessagesPerExpansion;
+    private final boolean _enableDisjointBatching;
+    @Nonnull private final ImmutableList<ReactiveRepairContributor> _contributors;
+    @Nonnull private final IntentEvaluator _intentEvaluator;
+
+    private EngineConfig(Builder b) {
+      _searchMode = b._searchMode;
+      _costSlack = b._costSlack;
+      _maxCost = b._maxCost;
+      _maxSimulations = b._maxSimulations;
+      _maxDepth = b._maxDepth;
+      _maxSolutions = b._maxSolutions;
+      _maxHopDepth = b._maxHopDepth;
+      _maxMessagesPerExpansion = b._maxMessagesPerExpansion;
+      _enableDisjointBatching = b._enableDisjointBatching;
+      _contributors = ImmutableList.copyOf(b._contributors);
+      _intentEvaluator = b._intentEvaluator;
+    }
+
+    @Nonnull
+    public static EngineConfig defaults() {
+      return builder().build();
+    }
+
+    @Nonnull
+    public static Builder builder() {
+      return new Builder();
+    }
+
+    @Nonnull
+    public SearchMode getSearchMode() {
+      return _searchMode;
+    }
+
+    public int getCostSlack() {
+      return _costSlack;
+    }
+
+    public int getMaxCost() {
+      return _maxCost;
+    }
+
+    public int getMaxSimulations() {
+      return _maxSimulations;
+    }
+
+    public int getMaxDepth() {
+      return _maxDepth;
+    }
+
+    public int getMaxSolutions() {
+      return _maxSolutions;
+    }
+
+    public int getMaxHopDepth() {
+      return _maxHopDepth;
+    }
+
+    public int getMaxMessagesPerExpansion() {
+      return _maxMessagesPerExpansion;
+    }
+
+    public boolean isEnableDisjointBatching() {
+      return _enableDisjointBatching;
+    }
+
+    @Nonnull
+    public List<ReactiveRepairContributor> getContributors() {
+      return _contributors;
+    }
+
+    @Nonnull
+    public IntentEvaluator getIntentEvaluator() {
+      return _intentEvaluator;
+    }
+
+    /** Fluent builder for {@link EngineConfig}. */
+    public static final class Builder {
+      private SearchMode _searchMode = SearchMode.ALL_OPTIMAL;
+      private int _costSlack = 0;
+      private int _maxCost = 20;
+      private int _maxSimulations = 120;
+      private int _maxDepth = 6;
+      private int _maxSolutions = 16;
+      private int _maxHopDepth = 4;
+      private int _maxMessagesPerExpansion = 128;
+      private boolean _enableDisjointBatching = true;
+      private List<ReactiveRepairContributor> _contributors =
+          ReactiveDeviceHandler.defaultContributors();
+      private IntentEvaluator _intentEvaluator = IntentEvaluator.DEFAULT;
+
+      public Builder setSearchMode(@Nonnull SearchMode searchMode) {
+        _searchMode = requireNonNull(searchMode, "searchMode");
+        return this;
+      }
+
+      public Builder setCostSlack(int costSlack) {
+        checkArgument(costSlack >= 0, "costSlack must be >= 0");
+        _costSlack = costSlack;
+        return this;
+      }
+
+      public Builder setMaxCost(int maxCost) {
+        checkArgument(maxCost >= 0, "maxCost must be >= 0");
+        _maxCost = maxCost;
+        return this;
+      }
+
+      public Builder setMaxSimulations(int maxSimulations) {
+        checkArgument(maxSimulations > 0, "maxSimulations must be > 0");
+        _maxSimulations = maxSimulations;
+        return this;
+      }
+
+      public Builder setMaxDepth(int maxDepth) {
+        checkArgument(maxDepth >= 0, "maxDepth must be >= 0");
+        _maxDepth = maxDepth;
+        return this;
+      }
+
+      public Builder setMaxSolutions(int maxSolutions) {
+        checkArgument(maxSolutions > 0, "maxSolutions must be > 0");
+        _maxSolutions = maxSolutions;
+        return this;
+      }
+
+      public Builder setMaxHopDepth(int maxHopDepth) {
+        checkArgument(maxHopDepth >= 0, "maxHopDepth must be >= 0");
+        _maxHopDepth = maxHopDepth;
+        return this;
+      }
+
+      public Builder setMaxMessagesPerExpansion(int maxMessagesPerExpansion) {
+        checkArgument(maxMessagesPerExpansion > 0, "maxMessagesPerExpansion must be > 0");
+        _maxMessagesPerExpansion = maxMessagesPerExpansion;
+        return this;
+      }
+
+      public Builder setEnableDisjointBatching(boolean enableDisjointBatching) {
+        _enableDisjointBatching = enableDisjointBatching;
+        return this;
+      }
+
+      public Builder setContributors(@Nonnull List<ReactiveRepairContributor> contributors) {
+        requireNonNull(contributors, "contributors");
+        checkArgument(!contributors.isEmpty(), "contributors must not be empty");
+        _contributors = ImmutableList.copyOf(contributors);
+        return this;
+      }
+
+      public Builder setIntentEvaluator(@Nonnull IntentEvaluator intentEvaluator) {
+        _intentEvaluator = requireNonNull(intentEvaluator, "intentEvaluator");
+        return this;
+      }
+
+      @Nonnull
+      public EngineConfig build() {
+        return new EngineConfig(this);
+      }
+    }
+  }
+
+  /** One Batfish-verified repair solution together with its symbolic {@link DeviceContract}s. */
+  public static final class RepairSolution {
+    @Nonnull private final ImmutableList<StarLoomEdit> _normalizedEdits;
+    private final int _totalCost;
+    @Nonnull private final String _bundleKey;
+    @Nonnull private final SimulationSnapshot _repairedSnapshot;
+    @Nonnull private final ImmutableSortedMap<String, DeviceContract> _contracts;
+    @Nonnull private final ImmutableList<DerivationStep> _derivationSteps;
+    private final boolean _contractsWitnessed;
+    @Nonnull private final ImmutableList<String> _contractWitnessErrors;
+
+    RepairSolution(
+        List<StarLoomEdit> normalizedEdits,
+        int totalCost,
+        String bundleKey,
+        SimulationSnapshot repairedSnapshot,
+        Map<String, DeviceContract> contracts,
+        List<DerivationStep> derivationSteps,
+        boolean contractsWitnessed,
+        List<String> contractWitnessErrors) {
+      _normalizedEdits = ImmutableList.copyOf(normalizedEdits);
+      _totalCost = totalCost;
+      _bundleKey = bundleKey;
+      _repairedSnapshot = repairedSnapshot;
+      _contracts = ImmutableSortedMap.copyOf(contracts);
+      _derivationSteps = ImmutableList.copyOf(derivationSteps);
+      _contractsWitnessed = contractsWitnessed;
+      _contractWitnessErrors = ImmutableList.copyOf(contractWitnessErrors);
+    }
+
+    @Nonnull
+    public List<StarLoomEdit> getNormalizedEdits() {
+      return _normalizedEdits;
+    }
+
+    public int getTotalCost() {
+      return _totalCost;
+    }
+
+    @Nonnull
+    public String getBundleKey() {
+      return _bundleKey;
+    }
+
+    @Nonnull
+    public SimulationSnapshot getRepairedSnapshot() {
+      return _repairedSnapshot;
+    }
+
+    /** Per-{@code (device|vrf)} symbolic Assume-Guarantee interfaces ({@code A_R => G_R}). */
+    @Nonnull
+    public SortedMap<String, DeviceContract> getContracts() {
+      return _contracts;
+    }
+
+    @Nonnull
+    public List<DerivationStep> getDerivationSteps() {
+      return _derivationSteps;
+    }
+
+    public boolean isContractsWitnessed() {
+      return _contractsWitnessed;
+    }
+
+    @Nonnull
+    public List<String> getContractWitnessErrors() {
+      return _contractWitnessErrors;
+    }
+  }
+
+  /** Complete search outcome returned by {@link StarLoomEngine}. */
+  public static final class StarLoomResult {
+    @Nonnull private final ImmutableList<RepairSolution> _solutions;
+    private final boolean _provenOptimalInSearchSpace;
+    @Nonnull private final TerminationReason _terminationReason;
+    private final int _simulationsRun;
+    private final int _statesExplored;
+    @Nonnull private final ImmutableList<NetworkIntent> _initiallyViolatedIntents;
+    @Nonnull private final ImmutableList<NetworkIntent> _initiallyIntactIntents;
+
+    StarLoomResult(
+        List<RepairSolution> solutions,
+        boolean provenOptimalInSearchSpace,
+        TerminationReason terminationReason,
+        int simulationsRun,
+        int statesExplored,
+        List<NetworkIntent> initiallyViolatedIntents,
+        List<NetworkIntent> initiallyIntactIntents) {
+      _solutions = ImmutableList.copyOf(solutions);
+      _provenOptimalInSearchSpace = provenOptimalInSearchSpace;
+      _terminationReason = terminationReason;
+      _simulationsRun = simulationsRun;
+      _statesExplored = statesExplored;
+      _initiallyViolatedIntents = ImmutableList.copyOf(initiallyViolatedIntents);
+      _initiallyIntactIntents = ImmutableList.copyOf(initiallyIntactIntents);
+    }
+
+    public boolean isSolved() {
+      return !_solutions.isEmpty();
+    }
+
+    @Nonnull
+    public List<RepairSolution> getSolutions() {
+      return _solutions;
+    }
+
+    @Nullable
+    public RepairSolution getBestSolution() {
+      return _solutions.isEmpty() ? null : _solutions.get(0);
+    }
+
+    public int getBestCost() {
+      return _solutions.isEmpty() ? -1 : _solutions.get(0).getTotalCost();
+    }
+
+    /**
+     * {@code true} iff at least one verified solution was found and no budget truncated any
+     * potentially cheaper unexplored state in the search space.
+     */
+    public boolean isProvenOptimalInSearchSpace() {
+      return _provenOptimalInSearchSpace;
+    }
+
+    @Nonnull
+    public TerminationReason getTerminationReason() {
+      return _terminationReason;
+    }
+
+    public int getSimulationsRun() {
+      return _simulationsRun;
+    }
+
+    public int getStatesExplored() {
+      return _statesExplored;
+    }
+
+    @Nonnull
+    public List<NetworkIntent> getInitiallyViolatedIntents() {
+      return _initiallyViolatedIntents;
+    }
+
+    @Nonnull
+    public List<NetworkIntent> getInitiallyIntactIntents() {
+      return _initiallyIntactIntents;
+    }
+  }
+
+  private static final class SearchNode {
+    final ImmutableList<StarLoomEdit> edits;
+    final int cost;
+    final int depth;
+    final String bundleKey;
+    final ImmutableList<DerivationStep> steps;
+    @Nullable final SimulationSnapshot preSimulatedSnapshot;
+    @Nullable final PolicySliceInspector preSimulatedInspector;
+    @Nullable final LocalizationResult preSimulatedLocalization;
+
+    SearchNode(
+        List<StarLoomEdit> edits,
+        int cost,
+        int depth,
+        String bundleKey,
+        List<DerivationStep> steps,
+        @Nullable SimulationSnapshot preSimulatedSnapshot,
+        @Nullable PolicySliceInspector preSimulatedInspector,
+        @Nullable LocalizationResult preSimulatedLocalization) {
+      this.edits = ImmutableList.copyOf(edits);
+      this.cost = cost;
+      this.depth = depth;
+      this.bundleKey = bundleKey;
+      this.steps = ImmutableList.copyOf(steps);
+      this.preSimulatedSnapshot = preSimulatedSnapshot;
+      this.preSimulatedInspector = preSimulatedInspector;
+      this.preSimulatedLocalization = preSimulatedLocalization;
+    }
+  }
+
+  private static final Comparator<SearchNode> NODE_ORDER =
+      Comparator.comparingInt((SearchNode n) -> n.cost)
+          .thenComparingInt(n -> n.edits.size())
+          .thenComparingInt(n -> n.depth)
+          .thenComparing(n -> n.bundleKey);
+
+  private static final class TriggerOptionPair {
+    final DeviceTrigger trigger;
+    final Option option;
+
+    TriggerOptionPair(DeviceTrigger trigger, Option option) {
+      this.trigger = trigger;
+      this.option = option;
+    }
+  }
+
+  private StarLoomEngine() {}
+
+  /** Convenience entry point solving Cornetto-style {@link SpecPredicate}s. */
+  @Nonnull
+  public static StarLoomResult solvePredicates(
+      @Nonnull SimulationSnapshot baseSnapshot,
+      @Nonnull List<SpecPredicate> predicates,
+      @Nonnull EngineConfig config)
+      throws IOException {
+    requireNonNull(predicates, "predicates");
+    List<NetworkIntent> intents = new ArrayList<>(predicates.size());
+    for (SpecPredicate p : predicates) {
+      intents.add(NetworkIntent.fromSpecPredicate(p));
+    }
+    return solveIntents(baseSnapshot, intents, config);
+  }
+
+  /**
+   * Property-agnostic closed-loop repair and symbolic Assume-Guarantee contract synthesis entry
+   * point over arbitrary {@link NetworkIntent}s across any VRFs.
+   */
+  @Nonnull
+  public static StarLoomResult solveIntents(
+      @Nonnull SimulationSnapshot baseSnapshot,
+      @Nonnull List<NetworkIntent> intents,
+      @Nonnull EngineConfig config)
+      throws IOException {
+    requireNonNull(baseSnapshot, "baseSnapshot");
+    requireNonNull(intents, "intents");
+    requireNonNull(config, "config");
+
+    PolicySliceInspector baseInspector = new PolicySliceInspector(baseSnapshot);
+    LocalizationResult baseLoc =
+        TriggerLocalizer.localizeIntents(
+            baseSnapshot, baseInspector, intents, config.getIntentEvaluator());
+
+    if (baseLoc.isAllSatisfied()) {
+      SynthesisResult emptySyn =
+          ContractSynthesizer.synthesize(
+              baseSnapshot,
+              baseInspector,
+              intents,
+              Collections.emptyList(),
+              Collections.emptyList(),
+              Collections.emptyList());
+      RepairSolution noop =
+          new RepairSolution(
+              Collections.emptyList(),
+              0,
+              StarLoomEdit.bundleKey(Collections.emptyList()),
+              baseSnapshot,
+              emptySyn.getContracts(),
+              Collections.emptyList(),
+              emptySyn.isAllWitnessed(),
+              emptySyn.getWitnessErrors());
+      return new StarLoomResult(
+          ImmutableList.of(noop),
+          true,
+          TerminationReason.ALREADY_SATISFIED,
+          0,
+          1,
+          baseLoc.getViolatedIntents(),
+          baseLoc.getIntactIntents());
+    }
+
+    PriorityQueue<SearchNode> pq = new PriorityQueue<>(NODE_ORDER);
+    Set<String> enqueuedKeys = new HashSet<>();
+    String rootKey = StarLoomEdit.bundleKey(Collections.emptyList());
+    enqueuedKeys.add(rootKey);
+    pq.add(
+        new SearchNode(
+            Collections.emptyList(),
+            0,
+            0,
+            rootKey,
+            Collections.emptyList(),
+            baseSnapshot,
+            baseInspector,
+            baseLoc));
+
+    List<RepairSolution> solutions = new ArrayList<>();
+    Integer bestCost = null;
+    Integer minTruncatedCost = null;
+    int simulationsRun = 0;
+    int statesExplored = 0;
+    TerminationReason terminationReason = TerminationReason.SEARCH_SPACE_EXHAUSTED;
+
+    while (!pq.isEmpty()) {
+      SearchNode next = pq.peek();
+      if (bestCost != null) {
+        int costCeiling =
+            config.getSearchMode() == SearchMode.WITH_COST_SLACK
+                ? bestCost + config.getCostSlack()
+                : bestCost;
+        if (next.cost > costCeiling) {
+          terminationReason =
+              config.getSearchMode() == SearchMode.WITH_COST_SLACK
+                  ? TerminationReason.SLACK_EXHAUSTED
+                  : TerminationReason.OPTIMAL_EXHAUSTED;
+          break;
+        }
+      }
+      if (solutions.size() >= config.getMaxSolutions()) {
+        minTruncatedCost = minNullable(minTruncatedCost, next.cost);
+        terminationReason = TerminationReason.MAX_SOLUTIONS_REACHED;
+        break;
+      }
+
+      SearchNode node = pq.poll();
+      SimulationSnapshot snap = node.preSimulatedSnapshot;
+      PolicySliceInspector inspector = node.preSimulatedInspector;
+      LocalizationResult loc = node.preSimulatedLocalization;
+
+      if (snap == null) {
+        if (simulationsRun >= config.getMaxSimulations()) {
+          minTruncatedCost = minNullable(minTruncatedCost, node.cost);
+          terminationReason = TerminationReason.MAX_SIMULATIONS_REACHED;
+          break;
+        }
+        SortedMap<String, Configuration> mutated;
+        try {
+          mutated =
+              BatfishConfigEditor.applyEdits(
+                  baseSnapshot.getConfigurations(), baseSnapshot.getLayer3Topology(), node.edits);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+          // Skip infeasible edit combination without failing the search.
+          continue;
+        }
+        snap = BatfishSimulationAdapter.simulateFromConfigurations(mutated);
+        simulationsRun++;
+        inspector = new PolicySliceInspector(snap);
+        loc =
+            TriggerLocalizer.localizeIntents(snap, inspector, intents, config.getIntentEvaluator());
+      }
+      statesExplored++;
+
+      // Check full specification satisfaction on the verified IBDP snapshot.
+      if (loc.isAllSatisfied()) {
+        SynthesisResult syn =
+            ContractSynthesizer.synthesize(
+                snap, inspector, intents, baseLoc.getViolatedIntents(), node.edits, node.steps);
+        solutions.add(
+            new RepairSolution(
+                node.edits,
+                node.cost,
+                node.bundleKey,
+                snap,
+                syn.getContracts(),
+                node.steps,
+                syn.isAllWitnessed(),
+                syn.getWitnessErrors()));
+        if (bestCost == null || node.cost < bestCost) {
+          bestCost = node.cost;
+        }
+        if (config.getSearchMode() == SearchMode.FIRST_OPTIMAL) {
+          terminationReason = TerminationReason.FIRST_OPTIMAL_FOUND;
+          break;
+        }
+        if (solutions.size() >= config.getMaxSolutions()) {
+          if (!pq.isEmpty()) {
+            minTruncatedCost = minNullable(minTruncatedCost, pq.peek().cost);
+          }
+          terminationReason = TerminationReason.MAX_SOLUTIONS_REACHED;
+          break;
+        }
+        // Do not expand an already-satisfied state into higher-cost supersets.
+        continue;
+      }
+
+      // Non-early-pruning expansion: even if node did not reduce violation count yet, expand it
+      // (within depth/cost budget) so multi-fault joint repairs compose cleanly.
+      if (node.depth >= config.getMaxDepth()) {
+        // Depth truncation could prevent reaching a cheaper deeper descendant.
+        minTruncatedCost = minNullable(minTruncatedCost, node.cost + 1);
+        continue;
+      }
+
+      ReactiveContext ctx = new ReactiveContext(snap, inspector, loc.getIntactIntents());
+      ReactiveDeviceHandler handler =
+          new ReactiveDeviceHandler(
+              ctx,
+              config.getContributors(),
+              ReactiveDeviceHandler.DEFAULT_MAX_OPTIONS_PER_GOAL,
+              ReactiveDeviceHandler.DEFAULT_MAX_COMBINED_OPTIONS);
+
+      List<TriggerOptionPair> bestPerTrigger = new ArrayList<>();
+      for (DeviceTrigger trigger : loc.getTriggers()) {
+        List<Option> triggerOptions =
+            collectOptionsForTrigger(trigger, node.depth, handler, config);
+        if (triggerOptions.isEmpty()) {
+          continue;
+        }
+        bestPerTrigger.add(new TriggerOptionPair(trigger, triggerOptions.get(0)));
+        for (Option opt : triggerOptions) {
+          Integer truncated =
+              tryEnqueueChild(node, trigger, opt, bestCost, config, enqueuedKeys, pq);
+          minTruncatedCost = minNullable(minTruncatedCost, truncated);
+        }
+      }
+
+      // Disjoint-batch fast-path: opportunistically merge min-cost options across multiple
+      // independent triggers while retaining single-step edges for optimality.
+      if (config.isEnableDisjointBatching() && bestPerTrigger.size() > 1) {
+        Integer truncated =
+            tryEnqueueDisjointBatch(node, bestPerTrigger, bestCost, config, enqueuedKeys, pq);
+        minTruncatedCost = minNullable(minTruncatedCost, truncated);
+      }
+    }
+
+    solutions.sort(
+        Comparator.comparingInt(RepairSolution::getTotalCost)
+            .thenComparingInt(s -> s.getNormalizedEdits().size())
+            .thenComparing(RepairSolution::getBundleKey));
+
+    boolean provenOptimal = false;
+    if (bestCost != null) {
+      boolean noCheaperQueued = pq.isEmpty() || pq.peek().cost >= bestCost;
+      boolean noCheaperTruncated = minTruncatedCost == null || minTruncatedCost >= bestCost;
+      provenOptimal = noCheaperQueued && noCheaperTruncated;
+    }
+
+    return new StarLoomResult(
+        solutions,
+        provenOptimal,
+        terminationReason,
+        simulationsRun,
+        statesExplored,
+        baseLoc.getViolatedIntents(),
+        baseLoc.getIntactIntents());
+  }
+
+  private static List<Option> collectOptionsForTrigger(
+      DeviceTrigger trigger, int depth, ReactiveDeviceHandler handler, EngineConfig config) {
+    Map<String, Option> dedup = new LinkedHashMap<>();
+
+    // 1. Dispatch combined trigger query covering all local goals on (device, vrf).
+    dispatchAndCollect(
+        trigger.getDevice(),
+        trigger.getVrf(),
+        trigger.getRepairPrefixes(),
+        new ArrayList<>(trigger.getLocalGoals()),
+        depth,
+        "comb",
+        handler,
+        config,
+        dedup);
+
+    // 2. When multiple violated intents coexist on the same trigger, also dispatch per-intent
+    // queries so an UNSAT or cap-truncated sibling goal cannot deadlock solvable intents.
+    if (trigger.getViolatedIntents().size() > 1) {
+      Set<String> seenGoalSignatures = new HashSet<>();
+      int idx = 0;
+      for (NetworkIntent intent : trigger.getViolatedIntents()) {
+        List<SymbolicConstraint> goals = new ArrayList<>(intent.getGoalConstraints());
+        String sig = goals.toString();
+        if (!seenGoalSignatures.add(sig)) {
+          continue;
+        }
+        dispatchAndCollect(
+            trigger.getDevice(),
+            trigger.getVrf(),
+            intent.getTarget().getMembers(),
+            goals,
+            depth,
+            "ind" + (idx++),
+            handler,
+            config,
+            dedup);
+      }
+    }
+
+    List<Option> ordered = new ArrayList<>(dedup.values());
+    ordered.sort(
+        Comparator.comparingInt(Option::getEditCost)
+            .thenComparingInt(o -> o.getEdits().size())
+            .thenComparing(o -> StarLoomEdit.bundleKey(o.getEdits())));
+    return ordered;
+  }
+
+  private static void dispatchAndCollect(
+      String device,
+      String vrf,
+      Set<Prefix> prefixes,
+      List<SymbolicConstraint> goals,
+      int depth,
+      String branchSuffix,
+      ReactiveDeviceHandler handler,
+      EngineConfig config,
+      Map<String, Option> dedup) {
+    if (goals.isEmpty() || prefixes.isEmpty()) {
+      return;
+    }
+    List<PrefixTarget> targets = new ArrayList<>(prefixes.size());
+    for (Prefix p : prefixes) {
+      targets.add(PrefixTarget.of(p));
+    }
+    String branchId = "d" + depth + "_" + device + "_" + vrf + "_" + branchSuffix;
+    ReactiveMessenger messenger =
+        new ReactiveMessenger(
+            branchId, config.getMaxHopDepth(), config.getMaxMessagesPerExpansion(), handler);
+    ReactiveQuery req =
+        ReactiveQuery.request(
+            messenger.nextQueryId(),
+            branchId,
+            "engine_trigger",
+            device,
+            new MessageScope(vrf, "ipv4-unicast", targets),
+            goals,
+            0);
+    ReactiveReply reply = messenger.dispatch(req);
+    if (reply.getStatus() == ReplyStatus.CONDITIONAL) {
+      for (Option opt : reply.getOptions()) {
+        if (opt.getEdits().isEmpty()) {
+          continue;
+        }
+        String key = StarLoomEdit.bundleKey(opt.getEdits());
+        dedup.putIfAbsent(key, opt);
+      }
+    }
+  }
+
+  @Nullable
+  private static Integer tryEnqueueChild(
+      SearchNode parent,
+      DeviceTrigger trigger,
+      Option opt,
+      @Nullable Integer bestCost,
+      EngineConfig config,
+      Set<String> enqueuedKeys,
+      PriorityQueue<SearchNode> pq) {
+    Option parentEnvelope =
+        new Option(
+            "parent",
+            Collections.emptyList(),
+            Collections.emptyList(),
+            parent.edits,
+            Collections.emptyList(),
+            Collections.emptyList(),
+            Collections.emptyList());
+    MergeResult merged = ReactiveMessenger.mergeOptions(ImmutableList.of(parentEnvelope, opt));
+    if (!merged.isCompatible()) {
+      return null;
+    }
+    List<StarLoomEdit> nextEdits = StarLoomEdit.normalize(merged.getMergedEdits());
+    if (nextEdits.equals(parent.edits)) {
+      return null;
+    }
+    int nextCost = StarLoomEdit.totalCost(nextEdits);
+    if (nextCost < parent.cost) {
+      return null;
+    }
+    if (nextCost > config.getMaxCost()) {
+      return nextCost;
+    }
+    if (bestCost != null) {
+      int ceiling =
+          config.getSearchMode() == SearchMode.WITH_COST_SLACK
+              ? bestCost + config.getCostSlack()
+              : bestCost;
+      if (nextCost > ceiling) {
+        return null;
+      }
+    }
+    String key = StarLoomEdit.bundleKey(nextEdits);
+    if (!enqueuedKeys.add(key)) {
+      return null;
+    }
+    List<DerivationStep> nextSteps = new ArrayList<>(parent.steps.size() + 1);
+    nextSteps.addAll(parent.steps);
+    nextSteps.add(new DerivationStep(parent.depth + 1, trigger.getDevice(), trigger.getVrf(), opt));
+    pq.add(new SearchNode(nextEdits, nextCost, parent.depth + 1, key, nextSteps, null, null, null));
+    return null;
+  }
+
+  @Nullable
+  private static Integer tryEnqueueDisjointBatch(
+      SearchNode parent,
+      List<TriggerOptionPair> bestPerTrigger,
+      @Nullable Integer bestCost,
+      EngineConfig config,
+      Set<String> enqueuedKeys,
+      PriorityQueue<SearchNode> pq) {
+    List<Option> toMerge = new ArrayList<>(bestPerTrigger.size() + 1);
+    toMerge.add(
+        new Option(
+            "parent",
+            Collections.emptyList(),
+            Collections.emptyList(),
+            parent.edits,
+            Collections.emptyList(),
+            Collections.emptyList(),
+            Collections.emptyList()));
+    for (TriggerOptionPair pair : bestPerTrigger) {
+      toMerge.add(pair.option);
+    }
+    MergeResult merged = ReactiveMessenger.mergeOptions(toMerge);
+    if (!merged.isCompatible()) {
+      return null;
+    }
+    List<StarLoomEdit> nextEdits = StarLoomEdit.normalize(merged.getMergedEdits());
+    if (nextEdits.equals(parent.edits)) {
+      return null;
+    }
+    int nextCost = StarLoomEdit.totalCost(nextEdits);
+    if (nextCost < parent.cost) {
+      return null;
+    }
+    if (nextCost > config.getMaxCost()) {
+      return nextCost;
+    }
+    if (bestCost != null) {
+      int ceiling =
+          config.getSearchMode() == SearchMode.WITH_COST_SLACK
+              ? bestCost + config.getCostSlack()
+              : bestCost;
+      if (nextCost > ceiling) {
+        return null;
+      }
+    }
+    String key = StarLoomEdit.bundleKey(nextEdits);
+    if (!enqueuedKeys.add(key)) {
+      return null;
+    }
+    List<DerivationStep> nextSteps = new ArrayList<>(parent.steps.size() + bestPerTrigger.size());
+    nextSteps.addAll(parent.steps);
+    for (TriggerOptionPair pair : bestPerTrigger) {
+      nextSteps.add(
+          new DerivationStep(
+              parent.depth + 1, pair.trigger.getDevice(), pair.trigger.getVrf(), pair.option));
+    }
+    pq.add(new SearchNode(nextEdits, nextCost, parent.depth + 1, key, nextSteps, null, null, null));
+    return null;
+  }
+
+  @Nullable
+  private static Integer minNullable(@Nullable Integer a, @Nullable Integer b) {
+    if (a == null) {
+      return b;
+    }
+    if (b == null) {
+      return a;
+    }
+    return Math.min(a, b);
+  }
+}

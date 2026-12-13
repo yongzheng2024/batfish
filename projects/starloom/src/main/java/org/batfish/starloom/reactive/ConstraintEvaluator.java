@@ -308,7 +308,7 @@ public final class ConstraintEvaluator {
   }
 
   @Nullable
-  private AbstractRoute findOverallBestRoute(String device, String vrf, Prefix prefix) {
+  AbstractRoute findOverallBestRoute(String device, String vrf, Prefix prefix) {
     SortedMap<String, GenericRib<AnnotatedRoute<AbstractRoute>>> vrfRibs =
         _snapshot.getDataPlane().getRibs().get(device);
     if (vrfRibs == null) {
@@ -409,7 +409,7 @@ public final class ConstraintEvaluator {
   }
 
   @Nullable
-  private Long readNumericField(ObservationPoint pt, Prefix prefix) {
+  Long readNumericField(ObservationPoint pt, Prefix prefix) {
     if (pt.getStage() == ObservationStage.BEST_ROUTE) {
       AbstractRoute best = findOverallBestRoute(pt.getDevice(), pt.getVrf(), prefix);
       if (best == null) {

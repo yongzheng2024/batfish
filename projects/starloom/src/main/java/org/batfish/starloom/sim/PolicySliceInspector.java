@@ -237,7 +237,9 @@ public final class PolicySliceInspector {
         String rawExportPolicy = nbSender.getIpv4UnicastAddressFamily().getExportPolicy();
         boolean nextHopSelf = !isEbgp && hasNextHopSelf(sCfg, rawExportPolicy);
         String exportRm = PolicyEditApplier.extractSourceExportRouteMap(sCfg, rawExportPolicy);
-        String importRm = nbReceiver.getIpv4UnicastAddressFamily().getImportPolicy();
+        String importRm =
+            PolicyEditApplier.extractSourceExportRouteMap(
+                rCfg, nbReceiver.getIpv4UnicastAddressFamily().getImportPolicy());
 
         for (Map.Entry<Prefix, Bgpv4Route> re : _bgpBestByDev.get(sender).entrySet()) {
           Prefix pfx = re.getKey();

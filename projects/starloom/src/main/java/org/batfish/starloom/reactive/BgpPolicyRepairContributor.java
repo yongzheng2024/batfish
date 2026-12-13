@@ -813,7 +813,11 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     List<PathCandidate> candidates = new ArrayList<>();
     Map<String, ClauseTrace> exportTraces = new LinkedHashMap<>();
     Map<String, ClauseTrace> importTraces = new LinkedHashMap<>();
+    Map<String, Integer> baseExpPrepends = new LinkedHashMap<>();
+    Map<String, Integer> baseImpPrepends = new LinkedHashMap<>();
     Map<String, Integer> basePrepends = new LinkedHashMap<>();
+    Map<String, ClauseView> expClauseViews = new LinkedHashMap<>();
+    Map<String, ClauseView> impClauseViews = new LinkedHashMap<>();
     Map<String, Boolean> peerIsIbgp = new LinkedHashMap<>();
 
     List<String> sortedPeers = new ArrayList<>(imported.keySet());
@@ -823,7 +827,10 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       ClauseTrace expTrace = ctx.getInspector().getExportTrace(peer, device, prefix);
       ClauseTrace impTrace = ctx.getInspector().getImportTrace(device, peer, prefix);
       ClauseView expCv = PolicyObjectRepairHelper.resolveMatchedClause(peer, expTrace, ctx);
-      int curPrepend = expCv == null ? 0 : expCv.prependAsns.size();
+      ClauseView impCv = PolicyObjectRepairHelper.resolveMatchedClause(device, impTrace, ctx);
+      int expPrep = expCv == null ? 0 : expCv.prependAsns.size();
+      int impPrep = impCv == null ? 0 : impCv.prependAsns.size();
+      int curPrepend = expPrep + impPrep;
       boolean isIbgp = isIbgpSession(peer, device, ctx);
       // Prepending peerAsn on an iBGP session introduces receiver's own ASN (AS-loop drop),
       // so iBGP peers can only clear an existing prepend (curPrepend > 0 -> 0).
@@ -832,6 +839,10 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
 
       exportTraces.put(peer, expTrace);
       importTraces.put(peer, impTrace);
+      expClauseViews.put(peer, expCv);
+      impClauseViews.put(peer, impCv);
+      baseExpPrepends.put(peer, expPrep);
+      baseImpPrepends.put(peer, impPrep);
       basePrepends.put(peer, curPrepend);
       peerIsIbgp.put(peer, isIbgp);
 
@@ -878,19 +889,88 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
           break;
         }
         ClauseTrace expTrace = exportTraces.get(peer);
-        List<StarLoomEdit> attrEdits =
-            PolicyObjectRepairHelper.buildSetAttributeEdits(
-                peer,
-                device,
-                "out",
-                vrf,
-                prefix,
-                "asPathPrepend",
-                repeatAsn(peerAsn, newPrep),
-                expTrace,
-                ctx,
-                readObjs,
-                writtenObjs);
+        ClauseTrace impTrace = importTraces.get(peer);
+        ClauseView expCv = expClauseViews.get(peer);
+        ClauseView impCv = impClauseViews.get(peer);
+        int expPrep = baseExpPrepends.getOrDefault(peer, 0);
+        int impPrep = baseImpPrepends.getOrDefault(peer, 0);
+        List<StarLoomEdit> attrEdits;
+        if (impCv != null
+            && (expCv == null || (impPrep > 0 && expPrep == 0))
+            && newPrep >= expPrep) {
+          // Prefer editing an existing matched import route-map (e.g., R3_IN_FROM_R2) rather than
+          // synthesizing a brand-new export route-map on peer.
+          attrEdits =
+              PolicyObjectRepairHelper.buildSetAttributeEdits(
+                  device,
+                  peer,
+                  "in",
+                  vrf,
+                  prefix,
+                  "asPathPrepend",
+                  repeatAsn(peerAsn, newPrep - expPrep),
+                  impTrace,
+                  ctx,
+                  readObjs,
+                  writtenObjs);
+        } else if (expCv != null && newPrep >= impPrep) {
+          attrEdits =
+              PolicyObjectRepairHelper.buildSetAttributeEdits(
+                  peer,
+                  device,
+                  "out",
+                  vrf,
+                  prefix,
+                  "asPathPrepend",
+                  repeatAsn(peerAsn, newPrep - impPrep),
+                  expTrace,
+                  ctx,
+                  readObjs,
+                  writtenObjs);
+        } else if (expCv != null && impCv != null && newPrep < expPrep && newPrep < impPrep) {
+          // Clearing both existing export and import prepends when total target is below both.
+          attrEdits = new ArrayList<>();
+          attrEdits.addAll(
+              PolicyObjectRepairHelper.buildSetAttributeEdits(
+                  peer,
+                  device,
+                  "out",
+                  vrf,
+                  prefix,
+                  "asPathPrepend",
+                  repeatAsn(peerAsn, 0),
+                  expTrace,
+                  ctx,
+                  readObjs,
+                  writtenObjs));
+          attrEdits.addAll(
+              PolicyObjectRepairHelper.buildSetAttributeEdits(
+                  device,
+                  peer,
+                  "in",
+                  vrf,
+                  prefix,
+                  "asPathPrepend",
+                  repeatAsn(peerAsn, newPrep),
+                  impTrace,
+                  ctx,
+                  readObjs,
+                  writtenObjs));
+        } else {
+          attrEdits =
+              PolicyObjectRepairHelper.buildSetAttributeEdits(
+                  peer,
+                  device,
+                  "out",
+                  vrf,
+                  prefix,
+                  "asPathPrepend",
+                  repeatAsn(peerAsn, Math.max(0, newPrep - impPrep)),
+                  expTrace,
+                  ctx,
+                  readObjs,
+                  writtenObjs);
+        }
         if (attrEdits.isEmpty()) {
           valid = false;
           break;
@@ -951,6 +1031,58 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
               readObjs,
               writtenObjs,
               ImmutableList.of()));
+
+      // Also check if an earlier unmatched specialized clause in the matched route-map already
+      // carries the exact target prepend/LP attribute (e.g., misbound shared prefix-list).
+      if (sol.getPrependCounts().size() == 1 && sol.getLocalPrefs().isEmpty()) {
+        Map.Entry<String, Integer> pe = sol.getPrependCounts().entrySet().iterator().next();
+        String p = pe.getKey();
+        int newPrep = pe.getValue();
+        int expP = baseExpPrepends.getOrDefault(p, 0);
+        int impP = baseImpPrepends.getOrDefault(p, 0);
+        if (newPrep >= expP) {
+          PolicyObjectRepairHelper.proposeUnmatchedSpecializedClauseRedirect(
+              device,
+              p,
+              "in",
+              importTraces.get(p),
+              prefix,
+              newPrep - expP,
+              null,
+              assumes,
+              goal,
+              ctx,
+              outOptions);
+        }
+        if (newPrep >= impP) {
+          PolicyObjectRepairHelper.proposeUnmatchedSpecializedClauseRedirect(
+              p,
+              device,
+              "out",
+              exportTraces.get(p),
+              prefix,
+              newPrep - impP,
+              null,
+              assumes,
+              goal,
+              ctx,
+              outOptions);
+        }
+      } else if (sol.getLocalPrefs().size() == 1 && sol.getPrependCounts().isEmpty()) {
+        Map.Entry<String, Long> le = sol.getLocalPrefs().entrySet().iterator().next();
+        PolicyObjectRepairHelper.proposeUnmatchedSpecializedClauseRedirect(
+            device,
+            le.getKey(),
+            "in",
+            importTraces.get(le.getKey()),
+            prefix,
+            null,
+            le.getValue(),
+            assumes,
+            goal,
+            ctx,
+            outOptions);
+      }
     }
   }
 
