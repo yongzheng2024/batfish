@@ -829,22 +829,30 @@ public final class ReactiveMessenger {
     if (rawPfx == null) {
       return "";
     }
-    Prefix pfx = Prefix.parse(rawPfx.trim());
-    int baseLen = pfx.getPrefixLength();
     String geStr = p.get("ge");
     String leStr = p.get("le");
-    boolean hasGe = geStr != null && !geStr.trim().isEmpty();
-    boolean hasLe = leStr != null && !leStr.trim().isEmpty();
-    int minLen = hasGe ? Integer.parseInt(geStr.trim()) : baseLen;
-    int maxLen;
-    if (hasLe) {
-      maxLen = Integer.parseInt(leStr.trim());
-    } else if (hasGe) {
-      maxLen = Prefix.MAX_PREFIX_LENGTH;
-    } else {
-      maxLen = baseLen;
+    try {
+      Prefix pfx = Prefix.parse(rawPfx.trim());
+      int baseLen = pfx.getPrefixLength();
+      boolean hasGe = geStr != null && !geStr.trim().isEmpty();
+      boolean hasLe = leStr != null && !leStr.trim().isEmpty();
+      int minLen = hasGe ? Integer.parseInt(geStr.trim()) : baseLen;
+      int maxLen;
+      if (hasLe) {
+        maxLen = Integer.parseInt(leStr.trim());
+      } else if (hasGe) {
+        maxLen = Prefix.MAX_PREFIX_LENGTH;
+      } else {
+        maxLen = baseLen;
+      }
+      return pfx + "|" + minLen + ".." + maxLen;
+    } catch (IllegalArgumentException e) {
+      return rawPfx.trim()
+          + "|ge="
+          + (geStr == null ? "" : geStr.trim())
+          + "|le="
+          + (leStr == null ? "" : leStr.trim());
     }
-    return pfx + "|" + minLen + ".." + maxLen;
   }
 
   private static String normalizeCommunitySetKey(Map<String, String> p) {

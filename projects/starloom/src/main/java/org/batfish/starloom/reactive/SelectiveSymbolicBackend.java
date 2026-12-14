@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.SortedMap;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -62,9 +61,11 @@ public final class SelectiveSymbolicBackend implements SimulationBackend {
       @Nonnull List<DerivationStep> derivationSteps,
       @Nonnull IntentEvaluator intentEvaluator)
       throws IOException {
-    // Reject structurally invalid edits (e.g., unknown device or missing VRF) without consuming a
-    // simulation budget, matching concrete BatfishConfigEditor pre-validation.
-    if (!areEditsStructurallyApplicable(baseSnapshot, normalizedEdits)) {
+    // Reject structurally invalid edits (e.g., unknown device/VRF, missing target object, or
+    // out-of-range parameters) without consuming a simulation budget, matching BatfishConfigEditor
+    // validation rules identically.
+    if (!BatfishConfigEditor.validateEdits(
+        baseSnapshot.getConfigurations(), baseSnapshot.getLayer3Topology(), normalizedEdits)) {
       return EvaluationOutcome.infeasibleEdit();
     }
 
@@ -225,31 +226,5 @@ public final class SelectiveSymbolicBackend implements SimulationBackend {
     LocalizationResult loc =
         TriggerLocalizer.localizeIntents(snap, inspector, allIntents, intentEvaluator);
     return new ExpansionState(snap, inspector, loc, true);
-  }
-
-  private static boolean areEditsStructurallyApplicable(
-      SimulationSnapshot baseSnapshot, List<StarLoomEdit> edits) {
-    Map<String, Configuration> configs = baseSnapshot.getConfigurations();
-    for (StarLoomEdit edit : edits) {
-      Configuration cfg = configs.get(edit.getDevice());
-      if (cfg == null) {
-        return false;
-      }
-      String vrf = edit.getParams().get("vrf");
-      if (vrf != null && !vrf.trim().isEmpty() && !cfg.getVrfs().containsKey(vrf.trim())) {
-        return false;
-      }
-      if (edit.getKind() == StarLoomEdit.Kind.SET_OSPF_COST
-          || edit.getKind() == StarLoomEdit.Kind.SET_OSPF_PASSIVE
-          || edit.getKind() == StarLoomEdit.Kind.SET_ISIS_METRIC
-          || edit.getKind() == StarLoomEdit.Kind.ATTACH_INTERFACE_ACL
-          || edit.getKind() == StarLoomEdit.Kind.DETACH_INTERFACE_ACL) {
-        String iface = edit.getParams().getOrDefault("interface", edit.getTargetObject());
-        if (iface == null || !cfg.getAllInterfaces().containsKey(iface)) {
-          return false;
-        }
-      }
-    }
-    return true;
   }
 }

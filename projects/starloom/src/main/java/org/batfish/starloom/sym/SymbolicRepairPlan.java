@@ -21,6 +21,7 @@ import java.util.TreeSet;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.Configuration;
+import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.IpProtocol;
 import org.batfish.datamodel.LineAction;
@@ -137,9 +138,12 @@ public final class SymbolicRepairPlan {
     @Nonnull public final RoutingProtocol protocol;
     @Nullable public final String nextHopPeer;
     @Nullable public final Ip nextHopIp;
+    @Nullable public final String nextHopInterface;
     public final long adminDistance;
+    @Nullable public final Long filterAdminDistance;
     public final long metric;
     public final boolean withdraw;
+    public final boolean discard;
 
     public SymbolicOrigination(
         String device,
@@ -151,15 +155,46 @@ public final class SymbolicRepairPlan {
         long adminDistance,
         long metric,
         boolean withdraw) {
+      this(
+          device,
+          vrf,
+          prefix,
+          protocol,
+          nextHopPeer,
+          nextHopIp,
+          null,
+          adminDistance,
+          null,
+          metric,
+          withdraw,
+          false);
+    }
+
+    public SymbolicOrigination(
+        String device,
+        String vrf,
+        Prefix prefix,
+        RoutingProtocol protocol,
+        @Nullable String nextHopPeer,
+        @Nullable Ip nextHopIp,
+        @Nullable String nextHopInterface,
+        long adminDistance,
+        @Nullable Long filterAdminDistance,
+        long metric,
+        boolean withdraw,
+        boolean discard) {
       this.device = requireNonNull(device, "device");
       this.vrf = requireNonNull(vrf, "vrf");
       this.prefix = requireNonNull(prefix, "prefix");
       this.protocol = requireNonNull(protocol, "protocol");
       this.nextHopPeer = nextHopPeer;
       this.nextHopIp = nextHopIp;
+      this.nextHopInterface = nextHopInterface;
       this.adminDistance = adminDistance;
+      this.filterAdminDistance = filterAdminDistance;
       this.metric = metric;
       this.withdraw = withdraw;
+      this.discard = discard;
     }
   }
 
@@ -832,9 +867,7 @@ public final class SymbolicRepairPlan {
 
     // 1. Seed target prefixes and selection directives from violated intents.
     Set<Prefix> inferredPrefixes = new TreeSet<>();
-    String inferredVrf = Configuration.DEFAULT_VRF_NAME;
     for (NetworkIntent intent : violatedIntents) {
-      inferredVrf = intent.getVrf();
       for (Prefix p : intent.getTarget().getMembers()) {
         b.addTargetPrefix(p);
         inferredPrefixes.add(p);
@@ -860,7 +893,6 @@ public final class SymbolicRepairPlan {
         b.addLocalizedTarget(w);
       }
       for (SymbolicConstraint c : opt.getObserved()) {
-        inferredVrf = c.getLhs().getVrf();
         for (Prefix p : c.getLhs().getTarget().getMembers()) {
           b.addTargetPrefix(p);
           inferredPrefixes.add(p);
@@ -876,11 +908,11 @@ public final class SymbolicRepairPlan {
         }
       }
       if (normalizedEdits == null) {
-        ingestOptionEdits(opt, b);
+        ingestOptionEdits(baseSnapshot, opt, b);
       }
     }
     if (normalizedEdits != null) {
-      ingestEdits(normalizedEdits, inferredPrefixes, inferredVrf, b);
+      ingestEdits(baseSnapshot, normalizedEdits, inferredPrefixes, b);
     }
 
     // 4. Materialize merged per-node selection directives.
@@ -955,30 +987,46 @@ public final class SymbolicRepairPlan {
     }
   }
 
-  private static void ingestOptionEdits(Option opt, Builder b) {
+  private static void ingestOptionEdits(SimulationSnapshot baseSnapshot, Option opt, Builder b) {
     // Infer target prefixes for this option from observed goals and assumes.
     Set<Prefix> optPrefixes = new TreeSet<>();
-    String optVrf = Configuration.DEFAULT_VRF_NAME;
     for (SymbolicConstraint c : opt.getObserved()) {
       optPrefixes.addAll(c.getLhs().getTarget().getMembers());
-      optVrf = c.getLhs().getVrf();
     }
     if (optPrefixes.isEmpty()) {
       for (SymbolicConstraint a : opt.getAssume()) {
         optPrefixes.addAll(a.getLhs().getTarget().getMembers());
-        optVrf = a.getLhs().getVrf();
       }
     }
-    ingestEdits(opt.getEdits(), optPrefixes, optVrf, b);
+    ingestEdits(baseSnapshot, opt.getEdits(), optPrefixes, b);
+  }
+
+  private static String resolveEditVrf(
+      SimulationSnapshot baseSnapshot, StarLoomEdit edit, @Nullable String ifaceName) {
+    String explicitVrf = edit.getParams().get("vrf");
+    if (explicitVrf != null && !explicitVrf.trim().isEmpty()) {
+      return explicitVrf.trim();
+    }
+    if (ifaceName != null) {
+      Configuration cfg = baseSnapshot.getConfigurations().get(edit.getDevice());
+      Interface iface = cfg == null ? null : cfg.getAllInterfaces().get(ifaceName);
+      if (iface != null && iface.getVrfName() != null) {
+        return iface.getVrfName();
+      }
+    }
+    return Configuration.DEFAULT_VRF_NAME;
   }
 
   private static void ingestEdits(
-      Collection<StarLoomEdit> edits, Set<Prefix> optPrefixes, String optVrf, Builder b) {
+      SimulationSnapshot baseSnapshot,
+      Collection<StarLoomEdit> edits,
+      Set<Prefix> optPrefixes,
+      Builder b) {
     // Track newly created route-maps and peer policy attachments.
     Set<String> createdRouteMaps = new TreeSet<>();
     for (StarLoomEdit edit : edits) {
       b.addLocalizedTarget(editToTargetId(edit));
-      String vrf = edit.getParams().getOrDefault("vrf", optVrf);
+      String vrf = resolveEditVrf(baseSnapshot, edit, null);
       switch (edit.getKind()) {
         case ADD_EBGP_PEER:
         case ADD_IBGP_PEER:
@@ -1014,15 +1062,23 @@ public final class SymbolicRepairPlan {
               b.addTargetPrefix(p);
               String nhPeer = edit.getParams().get("nextHopDevice");
               String nhIpStr = edit.getParams().get("nextHopIp");
-              Ip nhIp = nhIpStr == null || nhIpStr.isEmpty() ? null : Ip.parse(nhIpStr);
+              Ip nhIp = nhIpStr == null || nhIpStr.trim().isEmpty() ? null : Ip.parse(nhIpStr);
+              String nhIface = edit.getParams().get("nextHopInterface");
+              if (nhIface != null && nhIface.trim().isEmpty()) {
+                nhIface = null;
+              }
+              boolean discard =
+                  Boolean.parseBoolean(edit.getParams().getOrDefault("discard", "false"));
               String adminStr = edit.getParams().get("admin");
               if (adminStr == null || adminStr.trim().isEmpty()) {
                 adminStr = edit.getParams().get("adminDistance");
               }
-              long ad =
+              Long explicitAdmin =
                   adminStr != null && !adminStr.trim().isEmpty()
                       ? Long.parseLong(adminStr.trim())
-                      : 1L;
+                      : null;
+              long ad = explicitAdmin != null ? explicitAdmin : 1L;
+              boolean isDelete = edit.getKind() == StarLoomEdit.Kind.DELETE_STATIC_ROUTE;
               b.addSymbolicOrigination(
                   new SymbolicOrigination(
                       edit.getDevice(),
@@ -1031,9 +1087,12 @@ public final class SymbolicRepairPlan {
                       RoutingProtocol.STATIC,
                       nhPeer,
                       nhIp,
+                      nhIface,
                       ad,
+                      isDelete ? explicitAdmin : null,
                       0L,
-                      edit.getKind() == StarLoomEdit.Kind.DELETE_STATIC_ROUTE));
+                      isDelete,
+                      discard));
             }
             break;
           }
@@ -1042,6 +1101,7 @@ public final class SymbolicRepairPlan {
         case SET_ISIS_METRIC:
           {
             String iface = edit.getParams().getOrDefault("interface", edit.getTargetObject());
+            String igpVrf = resolveEditVrf(baseSnapshot, edit, iface);
             RoutingProtocol proto =
                 edit.getKind() == StarLoomEdit.Kind.SET_ISIS_METRIC
                     ? RoutingProtocol.ISIS_L2
@@ -1058,7 +1118,7 @@ public final class SymbolicRepairPlan {
               passive = Boolean.parseBoolean(edit.getParams().getOrDefault("passive", "false"));
             }
             b.addSymbolicIgpOverride(
-                new SymbolicIgpOverride(edit.getDevice(), vrf, iface, proto, cost, passive));
+                new SymbolicIgpOverride(edit.getDevice(), igpVrf, iface, proto, cost, passive));
             break;
           }
         case CREATE_ROUTE_MAP:

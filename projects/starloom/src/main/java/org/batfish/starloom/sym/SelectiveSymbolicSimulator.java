@@ -1229,61 +1229,15 @@ public final class SelectiveSymbolicSimulator {
       }
     }
 
-    // 2. Seed existing Static routes (minus withdrawals) + symbolic Static additions.
-    Set<String> withdrawnStatics = new HashSet<>();
+    // 2. Seed existing Static routes (minus selective withdrawals) + symbolic Static additions,
+    // activating only static routes whose next-hop is resolvable (matching Batfish RIB activation).
+    List<SymbolicOrigination> staticWithdrawals = new ArrayList<>();
     for (SymbolicOrigination o : plan.getSymbolicOriginations()) {
       if (o.protocol == RoutingProtocol.STATIC && o.withdraw) {
-        withdrawnStatics.add(SymbolicRepairPlan.nodeKey(o.device, o.vrf, o.prefix));
+        staticWithdrawals.add(o);
       }
     }
-    for (Configuration cfg : snap.getConfigurations().values()) {
-      String dev = cfg.getHostname();
-      for (Vrf vrf : cfg.getVrfs().values()) {
-        for (StaticRoute sr : vrf.getStaticRoutes()) {
-          Prefix p = sr.getNetwork();
-          if (!prefixes.contains(p)) {
-            continue;
-          }
-          String nk = SymbolicRepairPlan.nodeKey(dev, vrf.getName(), p);
-          if (withdrawnStatics.contains(nk)) {
-            continue;
-          }
-          String nhPeer = resolvePeerForIp(snap, dev, vrf.getName(), sr.getNextHopIp());
-          SymbolicRouteState st =
-              SymbolicRouteState.builder(p, RoutingProtocol.STATIC)
-                  .setPresence(Presence.PRESENT)
-                  .setAdminDistance(SymInt.concrete(sr.getAdministrativeCost()))
-                  .setIgpMetric(SymInt.concrete(sr.getMetric()))
-                  .setNextHopPeer(nhPeer)
-                  .setNextHopIp(sr.getNextHopIp())
-                  .setOriginatorDevice(dev)
-                  .build();
-          mergeUnderlayCandidate(nk, st, nhPeer, underlayBest, underlayNextHops);
-        }
-      }
-    }
-    for (SymbolicOrigination o : plan.getSymbolicOriginations()) {
-      if (o.protocol != RoutingProtocol.STATIC || o.withdraw) {
-        continue;
-      }
-      String nk = SymbolicRepairPlan.nodeKey(o.device, o.vrf, o.prefix);
-      String nhPeer =
-          o.nextHopPeer != null
-              ? o.nextHopPeer
-              : resolvePeerForIp(snap, o.device, o.vrf, o.nextHopIp);
-      SymbolicRouteState st =
-          SymbolicRouteState.builder(o.prefix, RoutingProtocol.STATIC)
-              .setPresence(Presence.PRESENT)
-              .setAdminDistance(SymInt.concrete(o.adminDistance))
-              .setIgpMetric(SymInt.concrete(o.metric))
-              .setNextHopPeer(nhPeer)
-              .setNextHopIp(o.nextHopIp)
-              .setOriginatorDevice(o.device)
-              .setSymbolic(true)
-              .addProvenanceTarget(PolicySliceInspector.configKey(o.device, "static", o.vrf))
-              .build();
-      mergeUnderlayCandidate(nk, st, nhPeer, underlayBest, underlayNextHops);
-    }
+    activateStaticRoutes(snap, plan, prefixes, staticWithdrawals, underlayBest, underlayNextHops);
 
     // 3. Seed IGP-advertised connected prefixes and run Bellman-Ford fixed-point per VRF.
     int maxRounds = snap.getConfigurations().size() + 2;
@@ -1414,6 +1368,164 @@ public final class SelectiveSymbolicSimulator {
         }
       }
     }
+
+    // 4. Re-run static activation after IGP convergence so IGP-recursive static routes activate.
+    activateStaticRoutes(snap, plan, prefixes, staticWithdrawals, underlayBest, underlayNextHops);
+  }
+
+  private static void activateStaticRoutes(
+      SimulationSnapshot snap,
+      SymbolicRepairPlan plan,
+      Set<Prefix> prefixes,
+      List<SymbolicOrigination> staticWithdrawals,
+      Map<String, SymbolicRouteState> underlayBest,
+      Map<String, SortedSet<String>> underlayNextHops) {
+    int maxStaticRounds = 4;
+    for (int round = 0; round < maxStaticRounds; round++) {
+      boolean changed = false;
+      for (Configuration cfg : snap.getConfigurations().values()) {
+        String dev = cfg.getHostname();
+        for (Vrf vrf : cfg.getVrfs().values()) {
+          for (StaticRoute sr : vrf.getStaticRoutes()) {
+            Prefix p = sr.getNetwork();
+            if (!prefixes.contains(p)) {
+              continue;
+            }
+            if (matchesStaticWithdrawal(dev, vrf.getName(), sr, staticWithdrawals)) {
+              continue;
+            }
+            boolean isDiscard = sr.getNextHop() instanceof NextHopDiscard;
+            if (!isStaticRouteResolvable(
+                snap,
+                dev,
+                vrf.getName(),
+                sr.getNextHopIp(),
+                sr.getNextHopInterface(),
+                isDiscard,
+                underlayBest)) {
+              continue;
+            }
+            String nk = SymbolicRepairPlan.nodeKey(dev, vrf.getName(), p);
+            String nhPeer = resolvePeerForIp(snap, dev, vrf.getName(), sr.getNextHopIp());
+            SymbolicRouteState st =
+                SymbolicRouteState.builder(p, RoutingProtocol.STATIC)
+                    .setPresence(Presence.PRESENT)
+                    .setAdminDistance(SymInt.concrete(sr.getAdministrativeCost()))
+                    .setIgpMetric(SymInt.concrete(sr.getMetric()))
+                    .setNextHopPeer(nhPeer)
+                    .setNextHopIp(sr.getNextHopIp())
+                    .setOriginatorDevice(dev)
+                    .build();
+            if (mergeUnderlayCandidate(nk, st, nhPeer, underlayBest, underlayNextHops)) {
+              changed = true;
+            }
+          }
+        }
+      }
+      for (SymbolicOrigination o : plan.getSymbolicOriginations()) {
+        if (o.protocol != RoutingProtocol.STATIC || o.withdraw) {
+          continue;
+        }
+        if (!prefixes.contains(o.prefix)) {
+          continue;
+        }
+        if (!isStaticRouteResolvable(
+            snap, o.device, o.vrf, o.nextHopIp, o.nextHopInterface, o.discard, underlayBest)) {
+          continue;
+        }
+        String nk = SymbolicRepairPlan.nodeKey(o.device, o.vrf, o.prefix);
+        String nhPeer =
+            o.nextHopPeer != null
+                ? o.nextHopPeer
+                : resolvePeerForIp(snap, o.device, o.vrf, o.nextHopIp);
+        SymbolicRouteState st =
+            SymbolicRouteState.builder(o.prefix, RoutingProtocol.STATIC)
+                .setPresence(Presence.PRESENT)
+                .setAdminDistance(SymInt.concrete(o.adminDistance))
+                .setIgpMetric(SymInt.concrete(o.metric))
+                .setNextHopPeer(nhPeer)
+                .setNextHopIp(o.nextHopIp)
+                .setOriginatorDevice(o.device)
+                .setSymbolic(true)
+                .addProvenanceTarget(PolicySliceInspector.configKey(o.device, "static", o.vrf))
+                .build();
+        if (mergeUnderlayCandidate(nk, st, nhPeer, underlayBest, underlayNextHops)) {
+          changed = true;
+        }
+      }
+      if (!changed) {
+        break;
+      }
+    }
+  }
+
+  private static boolean matchesStaticWithdrawal(
+      String dev, String vrfName, StaticRoute sr, List<SymbolicOrigination> withdrawals) {
+    for (SymbolicOrigination w : withdrawals) {
+      boolean sameTarget =
+          w.device.equals(dev) && w.vrf.equals(vrfName) && w.prefix.equals(sr.getNetwork());
+      boolean sameIp = w.nextHopIp == null || w.nextHopIp.equals(sr.getNextHopIp());
+      boolean sameIface =
+          w.nextHopInterface == null
+              || w.nextHopInterface.isEmpty()
+              || w.nextHopInterface.equals(sr.getNextHopInterface());
+      boolean sameAdmin =
+          w.filterAdminDistance == null
+              || w.filterAdminDistance.longValue() == sr.getAdministrativeCost();
+      if (sameTarget && sameIp && sameIface && sameAdmin) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean isStaticRouteResolvable(
+      SimulationSnapshot snap,
+      String dev,
+      String vrfName,
+      @Nullable Ip nextHopIp,
+      @Nullable String nextHopInterface,
+      boolean discard,
+      Map<String, SymbolicRouteState> underlayBest) {
+    if (discard) {
+      return true;
+    }
+    Configuration cfg = snap.getConfigurations().get(dev);
+    if (cfg == null || !cfg.getVrfs().containsKey(vrfName)) {
+      return false;
+    }
+    if (nextHopInterface != null
+        && !nextHopInterface.isEmpty()
+        && !Route.UNSET_NEXT_HOP_INTERFACE.equals(nextHopInterface)) {
+      Interface iface = cfg.getAllInterfaces().get(nextHopInterface);
+      return iface != null && iface.getActive() && vrfName.equals(vrfNameOf(iface));
+    }
+    if (nextHopIp == null || Route.UNSET_ROUTE_NEXT_HOP_IP.equals(nextHopIp)) {
+      return false;
+    }
+    // 1. Check active connected interface subnets on (dev, vrfName).
+    for (Interface iface : cfg.getAllInterfaces().values()) {
+      if (!iface.getActive() || !vrfName.equals(vrfNameOf(iface))) {
+        continue;
+      }
+      for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
+        if (addr.getPrefix().containsIp(nextHopIp) && !addr.getIp().equals(nextHopIp)) {
+          return true;
+        }
+      }
+    }
+    // 2. Check installed underlay routes (connected/IGP/recursive static) on (dev, vrfName).
+    String prefixHead = dev + "|" + vrfName + "|";
+    for (Map.Entry<String, SymbolicRouteState> e : underlayBest.entrySet()) {
+      if (!e.getKey().startsWith(prefixHead)) {
+        continue;
+      }
+      SymbolicRouteState st = e.getValue();
+      if (st != null && st.isReachableCandidate() && st.getPrefix().containsIp(nextHopIp)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static void seedIgpRedistributions(
