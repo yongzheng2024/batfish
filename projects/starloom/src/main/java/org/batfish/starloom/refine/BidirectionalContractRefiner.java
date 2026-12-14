@@ -1,0 +1,1837 @@
+package org.batfish.starloom.refine;
+
+import static java.util.Objects.requireNonNull;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import org.batfish.datamodel.Bgpv4Route;
+import org.batfish.datamodel.ConcreteInterfaceAddress;
+import org.batfish.datamodel.Configuration;
+import org.batfish.datamodel.Interface;
+import org.batfish.datamodel.Prefix;
+import org.batfish.datamodel.RoutingProtocol;
+import org.batfish.datamodel.bgp.community.StandardCommunity;
+import org.batfish.starloom.model.DeviceContract;
+import org.batfish.starloom.model.NetworkIntent;
+import org.batfish.starloom.model.PrefixTarget;
+import org.batfish.starloom.model.SymbolicConstraint;
+import org.batfish.starloom.model.SymbolicConstraint.ConstraintOp;
+import org.batfish.starloom.model.SymbolicConstraint.ConstraintValue;
+import org.batfish.starloom.model.SymbolicConstraint.ObservationPoint;
+import org.batfish.starloom.model.SymbolicConstraint.ObservationStage;
+import org.batfish.starloom.model.SymbolicConstraint.RouteField;
+import org.batfish.starloom.reactive.ConstraintEvaluator;
+import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
+import org.batfish.starloom.sim.ForwardingGraph;
+import org.batfish.starloom.sim.PolicySliceInspector;
+import org.batfish.starloom.sim.PolicySliceInspector.ClauseTrace;
+import org.batfish.starloom.sim.PolicySliceInspector.ConfigUsage;
+import org.batfish.starloom.sym.SymInt;
+import org.batfish.starloom.sym.SymbolicRepairPlan;
+import org.batfish.starloom.sym.SymbolicRepairPlan.SymbolicEdgeDirective;
+import org.batfish.starloom.sym.SymbolicRouteState;
+
+/**
+ * Pillar 3: Bidirectional Assume-Guarantee Refinement engine.
+ *
+ * <p>Consumes a converged {@link SymbolicSimulationTrace} produced by Pillar 2 ({@link
+ * org.batfish.starloom.sym.SelectiveSymbolicSimulator}) and computes per-device symbolic {@link
+ * DeviceContract}s ({@code A_R => G_R}) that maximize each module's independent repair freedom
+ * while formally guaranteeing global correctness:
+ *
+ * <ol>
+ *   <li>Seeds localized targets and detects cross-slice shared-object overlaps;
+ *   <li>Extracts minimal consumer assumptions {@code A_R} (reachability, relational selection/ECMP
+ *       constraints, positive {@code PERMIT}/{@code DENY} and negative bypassed community guards);
+ *   <li>Injects Tier-2 fixed-propagation guardrails for coupled intact prefixes;
+ *   <li>Runs 3-phase bidirectional symbolic closure:
+ *       <ul>
+ *         <li>Phase A: exact and bounded-interval symbolic transfer laws ({@code u == w + d} or
+ *             {@code w + dMin <= u <= w + dMax}) preserving free symbolic roots {@code k};
+ *         <li>Phase B: fixed-point unary &amp; community compositional closure;
+ *         <li>Phase C: QF_IDL {@link DifferenceLogicProver#verifyCompositionalDischarge} feedback
+ *             oracle tightening ONLY genuinely independent roots using widest sound {@link SymInt}
+ *             domain boundaries; and
+ *       </ul>
+ *   <li>Certifies strict DAG acyclicity and full compositional discharge via {@link
+ *       DifferenceLogicProver}.
+ * </ol>
+ */
+public final class BidirectionalContractRefiner {
+
+  private BidirectionalContractRefiner() {}
+
+  /** Lightweight BGP peer-edge metadata needed by Pillar 3 without coupling to simulator state. */
+  public static final class BgpEdgeSummary {
+    @Nonnull public final String vrf;
+    @Nonnull public final String sender;
+    @Nonnull public final String receiver;
+    @Nullable public final String exportRm;
+    @Nullable public final String importRm;
+
+    public BgpEdgeSummary(
+        @Nonnull String vrf,
+        @Nonnull String sender,
+        @Nonnull String receiver,
+        @Nullable String exportRm,
+        @Nullable String importRm) {
+      this.vrf = requireNonNull(vrf, "vrf");
+      this.sender = requireNonNull(sender, "sender");
+      this.receiver = requireNonNull(receiver, "receiver");
+      this.exportRm = exportRm;
+      this.importRm = importRm;
+    }
+  }
+
+  /** Converged Pillar 2 simulation trace handed off to Pillar 3 refinement. */
+  public static final class SymbolicSimulationTrace {
+    @Nonnull public final SimulationSnapshot baseSnapshot;
+    @Nonnull public final PolicySliceInspector baseInspector;
+    @Nonnull public final SymbolicRepairPlan plan;
+    @Nonnull public final List<NetworkIntent> allIntents;
+    @Nonnull public final List<NetworkIntent> violatedIntents;
+    @Nonnull public final Set<NetworkIntent> violatedSet;
+    @Nonnull public final Set<Prefix> targetPrefixes;
+    @Nonnull public final Map<String, SymbolicRouteState> convergedRoutes;
+    @Nonnull public final Map<String, SortedSet<String>> selectedNextHops;
+    @Nonnull public final Map<String, Map<String, SymbolicRouteState>> importedByNode;
+    @Nonnull public final Map<String, Set<Prefix>> underlayDepsByNode;
+    @Nonnull public final Map<String, Set<StandardCommunity>> matchedCommsByEdge;
+    @Nonnull public final Map<String, Set<StandardCommunity>> excludedCommsByEdge;
+    @Nonnull public final Map<String, Long> edgeAsDeltaByEdge;
+    @Nonnull public final Set<String> ibgpEdgeKeys;
+    @Nonnull public final Set<String> edgeOverwroteMed;
+    @Nonnull public final Set<String> edgeOverwroteLp;
+    @Nonnull public final Map<String, List<BgpEdgeSummary>> bgpEdgesByVrf;
+    @Nonnull public final Map<String, Map<String, SortedSet<String>>> forwardingByVrfPrefix;
+    @Nonnull public final Set<String> generatedOriginators;
+    @Nonnull public final ConstraintEvaluator baseEval;
+
+    public SymbolicSimulationTrace(
+        @Nonnull SimulationSnapshot baseSnapshot,
+        @Nonnull PolicySliceInspector baseInspector,
+        @Nonnull SymbolicRepairPlan plan,
+        @Nonnull List<NetworkIntent> allIntents,
+        @Nonnull List<NetworkIntent> violatedIntents,
+        @Nonnull Set<NetworkIntent> violatedSet,
+        @Nonnull Set<Prefix> targetPrefixes,
+        @Nonnull Map<String, SymbolicRouteState> convergedRoutes,
+        @Nonnull Map<String, SortedSet<String>> selectedNextHops,
+        @Nonnull Map<String, Map<String, SymbolicRouteState>> importedByNode,
+        @Nonnull Map<String, Set<Prefix>> underlayDepsByNode,
+        @Nonnull Map<String, Set<StandardCommunity>> matchedCommsByEdge,
+        @Nonnull Map<String, Set<StandardCommunity>> excludedCommsByEdge,
+        @Nonnull Map<String, Long> edgeAsDeltaByEdge,
+        @Nonnull Set<String> ibgpEdgeKeys,
+        @Nonnull Set<String> edgeOverwroteMed,
+        @Nonnull Set<String> edgeOverwroteLp,
+        @Nonnull Map<String, List<BgpEdgeSummary>> bgpEdgesByVrf,
+        @Nonnull Map<String, Map<String, SortedSet<String>>> forwardingByVrfPrefix,
+        @Nonnull Set<String> generatedOriginators,
+        @Nonnull ConstraintEvaluator baseEval) {
+      this.baseSnapshot = requireNonNull(baseSnapshot, "baseSnapshot");
+      this.baseInspector = requireNonNull(baseInspector, "baseInspector");
+      this.plan = requireNonNull(plan, "plan");
+      this.allIntents = requireNonNull(allIntents, "allIntents");
+      this.violatedIntents = requireNonNull(violatedIntents, "violatedIntents");
+      this.violatedSet = requireNonNull(violatedSet, "violatedSet");
+      this.targetPrefixes = requireNonNull(targetPrefixes, "targetPrefixes");
+      this.convergedRoutes = requireNonNull(convergedRoutes, "convergedRoutes");
+      this.selectedNextHops = requireNonNull(selectedNextHops, "selectedNextHops");
+      this.importedByNode = requireNonNull(importedByNode, "importedByNode");
+      this.underlayDepsByNode = requireNonNull(underlayDepsByNode, "underlayDepsByNode");
+      this.matchedCommsByEdge = requireNonNull(matchedCommsByEdge, "matchedCommsByEdge");
+      this.excludedCommsByEdge = requireNonNull(excludedCommsByEdge, "excludedCommsByEdge");
+      this.edgeAsDeltaByEdge = requireNonNull(edgeAsDeltaByEdge, "edgeAsDeltaByEdge");
+      this.ibgpEdgeKeys = requireNonNull(ibgpEdgeKeys, "ibgpEdgeKeys");
+      this.edgeOverwroteMed = requireNonNull(edgeOverwroteMed, "edgeOverwroteMed");
+      this.edgeOverwroteLp = requireNonNull(edgeOverwroteLp, "edgeOverwroteLp");
+      this.bgpEdgesByVrf = requireNonNull(bgpEdgesByVrf, "bgpEdgesByVrf");
+      this.forwardingByVrfPrefix = requireNonNull(forwardingByVrfPrefix, "forwardingByVrfPrefix");
+      this.generatedOriginators = requireNonNull(generatedOriginators, "generatedOriginators");
+      this.baseEval = requireNonNull(baseEval, "baseEval");
+    }
+  }
+
+  /** Certified Pillar 3 output ready for single-device synthesis (SpecLoom). */
+  public static final class RefinementResult {
+    @Nonnull public final Map<String, DeviceContract> contracts;
+    @Nonnull public final Map<String, SortedSet<String>> sharedObjectOverlaps;
+    public final boolean acyclic;
+    @Nonnull public final List<String> conflicts;
+
+    public RefinementResult(
+        @Nonnull Map<String, DeviceContract> contracts,
+        @Nonnull Map<String, SortedSet<String>> sharedObjectOverlaps,
+        boolean acyclic,
+        @Nonnull List<String> conflicts) {
+      this.contracts = contracts;
+      this.sharedObjectOverlaps = sharedObjectOverlaps;
+      this.acyclic = acyclic;
+      this.conflicts = conflicts;
+    }
+  }
+
+  private static final class MutableContract {
+    final String device;
+    final String vrf;
+    final Set<String> repairedObjects = new TreeSet<>();
+    final Set<Prefix> repairPrefixes = new TreeSet<>();
+    final Set<Prefix> protectedPrefixes = new TreeSet<>();
+    final Set<SymbolicConstraint> assumptions = new LinkedHashSet<>();
+    final Set<SymbolicConstraint> guarantees = new LinkedHashSet<>();
+
+    MutableContract(String device, String vrf) {
+      this.device = device;
+      this.vrf = vrf;
+    }
+
+    DeviceContract build() {
+      return new DeviceContract(
+          device, vrf, repairPrefixes, protectedPrefixes, repairedObjects, assumptions, guarantees);
+    }
+  }
+
+  private static final class TransferLink {
+    final String parentKey;
+    final String parentDev;
+    final String vrf;
+    final Prefix prefix;
+    final RouteField field;
+    final long minDelta;
+    final long maxDelta;
+
+    TransferLink(
+        String parentKey,
+        String parentDev,
+        String vrf,
+        Prefix prefix,
+        RouteField field,
+        long minDelta,
+        long maxDelta) {
+      this.parentKey = parentKey;
+      this.parentDev = parentDev;
+      this.vrf = vrf;
+      this.prefix = prefix;
+      this.field = field;
+      this.minDelta = minDelta;
+      this.maxDelta = maxDelta;
+    }
+  }
+
+  private static final class RootChain {
+    final String key;
+    final String dev;
+    final String vrf;
+    final Prefix prefix;
+    final RouteField field;
+    final long minShift;
+    final long maxShift;
+
+    RootChain(
+        String key,
+        String dev,
+        String vrf,
+        Prefix prefix,
+        RouteField field,
+        long minShift,
+        long maxShift) {
+      this.key = key;
+      this.dev = dev;
+      this.vrf = vrf;
+      this.prefix = prefix;
+      this.field = field;
+      this.minShift = minShift;
+      this.maxShift = maxShift;
+    }
+  }
+
+  private static final class DeltaRange {
+    final long min;
+    final long max;
+
+    DeltaRange(long min, long max) {
+      this.min = min;
+      this.max = max;
+    }
+  }
+
+  /** Executes Pillar 3 bidirectional Assume-Guarantee contract synthesis and QF_IDL refinement. */
+  @Nonnull
+  public static RefinementResult refine(@Nonnull SymbolicSimulationTrace trace) {
+    requireNonNull(trace, "trace");
+    Map<String, MutableContract> builders = new TreeMap<>();
+    seedLocalizedTargetsOnContracts(builders, trace);
+    synthesizeTargetContracts(builders, trace);
+    injectTier2FixedPropagationGuardrails(builders, trace);
+    closeCompositionalGuarantees(builders, trace);
+
+    Map<String, DeviceContract> built = new TreeMap<>();
+    for (Map.Entry<String, MutableContract> e : builders.entrySet()) {
+      built.put(e.getKey(), e.getValue().build());
+    }
+    Map<String, SortedSet<String>> overlaps =
+        computeSharedOverlaps(trace.plan, trace.baseInspector);
+    List<String> cycleErrors = DifferenceLogicProver.verifyDependencyGraphAcyclic(built);
+    boolean acyclic = cycleErrors.isEmpty();
+    List<String> conflicts = new ArrayList<>(cycleErrors);
+    conflicts.addAll(DifferenceLogicProver.verifyCompositionalDischarge(built));
+    return new RefinementResult(built, overlaps, acyclic, conflicts);
+  }
+
+  private static void seedLocalizedTargetsOnContracts(
+      Map<String, MutableContract> builders, SymbolicSimulationTrace trace) {
+    SimulationSnapshot snap = trace.baseSnapshot;
+    PolicySliceInspector inspector = trace.baseInspector;
+    SymbolicRepairPlan plan = trace.plan;
+    for (String target : plan.getLocalizedTargets()) {
+      String[] parts = target.split("\\|", 3);
+      if (parts.length < 2) {
+        continue;
+      }
+      String dev = parts[0];
+      Configuration cfg = snap.getConfigurations().get(dev);
+      if (cfg == null) {
+        continue;
+      }
+      Set<String> vrfs = new TreeSet<>();
+      if (parts.length == 3
+          && ("bgp".equals(parts[1])
+              || "ospf".equals(parts[1])
+              || "isis".equals(parts[1])
+              || "static".equals(parts[1]))
+          && cfg.getVrfs().containsKey(parts[2])) {
+        vrfs.add(parts[2]);
+      } else {
+        for (String binding : inspector.getPolicyBindingsForConfig(target)) {
+          String[] bp = binding.split("\\|", 4);
+          if (bp.length >= 2 && cfg.getVrfs().containsKey(bp[1])) {
+            vrfs.add(bp[1]);
+          }
+        }
+        if (vrfs.isEmpty() && parts.length == 3 && "route_map".equals(parts[1])) {
+          String rmName = parts[2];
+          for (Map.Entry<String, String> att : plan.getAttachedPeerPolicies().entrySet()) {
+            if (!rmName.equals(att.getValue())) {
+              continue;
+            }
+            String[] ap = att.getKey().split("\\|", 4);
+            if (ap.length == 4 && dev.equals(ap[1]) && cfg.getVrfs().containsKey(ap[0])) {
+              vrfs.add(ap[0]);
+            }
+          }
+        }
+        if (vrfs.isEmpty() && parts.length == 3 && "iface_acl".equals(parts[1])) {
+          Interface ifc = cfg.getAllInterfaces().get(parts[2]);
+          if (ifc != null && cfg.getVrfs().containsKey(vrfNameOf(ifc))) {
+            vrfs.add(vrfNameOf(ifc));
+          }
+        }
+        if (vrfs.isEmpty() && parts.length == 3 && "acl".equals(parts[1])) {
+          String aclName = parts[2];
+          for (Map.Entry<String, String> ab : plan.getIfaceAclBindings().entrySet()) {
+            if (!aclName.equals(ab.getValue())) {
+              continue;
+            }
+            String[] ap = ab.getKey().split("\\|", 3);
+            if (ap.length == 3 && dev.equals(ap[0])) {
+              Interface ifc = cfg.getAllInterfaces().get(ap[1]);
+              if (ifc != null && cfg.getVrfs().containsKey(vrfNameOf(ifc))) {
+                vrfs.add(vrfNameOf(ifc));
+              }
+            }
+          }
+        }
+        if (vrfs.isEmpty()) {
+          for (String slice : inspector.getAffectedConsumerSlicesForConfig(target)) {
+            int sep = slice.indexOf('|');
+            if (sep > 0) {
+              String v = slice.substring(sep + 1);
+              if (cfg.getVrfs().containsKey(v)) {
+                vrfs.add(v);
+              }
+            }
+          }
+        }
+      }
+      if (vrfs.isEmpty()) {
+        vrfs.add(Configuration.DEFAULT_VRF_NAME);
+      }
+      for (String vrf : vrfs) {
+        getOrCreate(builders, dev, vrf).repairedObjects.add(target);
+      }
+    }
+  }
+
+  private static void synthesizeTargetContracts(
+      Map<String, MutableContract> builders, SymbolicSimulationTrace trace) {
+    Deque<String[]> worklist = new ArrayDeque<>();
+    Set<String> visited = new HashSet<>();
+
+    for (NetworkIntent intent : trace.violatedIntents) {
+      MutableContract mc = getOrCreate(builders, intent.getDevice(), intent.getVrf());
+      mc.repairPrefixes.addAll(intent.getTarget().getMembers());
+      mc.guarantees.addAll(intent.getGoalConstraints());
+      for (Prefix p : intent.getTarget().getMembers()) {
+        String key = intent.getDevice() + "|" + intent.getVrf() + "|" + p;
+        if (visited.add(key)) {
+          worklist.add(new String[] {intent.getDevice(), intent.getVrf(), p.toString()});
+        }
+      }
+    }
+
+    while (!worklist.isEmpty()) {
+      String[] item = worklist.poll();
+      String dev = item[0];
+      String vrf = item[1];
+      Prefix p = Prefix.parse(item[2]);
+      String nk = SymbolicRepairPlan.nodeKey(dev, vrf, p);
+      MutableContract mc = getOrCreate(builders, dev, vrf);
+      mc.repairPrefixes.add(p);
+
+      SymbolicRouteState best = trace.convergedRoutes.get(nk);
+      Map<String, SortedSet<String>> fwd =
+          trace.forwardingByVrfPrefix.getOrDefault(vrf + "|" + p, Collections.emptyMap());
+      if (best == null || !best.isReachableCandidate()) {
+        mc.guarantees.add(
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, dev, PrefixTarget.of(p), RouteField.PRESENT),
+                ConstraintOp.EQ,
+                ConstraintValue.ofBool(false)));
+        // Soundness for denied/isolated routes: emit matched DENY community guards and negative
+        // community path conditions for any peer filtered by an export/import community clause.
+        for (BgpEdgeSummary e : trace.bgpEdgesByVrf.getOrDefault(vrf, Collections.emptyList())) {
+          if (!dev.equals(e.receiver) || isDownstreamInForwarding(e.sender, dev, fwd)) {
+            continue;
+          }
+          SymbolicRouteState peerInstalled =
+              trace.convergedRoutes.get(SymbolicRepairPlan.nodeKey(e.sender, vrf, p));
+          emitEdgeMatchedCommunitiesIfPresent(
+              builders, mc, vrf, e.sender, dev, p, peerInstalled, trace.matchedCommsByEdge);
+          emitEdgeExcludedCommunities(
+              builders, mc, vrf, e.sender, dev, p, peerInstalled, trace.excludedCommsByEdge);
+        }
+        continue;
+      }
+
+      mc.guarantees.add(
+          new SymbolicConstraint(
+              ObservationPoint.bestRoute(vrf, dev, PrefixTarget.of(p), RouteField.PRESENT),
+              ConstraintOp.EQ,
+              ConstraintValue.ofBool(true)));
+
+      if (best.getProtocol() == RoutingProtocol.CONNECTED
+          || best.getProtocol() == RoutingProtocol.LOCAL
+          || best.getProtocol() == RoutingProtocol.STATIC
+          || isLocalOriginator(trace.baseSnapshot, dev, vrf, p, best)) {
+        mc.guarantees.add(
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, dev, PrefixTarget.of(p), RouteField.PROTOCOL),
+                ConstraintOp.EQ,
+                ConstraintValue.ofProtocol(best.getProtocol())));
+        continue;
+      }
+
+      // Close underlay recursive next-hop prerequisites on dev.
+      for (Prefix nhPfx : trace.underlayDepsByNode.getOrDefault(nk, Collections.emptySet())) {
+        mc.guarantees.add(
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, dev, PrefixTarget.of(nhPfx), RouteField.PRESENT),
+                ConstraintOp.EQ,
+                ConstraintValue.ofBool(true)));
+        String nhKey = dev + "|" + vrf + "|" + nhPfx;
+        if (visited.add(nhKey)) {
+          worklist.add(new String[] {dev, vrf, nhPfx.toString()});
+        }
+      }
+
+      SortedSet<String> nhs = trace.selectedNextHops.getOrDefault(nk, new TreeSet<>());
+      Map<String, SymbolicRouteState> peerCands =
+          trace.importedByNode.getOrDefault(nk, Collections.emptyMap());
+
+      // Emit matched DENY community guards and negative bypassed-clause exclusions for any
+      // filtered/denied non-downstream BGP peer edge.
+      for (BgpEdgeSummary e : trace.bgpEdgesByVrf.getOrDefault(vrf, Collections.emptyList())) {
+        if (!dev.equals(e.receiver)
+            || peerCands.containsKey(e.sender)
+            || isDownstreamInForwarding(e.sender, dev, fwd)) {
+          continue;
+        }
+        SymbolicRouteState peerInstalled =
+            trace.convergedRoutes.get(SymbolicRepairPlan.nodeKey(e.sender, vrf, p));
+        emitEdgeMatchedCommunitiesIfPresent(
+            builders, mc, vrf, e.sender, dev, p, peerInstalled, trace.matchedCommsByEdge);
+        emitEdgeExcludedCommunities(
+            builders, mc, vrf, e.sender, dev, p, peerInstalled, trace.excludedCommsByEdge);
+      }
+
+      for (String peer : nhs) {
+        if (isDownstreamInForwarding(peer, dev, fwd)) {
+          continue;
+        }
+        String peerNk = SymbolicRepairPlan.nodeKey(peer, vrf, p);
+        SymbolicRouteState peerInstalled = trace.convergedRoutes.get(peerNk);
+        boolean peerOnlyGenerated =
+            trace.generatedOriginators.contains(peerNk)
+                && (peerInstalled == null || !peerInstalled.isReachableCandidate());
+        MutableContract peerMc = getOrCreate(builders, peer, vrf);
+        peerMc.repairPrefixes.add(p);
+        if (!peerOnlyGenerated) {
+          SymbolicConstraint peerPresent =
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.PRESENT),
+                  ConstraintOp.EQ,
+                  ConstraintValue.ofBool(true));
+          mc.assumptions.add(peerPresent);
+          peerMc.guarantees.add(peerPresent);
+        }
+
+        emitEdgeMatchedCommunities(
+            peerMc, mc, vrf, peer, dev, p, peerInstalled, trace.matchedCommsByEdge);
+        emitEdgeExcludedCommunities(
+            builders, mc, vrf, peer, dev, p, peerInstalled, trace.excludedCommsByEdge);
+
+        SymbolicRouteState chosenRoute = peerCands.get(peer);
+        if (chosenRoute != null && chosenRoute.isBgpProtocol()) {
+          emitPeerComparisonAssumptions(
+              builders, mc, vrf, dev, p, peer, chosenRoute, peerInstalled, nhs, peerCands, fwd,
+              trace);
+        }
+
+        if (!peerOnlyGenerated) {
+          String pKey = peer + "|" + vrf + "|" + p;
+          if (visited.add(pKey)) {
+            worklist.add(new String[] {peer, vrf, p.toString()});
+          }
+        }
+      }
+    }
+  }
+
+  private static void emitPeerComparisonAssumptions(
+      Map<String, MutableContract> builders,
+      MutableContract mc,
+      String vrf,
+      String dev,
+      Prefix p,
+      String peer,
+      SymbolicRouteState chosenRoute,
+      @Nullable SymbolicRouteState peerInstalled,
+      SortedSet<String> nhs,
+      Map<String, SymbolicRouteState> peerCands,
+      Map<String, SortedSet<String>> fwd,
+      SymbolicSimulationTrace trace) {
+    String peerEk = SymbolicRepairPlan.edgeKey(vrf, peer, dev, p);
+    long peerDelta = trace.edgeAsDeltaByEdge.getOrDefault(peerEk, 1L);
+    boolean peerIsIbgp = trace.ibgpEdgeKeys.contains(peerEk);
+    for (Map.Entry<String, SymbolicRouteState> comp : peerCands.entrySet()) {
+      String compPeer = comp.getKey();
+      if (isDownstreamInForwarding(compPeer, dev, fwd)) {
+        continue;
+      }
+      SymbolicRouteState compRoute = comp.getValue();
+      if (!compRoute.isBgpProtocol()) {
+        continue;
+      }
+      SymbolicRouteState compInstalled =
+          trace.convergedRoutes.get(SymbolicRepairPlan.nodeKey(compPeer, vrf, p));
+      MutableContract compMc = getOrCreate(builders, compPeer, vrf);
+      emitEdgeMatchedCommunities(
+          compMc, mc, vrf, compPeer, dev, p, compInstalled, trace.matchedCommsByEdge);
+      emitEdgeExcludedCommunities(
+          builders, mc, vrf, compPeer, dev, p, compInstalled, trace.excludedCommsByEdge);
+      if (peerInstalled == null
+          || !peerInstalled.isBgpProtocol()
+          || compInstalled == null
+          || !compInstalled.isBgpProtocol()) {
+        continue;
+      }
+      String compEk = SymbolicRepairPlan.edgeKey(vrf, compPeer, dev, p);
+      long compDelta = trace.edgeAsDeltaByEdge.getOrDefault(compEk, 1L);
+      boolean compIsIbgp = trace.ibgpEdgeKeys.contains(compEk);
+      boolean bothIbgp = peerIsIbgp && compIsIbgp;
+      if (nhs.contains(compPeer)) {
+        if (peer.compareTo(compPeer) < 0) {
+          mc.assumptions.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(
+                      vrf, compPeer, PrefixTarget.of(p), RouteField.AS_PATH_LEN),
+                  ConstraintOp.EQ,
+                  ConstraintValue.relativeRef(
+                      ObservationPoint.bestRoute(
+                          vrf, peer, PrefixTarget.of(p), RouteField.AS_PATH_LEN),
+                      peerDelta - compDelta)));
+          if (bothIbgp) {
+            long peerMedDelta =
+                chosenRoute.getMed().getConstant() - peerInstalled.getMed().getConstant();
+            long compMedDelta =
+                compRoute.getMed().getConstant() - compInstalled.getMed().getConstant();
+            mc.assumptions.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(vrf, compPeer, PrefixTarget.of(p), RouteField.MED),
+                    ConstraintOp.EQ,
+                    ConstraintValue.relativeRef(
+                        ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.MED),
+                        peerMedDelta - compMedDelta)));
+            long peerLpDelta =
+                chosenRoute.getLocalPref().getConstant()
+                    - peerInstalled.getLocalPref().getConstant();
+            long compLpDelta =
+                compRoute.getLocalPref().getConstant() - compInstalled.getLocalPref().getConstant();
+            mc.assumptions.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(
+                        vrf, compPeer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                    ConstraintOp.EQ,
+                    ConstraintValue.relativeRef(
+                        ObservationPoint.bestRoute(
+                            vrf, peer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                        peerLpDelta - compLpDelta)));
+          } else if (peerIsIbgp && !compIsIbgp && chosenRoute.getMed().isConcrete()) {
+            long peerMedDelta =
+                chosenRoute.getMed().getConstant() - peerInstalled.getMed().getConstant();
+            mc.assumptions.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.MED),
+                    ConstraintOp.EQ,
+                    ConstraintValue.ofLong(compRoute.getMed().getConstant() - peerMedDelta)));
+          } else if (!peerIsIbgp && compIsIbgp && compRoute.getMed().isConcrete()) {
+            long compMedDelta =
+                compRoute.getMed().getConstant() - compInstalled.getMed().getConstant();
+            mc.assumptions.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(vrf, compPeer, PrefixTarget.of(p), RouteField.MED),
+                    ConstraintOp.EQ,
+                    ConstraintValue.ofLong(chosenRoute.getMed().getConstant() - compMedDelta)));
+          }
+        }
+        continue;
+      }
+      SymInt.Order lpOrd = chosenRoute.getLocalPref().compareDomain(compRoute.getLocalPref());
+      if (lpOrd == SymInt.Order.DEFINITELY_GREATER || !chosenRoute.getLocalPref().isConcrete()) {
+        if (bothIbgp || !chosenRoute.getLocalPref().isConcrete()) {
+          long lpOffset =
+              bothIbgp
+                  ? (compRoute.getLocalPref().getConstant()
+                          - compInstalled.getLocalPref().getConstant())
+                      - (chosenRoute.getLocalPref().getConstant()
+                          - peerInstalled.getLocalPref().getConstant())
+                  : 0L;
+          mc.assumptions.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                  ConstraintOp.GE,
+                  ConstraintValue.relativeRef(
+                      ObservationPoint.bestRoute(
+                          vrf, compPeer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                      lpOffset)));
+        }
+      } else {
+        if (bothIbgp) {
+          long peerLpDelta =
+              chosenRoute.getLocalPref().getConstant() - peerInstalled.getLocalPref().getConstant();
+          long compLpDelta =
+              compRoute.getLocalPref().getConstant() - compInstalled.getLocalPref().getConstant();
+          mc.assumptions.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                  ConstraintOp.GE,
+                  ConstraintValue.relativeRef(
+                      ObservationPoint.bestRoute(
+                          vrf, compPeer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                      compLpDelta - peerLpDelta)));
+        }
+        long chosenAs = chosenRoute.getAsPathLen().getConstant();
+        long compAs = compRoute.getAsPathLen().getConstant();
+        ConstraintOp asOp = chosenAs < compAs ? ConstraintOp.LT : ConstraintOp.LE;
+        mc.assumptions.add(
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.AS_PATH_LEN),
+                asOp,
+                ConstraintValue.relativeRef(
+                    ObservationPoint.bestRoute(
+                        vrf, compPeer, PrefixTarget.of(p), RouteField.AS_PATH_LEN),
+                    compDelta - peerDelta)));
+      }
+    }
+  }
+
+  private static void emitEdgeMatchedCommunities(
+      MutableContract peerMc,
+      MutableContract consumerMc,
+      String vrf,
+      String peer,
+      String dev,
+      Prefix p,
+      @Nullable SymbolicRouteState peerInstalled,
+      Map<String, Set<StandardCommunity>> matchedCommsByEdge) {
+    if (peerInstalled == null || !peerInstalled.isBgpProtocol()) {
+      return;
+    }
+    for (StandardCommunity comm :
+        matchedCommsByEdge.getOrDefault(
+            SymbolicRepairPlan.edgeKey(vrf, peer, dev, p), Collections.emptySet())) {
+      if (peerInstalled.getConcreteCommunities().contains(comm)
+          || peerInstalled.getRequiredCommunities().contains(comm)
+          || peerInstalled.isCommunitiesSymbolic()) {
+        SymbolicConstraint commC =
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.COMMUNITIES),
+                ConstraintOp.CONTAINS,
+                ConstraintValue.ofCommunity(comm));
+        consumerMc.assumptions.add(commC);
+        peerMc.guarantees.add(commC);
+      }
+    }
+  }
+
+  private static void emitEdgeMatchedCommunitiesIfPresent(
+      Map<String, MutableContract> builders,
+      MutableContract consumerMc,
+      String vrf,
+      String peer,
+      String dev,
+      Prefix p,
+      @Nullable SymbolicRouteState peerInstalled,
+      Map<String, Set<StandardCommunity>> matchedCommsByEdge) {
+    if (peerInstalled == null || !peerInstalled.isBgpProtocol()) {
+      return;
+    }
+    Set<StandardCommunity> matched =
+        matchedCommsByEdge.getOrDefault(
+            SymbolicRepairPlan.edgeKey(vrf, peer, dev, p), Collections.emptySet());
+    if (matched.isEmpty()) {
+      return;
+    }
+    MutableContract peerMc = getOrCreate(builders, peer, vrf);
+    boolean added = false;
+    for (StandardCommunity comm : matched) {
+      if (peerInstalled.getConcreteCommunities().contains(comm)
+          || peerInstalled.getRequiredCommunities().contains(comm)
+          || peerInstalled.isCommunitiesSymbolic()) {
+        SymbolicConstraint commC =
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.COMMUNITIES),
+                ConstraintOp.CONTAINS,
+                ConstraintValue.ofCommunity(comm));
+        consumerMc.assumptions.add(commC);
+        peerMc.guarantees.add(commC);
+        added = true;
+      }
+    }
+    if (added && !peerMc.repairPrefixes.contains(p)) {
+      peerMc.protectedPrefixes.add(p);
+    }
+  }
+
+  private static void emitEdgeExcludedCommunities(
+      Map<String, MutableContract> builders,
+      MutableContract consumerMc,
+      String vrf,
+      String peer,
+      String dev,
+      Prefix p,
+      @Nullable SymbolicRouteState peerInstalled,
+      Map<String, Set<StandardCommunity>> excludedCommsByEdge) {
+    if (peerInstalled == null || !peerInstalled.isBgpProtocol()) {
+      return;
+    }
+    Set<StandardCommunity> excluded =
+        excludedCommsByEdge.getOrDefault(
+            SymbolicRepairPlan.edgeKey(vrf, peer, dev, p), Collections.emptySet());
+    if (excluded.isEmpty()) {
+      return;
+    }
+    MutableContract peerMc = getOrCreate(builders, peer, vrf);
+    for (StandardCommunity comm : excluded) {
+      if (peerInstalled.getConcreteCommunities().contains(comm)
+          || peerInstalled.getRequiredCommunities().contains(comm)) {
+        continue;
+      }
+      SymbolicConstraint notComm =
+          new SymbolicConstraint(
+              ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.COMMUNITIES),
+              ConstraintOp.NOT_CONTAINS,
+              ConstraintValue.ofCommunity(comm));
+      consumerMc.assumptions.add(notComm);
+      peerMc.guarantees.add(notComm);
+      if (!peerMc.repairPrefixes.contains(p)) {
+        peerMc.protectedPrefixes.add(p);
+      }
+    }
+  }
+
+  private static void closeCompositionalGuarantees(
+      Map<String, MutableContract> builders, SymbolicSimulationTrace trace) {
+    // Phase A: Exact and bounded-interval symbolic transfer closure for RELATIVE_REF assumptions.
+    Map<String, TransferLink> transferParents = emitSymbolicAffineTransfers(builders, trace);
+
+    // Phase B: Fixed-point discharge for unary and community constraints.
+    runUnaryAndCommunityClosure(builders, trace);
+
+    // Phase C: QF_IDL feedback oracle; tighten ONLY un-discharged independent roots using their
+    // converged SymInt domains (never falling back to baseEval).
+    Map<String, DeviceContract> interim = new TreeMap<>();
+    for (Map.Entry<String, MutableContract> e : builders.entrySet()) {
+      interim.put(e.getKey(), e.getValue().build());
+    }
+    if (DifferenceLogicProver.verifyCompositionalDischarge(interim).isEmpty()) {
+      return;
+    }
+
+    boolean addedRootBounds = false;
+    for (MutableContract mc : new ArrayList<>(builders.values())) {
+      for (SymbolicConstraint a : new ArrayList<>(mc.assumptions)) {
+        if (a.getRhs().getKind() != ConstraintValue.Kind.RELATIVE_REF
+            || a.getRhs().getRefPoint() == null) {
+          continue;
+        }
+        ObservationPoint lhs = a.getLhs();
+        ObservationPoint ref = a.getRhs().getRefPoint();
+        long offset = a.getRhs().getOffset();
+        for (Prefix m : lhs.getTarget().getMembers()) {
+          Prefix refP = ref.getTarget().contains(m) ? m : ref.getTarget().getRepresentative();
+          RootChain r1 =
+              resolveSymbolicRoot(
+                  lhs.getDevice(), lhs.getVrf(), m, lhs.getField(), transferParents);
+          RootChain r2 =
+              resolveSymbolicRoot(
+                  ref.getDevice(), ref.getVrf(), refP, ref.getField(), transferParents);
+          if (r1.key.equals(r2.key)) {
+            continue;
+          }
+          SymInt s1 =
+              readConvergedSymInt(r1.dev, r1.vrf, r1.prefix, r1.field, trace.convergedRoutes);
+          SymInt s2 =
+              readConvergedSymInt(r2.dev, r2.vrf, r2.prefix, r2.field, trace.convergedRoutes);
+          if (s1 == null || s2 == null) {
+            continue;
+          }
+          if (tightenIndependentRootPair(
+              builders,
+              r1,
+              s1,
+              a.getOp(),
+              r2,
+              s2,
+              offset,
+              mc.repairPrefixes.contains(m),
+              mc.repairPrefixes.contains(refP))) {
+            addedRootBounds = true;
+          }
+        }
+      }
+    }
+
+    if (addedRootBounds) {
+      runUnaryAndCommunityClosure(builders, trace);
+    }
+  }
+
+  private static Map<String, TransferLink> emitSymbolicAffineTransfers(
+      Map<String, MutableContract> builders, SymbolicSimulationTrace trace) {
+    Map<String, TransferLink> transferParents = new LinkedHashMap<>();
+    Deque<Object[]> queue = new ArrayDeque<>();
+    Set<String> seen = new HashSet<>();
+
+    for (MutableContract mc : new ArrayList<>(builders.values())) {
+      for (SymbolicConstraint a : new ArrayList<>(mc.assumptions)) {
+        if (a.getRhs().getKind() != ConstraintValue.Kind.RELATIVE_REF
+            || a.getRhs().getRefPoint() == null) {
+          continue;
+        }
+        ObservationPoint lhs = a.getLhs();
+        ObservationPoint ref = a.getRhs().getRefPoint();
+        for (Prefix m : lhs.getTarget().getMembers()) {
+          Prefix refP = ref.getTarget().contains(m) ? m : ref.getTarget().getRepresentative();
+          String k1 =
+              DifferenceLogicProver.numericPointKey(
+                  lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
+          if (seen.add(k1)) {
+            queue.add(
+                new Object[] {
+                  lhs.getDevice(), lhs.getVrf(), m, lhs.getField(), mc.repairPrefixes.contains(m)
+                });
+          }
+          String k2 =
+              DifferenceLogicProver.numericPointKey(
+                  ref.getDevice(), ref.getVrf(), refP, ref.getField());
+          if (seen.add(k2)) {
+            queue.add(
+                new Object[] {
+                  ref.getDevice(),
+                  ref.getVrf(),
+                  refP,
+                  ref.getField(),
+                  mc.repairPrefixes.contains(refP)
+                });
+          }
+        }
+      }
+    }
+
+    while (!queue.isEmpty()) {
+      Object[] item = queue.poll();
+      String dev = (String) item[0];
+      String vrf = (String) item[1];
+      Prefix p = (Prefix) item[2];
+      RouteField field = (RouteField) item[3];
+      boolean asRepair = (Boolean) item[4];
+
+      String nk = SymbolicRepairPlan.nodeKey(dev, vrf, p);
+      SymbolicRouteState best = trace.convergedRoutes.get(nk);
+      if (best == null || !best.isReachableCandidate()) {
+        continue;
+      }
+      MutableContract uMc = getOrCreate(builders, dev, vrf);
+      recordContractPrefix(uMc, p, asRepair);
+      uMc.guarantees.add(
+          new SymbolicConstraint(
+              ObservationPoint.bestRoute(vrf, dev, PrefixTarget.of(p), RouteField.PRESENT),
+              ConstraintOp.EQ,
+              ConstraintValue.ofBool(true)));
+      if (isLocalOriginator(trace.baseSnapshot, dev, vrf, p, best)) {
+        continue;
+      }
+
+      Map<String, SortedSet<String>> fwd =
+          trace.forwardingByVrfPrefix.getOrDefault(vrf + "|" + p, Collections.emptyMap());
+      boolean emittedTransfer = false;
+      for (String up : trace.selectedNextHops.getOrDefault(nk, new TreeSet<>())) {
+        if (emittedTransfer || isDownstreamInForwarding(up, dev, fwd)) {
+          continue;
+        }
+        String upNk = SymbolicRepairPlan.nodeKey(up, vrf, p);
+        SymbolicRouteState upBest = trace.convergedRoutes.get(upNk);
+        if (upBest == null || !upBest.isReachableCandidate()) {
+          continue;
+        }
+        DeltaRange deltaRange =
+            symbolicTransferDeltaRange(best, upBest, field, trace, vrf, up, dev, p);
+        if (deltaRange == null) {
+          continue;
+        }
+        MutableContract upMc = getOrCreate(builders, up, vrf);
+        recordContractPrefix(upMc, p, asRepair);
+        if (!trace.generatedOriginators.contains(upNk) || upBest.isReachableCandidate()) {
+          SymbolicConstraint upPres =
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, up, PrefixTarget.of(p), RouteField.PRESENT),
+                  ConstraintOp.EQ,
+                  ConstraintValue.ofBool(true));
+          uMc.assumptions.add(upPres);
+          upMc.guarantees.add(upPres);
+        }
+        ObservationPoint devPt = ObservationPoint.bestRoute(vrf, dev, PrefixTarget.of(p), field);
+        ObservationPoint upPt = ObservationPoint.bestRoute(vrf, up, PrefixTarget.of(p), field);
+        if (deltaRange.min == deltaRange.max) {
+          uMc.guarantees.add(
+              new SymbolicConstraint(
+                  devPt, ConstraintOp.EQ, ConstraintValue.relativeRef(upPt, deltaRange.min)));
+        } else {
+          uMc.guarantees.add(
+              new SymbolicConstraint(
+                  devPt, ConstraintOp.GE, ConstraintValue.relativeRef(upPt, deltaRange.min)));
+          uMc.guarantees.add(
+              new SymbolicConstraint(
+                  devPt, ConstraintOp.LE, ConstraintValue.relativeRef(upPt, deltaRange.max)));
+        }
+        String uKey = DifferenceLogicProver.numericPointKey(dev, vrf, p, field);
+        String upKey = DifferenceLogicProver.numericPointKey(up, vrf, p, field);
+        transferParents.put(
+            uKey, new TransferLink(upKey, up, vrf, p, field, deltaRange.min, deltaRange.max));
+        if (seen.add(upKey)) {
+          queue.add(new Object[] {up, vrf, p, field, asRepair});
+        }
+        emittedTransfer = true;
+      }
+    }
+    return transferParents;
+  }
+
+  @Nullable
+  private static DeltaRange symbolicTransferDeltaRange(
+      SymbolicRouteState child,
+      SymbolicRouteState parent,
+      RouteField field,
+      SymbolicSimulationTrace trace,
+      String vrf,
+      String parentDev,
+      String childDev,
+      Prefix p) {
+    SymInt cVal = extractNumericField(child, field);
+    SymInt pVal = extractNumericField(parent, field);
+    if (cVal == null || pVal == null) {
+      return null;
+    }
+    String ek = SymbolicRepairPlan.edgeKey(vrf, parentDev, childDev, p);
+    if (field == RouteField.AS_PATH_LEN) {
+      if (!child.isBgpProtocol() || !parent.isBgpProtocol()) {
+        return null;
+      }
+      if (cVal.getTerms().equals(pVal.getTerms())) {
+        long d = cVal.getConstant() - pVal.getConstant();
+        return new DeltaRange(d, d);
+      }
+      if (containsAllParentTerms(cVal, pVal)) {
+        long[] r = cVal.diffRange(pVal);
+        return new DeltaRange(r[0], r[1]);
+      }
+      return null;
+    }
+    if (field == RouteField.METRIC && !child.isBgpProtocol() && !parent.isBgpProtocol()) {
+      if (cVal.getTerms().equals(pVal.getTerms())) {
+        long d = cVal.getConstant() - pVal.getConstant();
+        return new DeltaRange(d, d);
+      }
+      if (containsAllParentTerms(cVal, pVal)) {
+        long[] r = cVal.diffRange(pVal);
+        return new DeltaRange(r[0], r[1]);
+      }
+      return null;
+    }
+    if (field == RouteField.MED
+        && child.isBgpProtocol()
+        && parent.isBgpProtocol()
+        && trace.ibgpEdgeKeys.contains(ek)
+        && !trace.edgeOverwroteMed.contains(ek)
+        && cVal.getTerms().equals(pVal.getTerms())) {
+      long d = cVal.getConstant() - pVal.getConstant();
+      return new DeltaRange(d, d);
+    }
+    if (field == RouteField.LOCAL_PREF
+        && child.isBgpProtocol()
+        && parent.isBgpProtocol()
+        && trace.ibgpEdgeKeys.contains(ek)
+        && !trace.edgeOverwroteLp.contains(ek)
+        && cVal.getTerms().equals(pVal.getTerms())) {
+      long d = cVal.getConstant() - pVal.getConstant();
+      return new DeltaRange(d, d);
+    }
+    return null;
+  }
+
+  private static boolean containsAllParentTerms(SymInt child, SymInt parent) {
+    for (Map.Entry<String, Long> e : parent.getTerms().entrySet()) {
+      if (!Objects.equals(child.getTerms().get(e.getKey()), e.getValue())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static void runUnaryAndCommunityClosure(
+      Map<String, MutableContract> builders, SymbolicSimulationTrace trace) {
+    int maxPasses = Math.max(12, trace.baseSnapshot.getConfigurations().size() * 4);
+    for (int pass = 0; pass < maxPasses; pass++) {
+      boolean changed = false;
+
+      // 1. Discharge every non-RELATIVE_REF assumption into its provider contract.
+      for (MutableContract mc : new ArrayList<>(builders.values())) {
+        for (SymbolicConstraint a : new ArrayList<>(mc.assumptions)) {
+          if (a.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF) {
+            continue;
+          }
+          ObservationPoint lhs = a.getLhs();
+          if (!lhs.getDevice().equals(mc.device) || !lhs.getVrf().equals(mc.vrf)) {
+            MutableContract prov = getOrCreate(builders, lhs.getDevice(), lhs.getVrf());
+            if (prov.guarantees.add(a)) {
+              changed = true;
+            }
+            for (Prefix m : lhs.getTarget().getMembers()) {
+              recordContractPrefix(prov, m, mc.repairPrefixes.contains(m));
+            }
+          }
+        }
+      }
+
+      // 2. Transitively close unary numeric & community guarantees upstream across BGP hops.
+      for (MutableContract mc : new ArrayList<>(builders.values())) {
+        for (SymbolicConstraint g : new ArrayList<>(mc.guarantees)) {
+          ObservationPoint lhs = g.getLhs();
+          if (lhs.getStage() != ObservationStage.BEST_ROUTE
+              || !lhs.getDevice().equals(mc.device)
+              || !lhs.getVrf().equals(mc.vrf)
+              || g.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF) {
+            continue;
+          }
+          for (Prefix p : lhs.getTarget().getMembers()) {
+            String nk = SymbolicRepairPlan.nodeKey(mc.device, mc.vrf, p);
+            SymbolicRouteState best = trace.convergedRoutes.get(nk);
+            if (best == null
+                || !best.isReachableCandidate()
+                || isLocalOriginator(trace.baseSnapshot, mc.device, mc.vrf, p, best)) {
+              continue;
+            }
+            Map<String, SortedSet<String>> fwd =
+                trace.forwardingByVrfPrefix.getOrDefault(mc.vrf + "|" + p, Collections.emptyMap());
+            for (String up : trace.selectedNextHops.getOrDefault(nk, new TreeSet<>())) {
+              if (isDownstreamInForwarding(up, mc.device, fwd)) {
+                continue;
+              }
+              String upNk = SymbolicRepairPlan.nodeKey(up, mc.vrf, p);
+              SymbolicRouteState upBest = trace.convergedRoutes.get(upNk);
+              if (upBest == null || !upBest.isReachableCandidate()) {
+                continue;
+              }
+              MutableContract upMc = getOrCreate(builders, up, mc.vrf);
+              recordContractPrefix(upMc, p, mc.repairPrefixes.contains(p));
+              if (!trace.generatedOriginators.contains(upNk) || upBest.isReachableCandidate()) {
+                SymbolicConstraint upPres =
+                    new SymbolicConstraint(
+                        ObservationPoint.bestRoute(
+                            mc.vrf, up, PrefixTarget.of(p), RouteField.PRESENT),
+                        ConstraintOp.EQ,
+                        ConstraintValue.ofBool(true));
+                if (mc.assumptions.add(upPres)) {
+                  changed = true;
+                }
+                if (upMc.guarantees.add(upPres)) {
+                  changed = true;
+                }
+              }
+              if (!upBest.isBgpProtocol()) {
+                continue;
+              }
+              String ek = SymbolicRepairPlan.edgeKey(mc.vrf, up, mc.device, p);
+              if (lhs.getField() == RouteField.AS_PATH_LEN
+                  && g.getRhs().getKind() == ConstraintValue.Kind.LONG
+                  && g.getRhs().getLongValue() != null) {
+                long delta = trace.edgeAsDeltaByEdge.getOrDefault(ek, 1L);
+                long req = Math.max(0L, g.getRhs().getLongValue() - delta);
+                long actualUp = upBest.getAsPathLen().getConstant();
+                if (numericSatisfies(actualUp, g.getOp(), req)) {
+                  SymbolicConstraint upAs =
+                      new SymbolicConstraint(
+                          ObservationPoint.bestRoute(
+                              mc.vrf, up, PrefixTarget.of(p), RouteField.AS_PATH_LEN),
+                          g.getOp(),
+                          ConstraintValue.ofLong(req));
+                  if (mc.assumptions.add(upAs)) {
+                    changed = true;
+                  }
+                  if (upMc.guarantees.add(upAs)) {
+                    changed = true;
+                  }
+                }
+              } else if (lhs.getField() == RouteField.MED
+                  && trace.ibgpEdgeKeys.contains(ek)
+                  && !trace.edgeOverwroteMed.contains(ek)
+                  && g.getRhs().getKind() == ConstraintValue.Kind.LONG
+                  && g.getRhs().getLongValue() != null) {
+                long req = g.getRhs().getLongValue();
+                long actualUp = upBest.getMed().getConstant();
+                if (numericSatisfies(actualUp, g.getOp(), req)
+                    && best.getMed().getConstant() == actualUp) {
+                  SymbolicConstraint upMed =
+                      new SymbolicConstraint(
+                          ObservationPoint.bestRoute(
+                              mc.vrf, up, PrefixTarget.of(p), RouteField.MED),
+                          g.getOp(),
+                          ConstraintValue.ofLong(req));
+                  if (mc.assumptions.add(upMed)) {
+                    changed = true;
+                  }
+                  if (upMc.guarantees.add(upMed)) {
+                    changed = true;
+                  }
+                }
+              } else if (lhs.getField() == RouteField.LOCAL_PREF
+                  && trace.ibgpEdgeKeys.contains(ek)
+                  && !trace.edgeOverwroteLp.contains(ek)
+                  && g.getRhs().getKind() == ConstraintValue.Kind.LONG
+                  && g.getRhs().getLongValue() != null) {
+                long req = g.getRhs().getLongValue();
+                long actualUp = upBest.getLocalPref().getConstant();
+                if (numericSatisfies(actualUp, g.getOp(), req)
+                    && best.getLocalPref().getConstant() == actualUp) {
+                  SymbolicConstraint upLp =
+                      new SymbolicConstraint(
+                          ObservationPoint.bestRoute(
+                              mc.vrf, up, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                          g.getOp(),
+                          ConstraintValue.ofLong(req));
+                  if (mc.assumptions.add(upLp)) {
+                    changed = true;
+                  }
+                  if (upMc.guarantees.add(upLp)) {
+                    changed = true;
+                  }
+                }
+              } else if (lhs.getField() == RouteField.COMMUNITIES
+                  && g.getRhs().getCommunityValue() != null) {
+                StandardCommunity cVal = g.getRhs().getCommunityValue();
+                if (g.getOp() == ConstraintOp.CONTAINS
+                    && (upBest.getConcreteCommunities().contains(cVal)
+                        || upBest.getRequiredCommunities().contains(cVal))) {
+                  SymbolicConstraint upC =
+                      new SymbolicConstraint(
+                          ObservationPoint.bestRoute(
+                              mc.vrf, up, PrefixTarget.of(p), RouteField.COMMUNITIES),
+                          ConstraintOp.CONTAINS,
+                          ConstraintValue.ofCommunity(cVal));
+                  if (mc.assumptions.add(upC)) {
+                    changed = true;
+                  }
+                  if (upMc.guarantees.add(upC)) {
+                    changed = true;
+                  }
+                } else if (g.getOp() == ConstraintOp.NOT_CONTAINS
+                    && !upBest.getConcreteCommunities().contains(cVal)
+                    && !upBest.getRequiredCommunities().contains(cVal)
+                    && !edgeStripsCommunity(
+                        trace.baseSnapshot, trace.bgpEdgesByVrf, mc.vrf, up, mc.device, cVal)) {
+                  SymbolicConstraint upNotC =
+                      new SymbolicConstraint(
+                          ObservationPoint.bestRoute(
+                              mc.vrf, up, PrefixTarget.of(p), RouteField.COMMUNITIES),
+                          ConstraintOp.NOT_CONTAINS,
+                          ConstraintValue.ofCommunity(cVal));
+                  if (mc.assumptions.add(upNotC)) {
+                    changed = true;
+                  }
+                  if (upMc.guarantees.add(upNotC)) {
+                    changed = true;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (!changed) {
+        break;
+      }
+    }
+  }
+
+  private static RootChain resolveSymbolicRoot(
+      String dev,
+      String vrf,
+      Prefix p,
+      RouteField field,
+      Map<String, TransferLink> transferParents) {
+    String curKey = DifferenceLogicProver.numericPointKey(dev, vrf, p, field);
+    String curDev = dev;
+    String curVrf = vrf;
+    Prefix curP = p;
+    RouteField curField = field;
+    long minShift = 0L;
+    long maxShift = 0L;
+    Set<String> seen = new HashSet<>();
+    seen.add(curKey);
+    while (transferParents.containsKey(curKey)) {
+      TransferLink link = transferParents.get(curKey);
+      if (!seen.add(link.parentKey)) {
+        break;
+      }
+      minShift += link.minDelta;
+      maxShift += link.maxDelta;
+      curKey = link.parentKey;
+      curDev = link.parentDev;
+      curVrf = link.vrf;
+      curP = link.prefix;
+      curField = link.field;
+    }
+    return new RootChain(curKey, curDev, curVrf, curP, curField, minShift, maxShift);
+  }
+
+  private static boolean tightenIndependentRootPair(
+      Map<String, MutableContract> builders,
+      RootChain r1,
+      SymInt s1,
+      ConstraintOp op,
+      RootChain r2,
+      SymInt s2,
+      long offset,
+      boolean r1AsRepair,
+      boolean r2AsRepair) {
+    long b1;
+    long b2;
+    ConstraintOp op1;
+    ConstraintOp op2;
+    switch (op) {
+      case EQ:
+        op1 = ConstraintOp.EQ;
+        op2 = ConstraintOp.EQ;
+        b1 = s1.getConstant();
+        b2 = s2.getConstant();
+        break;
+      case LT:
+      case LE:
+        op1 = ConstraintOp.LE;
+        op2 = ConstraintOp.GE;
+        if (numericSatisfies(
+            s1.getMaxValue() + r1.maxShift, op, s2.getMinValue() + r2.minShift + offset)) {
+          b1 = s1.getMaxValue();
+          b2 = s2.getMinValue();
+        } else {
+          // Widest sound separating threshold preserving witness satisfaction across shift bounds.
+          long strictGap = op == ConstraintOp.LT ? 1L : 0L;
+          b1 = s1.getConstant();
+          long minRequiredB2 = b1 + r1.maxShift - r2.minShift - offset + strictGap;
+          b2 = Math.max(s2.getMinValue(), Math.min(s2.getConstant(), minRequiredB2));
+        }
+        break;
+      case GT:
+      case GE:
+        op1 = ConstraintOp.GE;
+        op2 = ConstraintOp.LE;
+        if (numericSatisfies(
+            s1.getMinValue() + r1.minShift, op, s2.getMaxValue() + r2.maxShift + offset)) {
+          b1 = s1.getMinValue();
+          b2 = s2.getMaxValue();
+        } else {
+          long strictGap = op == ConstraintOp.GT ? 1L : 0L;
+          b1 = s1.getConstant();
+          long maxAllowedB2 = b1 + r1.minShift - r2.maxShift - offset - strictGap;
+          b2 = Math.min(s2.getMaxValue(), Math.max(s2.getConstant(), maxAllowedB2));
+        }
+        break;
+      default:
+        return false;
+    }
+    boolean added = false;
+    MutableContract m1 = getOrCreate(builders, r1.dev, r1.vrf);
+    recordContractPrefix(m1, r1.prefix, r1AsRepair);
+    if (m1.guarantees.add(
+        new SymbolicConstraint(
+            ObservationPoint.bestRoute(r1.vrf, r1.dev, PrefixTarget.of(r1.prefix), r1.field),
+            op1,
+            ConstraintValue.ofLong(b1)))) {
+      added = true;
+    }
+    if (m1.guarantees.add(
+        new SymbolicConstraint(
+            ObservationPoint.bestRoute(
+                r1.vrf, r1.dev, PrefixTarget.of(r1.prefix), RouteField.PRESENT),
+            ConstraintOp.EQ,
+            ConstraintValue.ofBool(true)))) {
+      added = true;
+    }
+
+    MutableContract m2 = getOrCreate(builders, r2.dev, r2.vrf);
+    recordContractPrefix(m2, r2.prefix, r2AsRepair);
+    if (m2.guarantees.add(
+        new SymbolicConstraint(
+            ObservationPoint.bestRoute(r2.vrf, r2.dev, PrefixTarget.of(r2.prefix), r2.field),
+            op2,
+            ConstraintValue.ofLong(b2)))) {
+      added = true;
+    }
+    if (m2.guarantees.add(
+        new SymbolicConstraint(
+            ObservationPoint.bestRoute(
+                r2.vrf, r2.dev, PrefixTarget.of(r2.prefix), RouteField.PRESENT),
+            ConstraintOp.EQ,
+            ConstraintValue.ofBool(true)))) {
+      added = true;
+    }
+    return added;
+  }
+
+  private static void injectTier2FixedPropagationGuardrails(
+      Map<String, MutableContract> builders, SymbolicSimulationTrace trace) {
+    SimulationSnapshot snap = trace.baseSnapshot;
+    PolicySliceInspector baseInspector = trace.baseInspector;
+    Set<Prefix> intactPrefixes = new TreeSet<>();
+    for (NetworkIntent intent : trace.allIntents) {
+      if (!trace.violatedSet.contains(intent)) {
+        intactPrefixes.addAll(intent.getTarget().getMembers());
+      }
+    }
+
+    Map<String, Set<Prefix>> coupledBySlice = new LinkedHashMap<>();
+    for (String target : trace.plan.getLocalizedTargets()) {
+      for (ConfigUsage usage : baseInspector.getUsagesForConfig(target)) {
+        String cDev = usage.getConsumerDevice();
+        if (!snap.getConfigurations().containsKey(cDev)) {
+          continue;
+        }
+        String cKey = DeviceContract.contractKey(cDev, usage.vrf);
+        coupledBySlice.computeIfAbsent(cKey, k -> new TreeSet<>()).add(usage.prefix);
+        if (intactPrefixes.contains(usage.prefix)) {
+          SymbolicConstraint bestPresent =
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(
+                      usage.vrf, cDev, PrefixTarget.of(usage.prefix), RouteField.PRESENT),
+                  ConstraintOp.EQ,
+                  ConstraintValue.ofBool(true));
+          if (trace.baseEval.evaluate(bestPresent)) {
+            MutableContract cmc = getOrCreate(builders, cDev, usage.vrf);
+            if (!cmc.repairPrefixes.contains(usage.prefix)) {
+              cmc.protectedPrefixes.add(usage.prefix);
+              cmc.guarantees.add(bestPresent);
+            }
+          }
+        }
+      }
+      for (String sliceKey : baseInspector.getAffectedConsumerSlicesForConfig(target)) {
+        coupledBySlice
+            .computeIfAbsent(sliceKey, k -> new TreeSet<>())
+            .addAll(baseInspector.getPrefixesForConfig(target));
+      }
+    }
+
+    for (NetworkIntent intent : trace.allIntents) {
+      if (trace.violatedSet.contains(intent)) {
+        continue;
+      }
+      String key = DeviceContract.contractKey(intent.getDevice(), intent.getVrf());
+      Set<Prefix> coupled = coupledBySlice.getOrDefault(key, Collections.emptySet());
+      MutableContract mc = builders.get(key);
+      boolean relevant = false;
+      for (Prefix m : intent.getTarget().getMembers()) {
+        if (coupled.contains(m)
+            || (mc != null
+                && (mc.repairPrefixes.contains(m) || mc.protectedPrefixes.contains(m)))) {
+          relevant = true;
+          break;
+        }
+      }
+      if (!relevant) {
+        continue;
+      }
+      if (mc == null) {
+        mc = getOrCreate(builders, intent.getDevice(), intent.getVrf());
+      }
+      for (Prefix m : intent.getTarget().getMembers()) {
+        if (!mc.repairPrefixes.contains(m)) {
+          mc.protectedPrefixes.add(m);
+        }
+      }
+      mc.guarantees.addAll(intent.getGoalConstraints());
+    }
+
+    Deque<String[]> t2Queue = new ArrayDeque<>();
+    Set<String> t2Seen = new HashSet<>();
+    for (MutableContract mc : new ArrayList<>(builders.values())) {
+      for (Prefix p : mc.protectedPrefixes) {
+        String key = mc.device + "|" + mc.vrf + "|" + p;
+        if (t2Seen.add(key)) {
+          t2Queue.add(new String[] {mc.device, mc.vrf, p.toString()});
+        }
+      }
+    }
+    while (!t2Queue.isEmpty()) {
+      String[] item = t2Queue.poll();
+      String dev = item[0];
+      String vrf = item[1];
+      Prefix p = Prefix.parse(item[2]);
+      MutableContract mc = getOrCreate(builders, dev, vrf);
+      if (trace.targetPrefixes.contains(p)) {
+        String nk = SymbolicRepairPlan.nodeKey(dev, vrf, p);
+        SymbolicRouteState best = trace.convergedRoutes.get(nk);
+        if (best == null || !best.isReachableCandidate()) {
+          continue;
+        }
+        if (best.getProtocol() == RoutingProtocol.CONNECTED
+            || best.getProtocol() == RoutingProtocol.LOCAL
+            || best.getProtocol() == RoutingProtocol.STATIC
+            || isLocalOriginator(snap, dev, vrf, p, best)) {
+          mc.guarantees.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, dev, PrefixTarget.of(p), RouteField.PROTOCOL),
+                  ConstraintOp.EQ,
+                  ConstraintValue.ofProtocol(best.getProtocol())));
+          continue;
+        }
+        Map<String, SortedSet<String>> fwd =
+            trace.forwardingByVrfPrefix.getOrDefault(vrf + "|" + p, Collections.emptyMap());
+        SortedSet<String> chosenPeers = trace.selectedNextHops.getOrDefault(nk, new TreeSet<>());
+        for (BgpEdgeSummary e : trace.bgpEdgesByVrf.getOrDefault(vrf, Collections.emptyList())) {
+          if (!dev.equals(e.receiver)
+              || chosenPeers.contains(e.sender)
+              || isDownstreamInForwarding(e.sender, dev, fwd)) {
+            continue;
+          }
+          SymbolicRouteState peerBest =
+              trace.convergedRoutes.get(SymbolicRepairPlan.nodeKey(e.sender, vrf, p));
+          emitEdgeMatchedCommunitiesIfPresent(
+              builders, mc, vrf, e.sender, dev, p, peerBest, trace.matchedCommsByEdge);
+          emitEdgeExcludedCommunities(
+              builders, mc, vrf, e.sender, dev, p, peerBest, trace.excludedCommsByEdge);
+        }
+        for (String peer : chosenPeers) {
+          if (isDownstreamInForwarding(peer, dev, fwd)) {
+            continue;
+          }
+          SymbolicRouteState peerBest =
+              trace.convergedRoutes.get(SymbolicRepairPlan.nodeKey(peer, vrf, p));
+          if (peerBest == null || !peerBest.isReachableCandidate()) {
+            continue;
+          }
+          SymbolicConstraint peerPresent =
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.PRESENT),
+                  ConstraintOp.EQ,
+                  ConstraintValue.ofBool(true));
+          mc.assumptions.add(peerPresent);
+          MutableContract peerMc = getOrCreate(builders, peer, vrf);
+          if (!peerMc.repairPrefixes.contains(p)) {
+            peerMc.protectedPrefixes.add(p);
+          }
+          peerMc.guarantees.add(peerPresent);
+          emitEdgeMatchedCommunities(
+              peerMc, mc, vrf, peer, dev, p, peerBest, trace.matchedCommsByEdge);
+          emitEdgeExcludedCommunities(
+              builders, mc, vrf, peer, dev, p, peerBest, trace.excludedCommsByEdge);
+          String pk = peer + "|" + vrf + "|" + p;
+          if (t2Seen.add(pk)) {
+            t2Queue.add(new String[] {peer, vrf, p.toString()});
+          }
+        }
+        continue;
+      }
+      ForwardingGraph fg = snap.getForwardingGraphs(vrf).get(p);
+      if (fg == null) {
+        continue;
+      }
+      Set<String> nexts = fg.getForwardedTargets(dev);
+      if (nexts.isEmpty()) {
+        SymbolicConstraint connG =
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, dev, PrefixTarget.of(p), RouteField.PROTOCOL),
+                ConstraintOp.EQ,
+                ConstraintValue.ofProtocol(RoutingProtocol.CONNECTED));
+        if (trace.baseEval.evaluate(connG)) {
+          mc.guarantees.add(connG);
+        }
+        continue;
+      }
+      for (String peer : nexts) {
+        SymbolicConstraint peerPresent =
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.PRESENT),
+                ConstraintOp.EQ,
+                ConstraintValue.ofBool(true));
+        if (!trace.baseEval.evaluate(peerPresent)) {
+          continue;
+        }
+        mc.assumptions.add(peerPresent);
+        MutableContract peerMc = getOrCreate(builders, peer, vrf);
+        if (!peerMc.repairPrefixes.contains(p)) {
+          peerMc.protectedPrefixes.add(p);
+        }
+        peerMc.guarantees.add(peerPresent);
+        extractBasePeerCommunityGuards(snap, baseInspector, builders, mc, vrf, peer, dev, p, false);
+        String pk = peer + "|" + vrf + "|" + p;
+        if (t2Seen.add(pk)) {
+          t2Queue.add(new String[] {peer, vrf, p.toString()});
+        }
+      }
+      for (BgpEdgeSummary e : trace.bgpEdgesByVrf.getOrDefault(vrf, Collections.emptyList())) {
+        if (!dev.equals(e.receiver)
+            || nexts.contains(e.sender)
+            || isDownstreamInConcreteForwarding(fg, e.sender, dev)) {
+          continue;
+        }
+        if (extractBasePeerCommunityGuards(
+            snap, baseInspector, builders, mc, vrf, e.sender, dev, p, true)) {
+          String pk = e.sender + "|" + vrf + "|" + p;
+          if (t2Seen.add(pk)) {
+            t2Queue.add(new String[] {e.sender, vrf, p.toString()});
+          }
+        }
+      }
+    }
+  }
+
+  private static boolean extractBasePeerCommunityGuards(
+      SimulationSnapshot snap,
+      PolicySliceInspector inspector,
+      Map<String, MutableContract> builders,
+      MutableContract consumer,
+      String vrf,
+      String peer,
+      String dev,
+      Prefix p,
+      boolean onlyRejectedTraces) {
+    Bgpv4Route peerBest = inspector.getBgpBest(vrf, peer, p);
+    if (peerBest == null) {
+      return false;
+    }
+    Set<StandardCommunity> peerComms = peerBest.getStandardCommunities();
+    ClauseTrace[] traces =
+        new ClauseTrace[] {
+          inspector.getExportTrace(vrf, peer, dev, p), inspector.getImportTrace(vrf, dev, peer, p)
+        };
+    boolean added = false;
+    for (ClauseTrace tr : traces) {
+      if (tr == null || (onlyRejectedTraces && tr.accepted)) {
+        continue;
+      }
+      Configuration ownerCfg = snap.getConfigurations().get(tr.ownerDevice);
+      if (ownerCfg == null) {
+        continue;
+      }
+      for (StandardCommunity comm :
+          CommunityPathConditionExtractor.extractPositiveMatchedCommunities(
+              ownerCfg, tr, peerComms)) {
+        MutableContract provider = getOrCreate(builders, peer, vrf);
+        if (!provider.repairPrefixes.contains(p)) {
+          provider.protectedPrefixes.add(p);
+        }
+        SymbolicConstraint commC =
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.COMMUNITIES),
+                ConstraintOp.CONTAINS,
+                ConstraintValue.ofCommunity(comm));
+        consumer.assumptions.add(commC);
+        provider.guarantees.add(commC);
+        added = true;
+      }
+      Set<StandardCommunity> traceInputComms =
+          tr.inputRoute != null ? tr.inputRoute.getStandardCommunities() : peerComms;
+      for (StandardCommunity excluded :
+          CommunityPathConditionExtractor.extractNegativeBypassedCommunities(
+              ownerCfg, tr, traceInputComms)) {
+        if (!peerComms.contains(excluded)) {
+          MutableContract provider = getOrCreate(builders, peer, vrf);
+          if (!provider.repairPrefixes.contains(p)) {
+            provider.protectedPrefixes.add(p);
+          }
+          SymbolicConstraint notCommC =
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.COMMUNITIES),
+                  ConstraintOp.NOT_CONTAINS,
+                  ConstraintValue.ofCommunity(excluded));
+          consumer.assumptions.add(notCommC);
+          provider.guarantees.add(notCommC);
+          added = true;
+        }
+      }
+    }
+    return added;
+  }
+
+  /**
+   * Computes modified physical configuration objects whose 2-stage SpecLens consumer slices overlap
+   * across two or more {@code consumerDevice|vrf} contracts (excluding per-peer split objects).
+   */
+  @Nonnull
+  public static Map<String, SortedSet<String>> computeSharedOverlaps(
+      @Nonnull SymbolicRepairPlan plan, @Nonnull PolicySliceInspector baseInspector) {
+    Map<String, SortedSet<String>> overlaps = new TreeMap<>();
+    for (String target : plan.getLocalizedTargets()) {
+      SortedSet<String> consumers = baseInspector.getAffectedConsumerSlicesForConfig(target);
+      if (consumers.size() <= 1) {
+        continue;
+      }
+      if (isObjectSplitForConsumers(target, consumers, plan, baseInspector)) {
+        continue;
+      }
+      overlaps.put(target, consumers);
+    }
+    return overlaps;
+  }
+
+  private static boolean isObjectSplitForConsumers(
+      String target,
+      SortedSet<String> consumers,
+      SymbolicRepairPlan plan,
+      PolicySliceInspector baseInspector) {
+    String[] tp = target.split("\\|", 3);
+    if (tp.length < 3) {
+      return false;
+    }
+    String owner = tp[0];
+    if ("route_map".equals(tp[1]) && plan.hasClauseOverlay(owner, tp[2])) {
+      return false;
+    }
+    SortedSet<String> bindings = baseInspector.getPolicyBindingsForConfig(target);
+    if (bindings.isEmpty()) {
+      return false;
+    }
+    boolean foundMatchingEdgeDirective = false;
+    for (String binding : bindings) {
+      String[] bp = binding.split("\\|", 4);
+      if (bp.length != 4) {
+        continue;
+      }
+      String vrf = bp[1];
+      String peer = bp[2];
+      String dir = bp[3];
+      String sender = "export".equals(dir) ? owner : peer;
+      String receiver = "export".equals(dir) ? peer : owner;
+      for (Map.Entry<String, SymbolicEdgeDirective> ed : plan.getEdgeDirectives().entrySet()) {
+        String[] ep = ed.getKey().split("\\|", 4);
+        if (ep.length == 4 && vrf.equals(ep[0]) && sender.equals(ep[1]) && receiver.equals(ep[2])) {
+          foundMatchingEdgeDirective = true;
+          if (!ed.getValue().perPeerSplit) {
+            return false;
+          }
+        }
+      }
+    }
+    return foundMatchingEdgeDirective && consumers.size() > 1;
+  }
+
+  @Nullable
+  private static SymInt readConvergedSymInt(
+      String dev,
+      String vrf,
+      Prefix p,
+      RouteField field,
+      Map<String, SymbolicRouteState> convergedRoutes) {
+    SymbolicRouteState st = convergedRoutes.get(SymbolicRepairPlan.nodeKey(dev, vrf, p));
+    if (st != null && st.isReachableCandidate()) {
+      return extractNumericField(st, field);
+    }
+    return null;
+  }
+
+  @Nullable
+  private static SymInt extractNumericField(SymbolicRouteState route, RouteField field) {
+    switch (field) {
+      case LOCAL_PREF:
+        return route.getLocalPref();
+      case AS_PATH_LEN:
+        return route.getAsPathLen();
+      case MED:
+        return route.getMed();
+      case METRIC:
+        return route.getIgpMetric();
+      case ADMIN_DISTANCE:
+        return route.getAdminDistance();
+      default:
+        return null;
+    }
+  }
+
+  private static boolean edgeStripsCommunity(
+      SimulationSnapshot snap,
+      Map<String, List<BgpEdgeSummary>> bgpEdgesByVrf,
+      String vrf,
+      String sender,
+      String receiver,
+      StandardCommunity comm) {
+    for (BgpEdgeSummary e : bgpEdgesByVrf.getOrDefault(vrf, Collections.emptyList())) {
+      if (!sender.equals(e.sender) || !receiver.equals(e.receiver)) {
+        continue;
+      }
+      if (CommunityPathConditionExtractor.policyAlwaysStripsCommunity(
+              snap.getConfigurations().get(sender), e.exportRm, comm)
+          || CommunityPathConditionExtractor.policyAlwaysStripsCommunity(
+              snap.getConfigurations().get(receiver), e.importRm, comm)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean numericSatisfies(long actual, ConstraintOp op, long target) {
+    switch (op) {
+      case EQ:
+        return actual == target;
+      case LE:
+        return actual <= target;
+      case LT:
+        return actual < target;
+      case GE:
+        return actual >= target;
+      case GT:
+        return actual > target;
+      case NE:
+        return actual != target;
+      default:
+        return false;
+    }
+  }
+
+  private static boolean isLocalOriginator(
+      SimulationSnapshot snap, String dev, String vrf, Prefix p, SymbolicRouteState r) {
+    if (dev.equals(r.getOriginatorDevice()) && r.getNextHopPeer() == null) {
+      return true;
+    }
+    Configuration cfg = snap.getConfigurations().get(dev);
+    if (cfg == null) {
+      return false;
+    }
+    for (Interface iface : cfg.getAllInterfaces().values()) {
+      if (!iface.getActive() || !vrf.equals(vrfNameOf(iface))) {
+        continue;
+      }
+      for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
+        if (addr.getPrefix().equals(p)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean isDownstreamInForwarding(
+      String candidate, String consumer, Map<String, SortedSet<String>> fwd) {
+    Set<String> seen = new HashSet<>();
+    Deque<String> q = new ArrayDeque<>();
+    seen.add(candidate);
+    q.add(candidate);
+    while (!q.isEmpty()) {
+      String cur = q.poll();
+      for (String nxt : fwd.getOrDefault(cur, new TreeSet<>())) {
+        if (consumer.equals(nxt)) {
+          return true;
+        }
+        if (seen.add(nxt)) {
+          q.add(nxt);
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean isDownstreamInConcreteForwarding(
+      ForwardingGraph fg, String candidateNeighbor, String consumerDevice) {
+    Set<String> seen = new HashSet<>();
+    Deque<String> q = new ArrayDeque<>();
+    seen.add(candidateNeighbor);
+    q.add(candidateNeighbor);
+    while (!q.isEmpty()) {
+      String cur = q.poll();
+      for (String nxt : fg.getForwardedTargets(cur)) {
+        if (consumerDevice.equals(nxt)) {
+          return true;
+        }
+        if (seen.add(nxt)) {
+          q.add(nxt);
+        }
+      }
+    }
+    return false;
+  }
+
+  private static void recordContractPrefix(MutableContract mc, Prefix p, boolean asRepair) {
+    if (asRepair) {
+      mc.repairPrefixes.add(p);
+      mc.protectedPrefixes.remove(p);
+    } else if (!mc.repairPrefixes.contains(p)) {
+      mc.protectedPrefixes.add(p);
+    }
+  }
+
+  private static MutableContract getOrCreate(
+      Map<String, MutableContract> builders, String dev, String vrf) {
+    return builders.computeIfAbsent(
+        DeviceContract.contractKey(dev, vrf), k -> new MutableContract(dev, vrf));
+  }
+
+  private static String vrfNameOf(Interface iface) {
+    return iface.getVrfName() == null ? Configuration.DEFAULT_VRF_NAME : iface.getVrfName();
+  }
+}
