@@ -273,6 +273,17 @@ public final class SymInt {
         && d.max.compareTo(BigInteger.ZERO) >= 0;
   }
 
+  /**
+   * Returns the exact affine-cancelled {@code [min, max]} range of {@code this - other} over their
+   * integer domains.
+   */
+  @Nonnull
+  public long[] diffRange(SymInt other) {
+    requireNonNull(other, "other");
+    DiffAnalysis d = analyzeDiff(other);
+    return new long[] {saturate(d.min), saturate(d.max)};
+  }
+
   private static final class DiffAnalysis {
     final BigInteger constant;
     final BigInteger gcd;

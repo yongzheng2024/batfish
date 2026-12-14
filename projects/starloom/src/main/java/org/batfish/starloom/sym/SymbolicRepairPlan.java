@@ -705,6 +705,15 @@ public final class SymbolicRepairPlan {
         PolicySliceInspector.configKey(owner, "community_list", clName));
   }
 
+  @Nonnull
+  public Set<StandardCommunity> getExtraCommunityListEntries(String owner, String clName) {
+    String k = PolicySliceInspector.configKey(owner, "community_list", clName);
+    Set<StandardCommunity> out = new TreeSet<>();
+    out.addAll(_addedCommunityListEntries.getOrDefault(k, Collections.emptySet()));
+    out.addAll(_syntheticCommunityLists.getOrDefault(k, Collections.emptySet()));
+    return out;
+  }
+
   public boolean hasAclLineEdits(String owner, String aclName) {
     return _aclLineEdits.containsKey(PolicySliceInspector.configKey(owner, "acl", aclName));
   }

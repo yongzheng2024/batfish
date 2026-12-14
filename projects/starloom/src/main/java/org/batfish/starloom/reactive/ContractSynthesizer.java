@@ -13,22 +13,36 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.AbstractRoute;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.CommunityList;
+import org.batfish.datamodel.CommunityListLine;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
+import org.batfish.datamodel.LineAction;
 import org.batfish.datamodel.Prefix;
+import org.batfish.datamodel.RegexCommunitySet;
 import org.batfish.datamodel.RoutingProtocol;
+import org.batfish.datamodel.bgp.community.Community;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
+import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.expr.CommunitySetExpr;
+import org.batfish.datamodel.routing_policy.expr.Disjunction;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunityConjunction;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
+import org.batfish.starloom.edit.PolicyEditApplier;
 import org.batfish.starloom.edit.PolicyEditApplier.ClauseView;
 import org.batfish.starloom.model.DeviceContract;
 import org.batfish.starloom.model.NetworkIntent;
@@ -45,6 +59,7 @@ import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.ForwardingGraph;
 import org.batfish.starloom.sim.PolicySliceInspector;
 import org.batfish.starloom.sim.PolicySliceInspector.CheckedCommunityList;
+import org.batfish.starloom.sim.PolicySliceInspector.CheckedPrefixList;
 import org.batfish.starloom.sim.PolicySliceInspector.ClauseTrace;
 import org.batfish.starloom.sim.PolicySliceInspector.ConfigUsage;
 
@@ -324,16 +339,14 @@ public final class ContractSynthesizer {
       }
     }
 
-    // 4. For any repaired device/prefix with forwarding guarantees but no recorded neighbor
-    // assumption (e.g., direct local fix, or after pruning stale downstream probes), seed minimal
-    // neighbor BEST_ROUTE assumptions for active forwarding next-hops in converged C'.
+    // 4. For every repaired device/prefix, ensure all active forwarding next-hops in converged C'
+    // (including co-selected ECMP peers not explicitly named in a single-peer derivation step) have
+    // neighbor BEST_ROUTE assumptions and upstream contracts.
     for (NetworkIntent intent : initiallyViolatedIntents) {
       MutableContract mc = getOrCreate(builders, intent.getDevice(), intent.getVrf());
       for (Prefix p : intent.getTarget().getMembers()) {
-        if (!hasAssumptionForPrefix(mc, p)) {
-          seedForwardingNeighborAssumptions(
-              mc, p, false, repairedSnapshot, eval, builders, worklist, visitedClosure);
-        }
+        seedForwardingNeighborAssumptions(
+            mc, p, false, repairedSnapshot, eval, builders, worklist, visitedClosure);
       }
     }
 
@@ -360,6 +373,7 @@ public final class ContractSynthesizer {
         builders, repairedSnapshot, repairedInspector, eval, worklist, visitedClosure);
     runBackwardClosure(
         builders, repairedSnapshot, repairedInspector, eval, worklist, visitedClosure);
+    tightenUnresolvedPathARoots(builders, eval);
 
     // 8. Build immutable contracts, compute cross-slice shared-object overlaps, and run full
     // witness, compositional coverage, and explicit DAG acyclicity checks.
@@ -434,6 +448,7 @@ public final class ContractSynthesizer {
     if (graph == null || !graph.getReachableNodes().contains(consumer.device)) {
       return;
     }
+    List<String> validNextHops = new java.util.ArrayList<>();
     for (String nh : graph.getForwardedTargets(consumer.device)) {
       if (nh.equals(consumer.device) || !snap.getConfigurations().containsKey(nh)) {
         continue;
@@ -457,6 +472,114 @@ public final class ContractSynthesizer {
         u.guarantees.add(present);
         enqueueClosure(
             worklist, visitedClosure, nh, consumer.vrf, prefix, RouteField.PRESENT, asProtected);
+        validNextHops.add(nh);
+      }
+    }
+
+    // For BGP ECMP (2+ co-selected forwarding next-hops), emit exact pairwise AS_PATH_LEN tie
+    // equations (and MED / LOCAL_PREF for iBGP pairs) so A_consumer is sound under upstream
+    // attribute perturbations and closes symbolically upstream.
+    if (validNextHops.size() < 2) {
+      return;
+    }
+    AbstractRoute consumerBest =
+        eval.findOverallBestRoute(consumer.device, consumer.vrf, prefix);
+    if (!(consumerBest instanceof Bgpv4Route)) {
+      return;
+    }
+    boolean consumerIbgp = consumerBest.getProtocol() == RoutingProtocol.IBGP;
+    Collections.sort(validNextHops);
+    for (int i = 0; i < validNextHops.size(); i++) {
+      String p1 = validNextHops.get(i);
+      AbstractRoute r1 = eval.findOverallBestRoute(p1, consumer.vrf, prefix);
+      if (!(r1 instanceof Bgpv4Route)) {
+        continue;
+      }
+      Bgpv4Route b1 = (Bgpv4Route) r1;
+      for (int j = i + 1; j < validNextHops.size(); j++) {
+        String p2 = validNextHops.get(j);
+        AbstractRoute r2 = eval.findOverallBestRoute(p2, consumer.vrf, prefix);
+        if (!(r2 instanceof Bgpv4Route)) {
+          continue;
+        }
+        Bgpv4Route b2 = (Bgpv4Route) r2;
+        long asOffset = (long) b2.getAsPath().length() - (long) b1.getAsPath().length();
+        SymbolicConstraint asTie =
+            new SymbolicConstraint(
+                ObservationPoint.bestRoute(
+                    consumer.vrf, p2, PrefixTarget.of(prefix), RouteField.AS_PATH_LEN),
+                ConstraintOp.EQ,
+                ConstraintValue.relativeRef(
+                    ObservationPoint.bestRoute(
+                        consumer.vrf, p1, PrefixTarget.of(prefix), RouteField.AS_PATH_LEN),
+                    asOffset));
+        if (eval.evaluate(asTie)) {
+          consumer.assumptions.add(asTie);
+          enqueueClosure(
+              worklist,
+              visitedClosure,
+              p1,
+              consumer.vrf,
+              prefix,
+              RouteField.AS_PATH_LEN,
+              asProtected);
+          enqueueClosure(
+              worklist,
+              visitedClosure,
+              p2,
+              consumer.vrf,
+              prefix,
+              RouteField.AS_PATH_LEN,
+              asProtected);
+        }
+        if (consumerIbgp) {
+          long medOffset = b2.getMetric() - b1.getMetric();
+          SymbolicConstraint medTie =
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(
+                      consumer.vrf, p2, PrefixTarget.of(prefix), RouteField.MED),
+                  ConstraintOp.EQ,
+                  ConstraintValue.relativeRef(
+                      ObservationPoint.bestRoute(
+                          consumer.vrf, p1, PrefixTarget.of(prefix), RouteField.MED),
+                      medOffset));
+          if (eval.evaluate(medTie)) {
+            consumer.assumptions.add(medTie);
+            enqueueClosure(
+                worklist, visitedClosure, p1, consumer.vrf, prefix, RouteField.MED, asProtected);
+            enqueueClosure(
+                worklist, visitedClosure, p2, consumer.vrf, prefix, RouteField.MED, asProtected);
+          }
+          long lpOffset = b2.getLocalPreference() - b1.getLocalPreference();
+          SymbolicConstraint lpTie =
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(
+                      consumer.vrf, p2, PrefixTarget.of(prefix), RouteField.LOCAL_PREF),
+                  ConstraintOp.EQ,
+                  ConstraintValue.relativeRef(
+                      ObservationPoint.bestRoute(
+                          consumer.vrf, p1, PrefixTarget.of(prefix), RouteField.LOCAL_PREF),
+                      lpOffset));
+          if (eval.evaluate(lpTie)) {
+            consumer.assumptions.add(lpTie);
+            enqueueClosure(
+                worklist,
+                visitedClosure,
+                p1,
+                consumer.vrf,
+                prefix,
+                RouteField.LOCAL_PREF,
+                asProtected);
+            enqueueClosure(
+                worklist,
+                visitedClosure,
+                p2,
+                consumer.vrf,
+                prefix,
+                RouteField.LOCAL_PREF,
+                asProtected);
+          }
+        }
       }
     }
   }
@@ -674,12 +797,17 @@ public final class ContractSynthesizer {
         boolean isProtected =
             consumer.protectedPrefixes.contains(p) && !consumer.repairPrefixes.contains(p);
         for (String peer : entry.getValue()) {
+          ClauseTrace exportTrace =
+              inspector.getExportTrace(consumer.vrf, peer, consumer.device, p);
+          ClauseTrace importTrace =
+              inspector.getImportTrace(consumer.vrf, consumer.device, peer, p);
           extractMatchedCommunitiesFromTrace(
               consumer,
               peer,
               p,
               isProtected,
-              inspector.getExportTrace(consumer.vrf, peer, consumer.device, p),
+              exportTrace,
+              null,
               snap,
               eval,
               builders,
@@ -690,7 +818,8 @@ public final class ContractSynthesizer {
               peer,
               p,
               isProtected,
-              inspector.getImportTrace(consumer.vrf, consumer.device, peer, p),
+              importTrace,
+              exportTrace,
               snap,
               eval,
               builders,
@@ -698,7 +827,234 @@ public final class ContractSynthesizer {
               visitedClosure);
         }
       }
+
+      // Also capture community guards (explicit DENY matches and bypassed earlier PERMIT clauses)
+      // on non-downstream filtered BGP peers so removing/adding a community cannot unblock a
+      // denied edge and break waypoint/isolation/preference guarantees.
+      Set<Prefix> allConsumerPrefixes = new TreeSet<>(consumer.repairPrefixes);
+      allConsumerPrefixes.addAll(consumer.protectedPrefixes);
+      for (Prefix p : allConsumerPrefixes) {
+        Set<String> already = assumedPeersByPrefix.getOrDefault(p, Collections.emptySet());
+        boolean isProtected =
+            consumer.protectedPrefixes.contains(p) && !consumer.repairPrefixes.contains(p);
+        for (String peer : inspector.getActivePeerDevices(consumer.vrf, consumer.device)) {
+          if (already.contains(peer) || peer.equals(consumer.device)) {
+            continue;
+          }
+          if (isDownstreamInForwardingGraph(peer, consumer.device, consumer.vrf, p, snap)) {
+            continue;
+          }
+          if (wouldCreateAssumptionCycle(builders, peer, consumer.device, consumer.vrf, p)) {
+            continue;
+          }
+          ClauseTrace exportTrace =
+              inspector.getExportTrace(consumer.vrf, peer, consumer.device, p);
+          ClauseTrace importTrace =
+              inspector.getImportTrace(consumer.vrf, consumer.device, peer, p);
+          if (exportTrace != null && !exportTrace.accepted) {
+            extractMatchedCommunitiesFromTrace(
+                consumer,
+                peer,
+                p,
+                isProtected,
+                exportTrace,
+                null,
+                snap,
+                eval,
+                builders,
+                worklist,
+                visitedClosure);
+          }
+          if (importTrace != null && !importTrace.accepted) {
+            extractMatchedCommunitiesFromTrace(
+                consumer,
+                peer,
+                p,
+                isProtected,
+                importTrace,
+                exportTrace,
+                snap,
+                eval,
+                builders,
+                worklist,
+                visitedClosure);
+          }
+        }
+      }
     }
+  }
+
+  private static final Pattern EXACT_STD_COMM_REGEX =
+      Pattern.compile("^(?:\\^)?(?:\\(\\^\\| \\))?(\\d+):(\\d+)(?:\\(\\$\\| \\))?(?:\\$)?$");
+
+  /**
+   * Returns a minimal set of {@link StandardCommunity} values currently absent from {@code
+   * presentComms} whose exclusion ({@code COMMUNITIES NOT_CONTAINS c}) keeps {@code cl} from
+   * matching.
+   */
+  @Nonnull
+  public static SortedSet<StandardCommunity> extractTriggeringCommunitiesToExclude(
+      @Nullable CommunityList cl,
+      @Nonnull Set<StandardCommunity> presentComms,
+      @Nullable Set<StandardCommunity> extraEntries) {
+    SortedSet<StandardCommunity> excluded = new TreeSet<>();
+    if (cl != null) {
+      for (CommunityListLine line : cl.getLines()) {
+        if (line.getAction() != LineAction.PERMIT) {
+          continue;
+        }
+        CommunitySetExpr expr = line.getMatchCondition();
+        if (expr instanceof LiteralCommunity) {
+          Community c = ((LiteralCommunity) expr).getCommunity();
+          if (c instanceof StandardCommunity) {
+            StandardCommunity sc = (StandardCommunity) c;
+            if (!presentComms.contains(sc)
+                && cl.matchCommunities(null, Collections.singleton(sc))) {
+              excluded.add(sc);
+            }
+          }
+        } else if (expr instanceof LiteralCommunitySet) {
+          for (Community c : ((LiteralCommunitySet) expr).getCommunities()) {
+            if (c instanceof StandardCommunity) {
+              StandardCommunity sc = (StandardCommunity) c;
+              if (!presentComms.contains(sc)
+                  && cl.matchCommunities(null, Collections.singleton(sc))) {
+                excluded.add(sc);
+              }
+            }
+          }
+        } else if (expr instanceof LiteralCommunityConjunction) {
+          SortedSet<StandardCommunity> missing = new TreeSet<>();
+          for (Community c : ((LiteralCommunityConjunction) expr).getRequiredCommunities()) {
+            if (c instanceof StandardCommunity && !presentComms.contains(c)) {
+              missing.add((StandardCommunity) c);
+            }
+          }
+          // Excluding one absent member of a conjunction is sufficient and minimal.
+          if (!missing.isEmpty() && Collections.disjoint(missing, excluded)) {
+            excluded.add(missing.first());
+          }
+        } else if (expr instanceof RegexCommunitySet) {
+          String regex = ((RegexCommunitySet) expr).getRegex();
+          Matcher m = EXACT_STD_COMM_REGEX.matcher(regex.trim());
+          if (m.matches()) {
+            try {
+              int hi = Integer.parseInt(m.group(1));
+              int lo = Integer.parseInt(m.group(2));
+              if (hi >= 0 && hi <= 65535 && lo >= 0 && lo <= 65535) {
+                StandardCommunity sc = StandardCommunity.of(hi, lo);
+                if (!presentComms.contains(sc)
+                    && cl.matchCommunities(null, Collections.singleton(sc))) {
+                  excluded.add(sc);
+                }
+              }
+            } catch (NumberFormatException ignored) {
+              // Non-standard numeric range; leave unconstrained.
+            }
+          }
+        }
+      }
+    }
+    if (extraEntries != null) {
+      for (StandardCommunity sc : extraEntries) {
+        if (!presentComms.contains(sc)) {
+          excluded.add(sc);
+        }
+      }
+    }
+    return excluded;
+  }
+
+  /**
+   * Extracts negative community path conditions ({@code c not in COMMUNITIES}) required to prevent
+   * earlier bypassed clauses ({@code seq < matchedSeq}, or all clauses on implicit deny) in {@code
+   * trace} from prematurely shadowing the route's actual execution path.
+   */
+  @Nonnull
+  public static SortedSet<StandardCommunity> extractNegativeBypassedCommunities(
+      @Nonnull Configuration ownerCfg,
+      @Nonnull ClauseTrace trace,
+      @Nonnull Set<StandardCommunity> inputComms) {
+    SortedSet<StandardCommunity> out = new TreeSet<>();
+    if (trace.policyName == null || trace.checkedCommunityLists.isEmpty()) {
+      return out;
+    }
+    RoutingPolicy pol = ownerCfg.getRoutingPolicies().get(trace.policyName);
+    if (pol == null) {
+      return out;
+    }
+    Map<Integer, ClauseView> clauseBySeq = new TreeMap<>();
+    for (ClauseView cv : PolicyEditApplier.extractClauses(pol)) {
+      clauseBySeq.put(cv.seq, cv);
+    }
+    ClauseView matchedCv = trace.matchedSeq == null ? null : clauseBySeq.get(trace.matchedSeq);
+    Set<Integer> prefixFailedSeqs = new HashSet<>();
+    for (CheckedPrefixList cpl : trace.checkedPrefixLists) {
+      if (!cpl.matched) {
+        prefixFailedSeqs.add(cpl.seq);
+      }
+    }
+    for (CheckedCommunityList ccl : trace.checkedCommunityLists) {
+      if (ccl.matched) {
+        continue;
+      }
+      if (trace.matchedSeq != null && ccl.seq >= trace.matchedSeq) {
+        continue;
+      }
+      ClauseView cv = clauseBySeq.get(ccl.seq);
+      if (cv != null
+          && prefixFailedSeqs.contains(ccl.seq)
+          && !(cv.ifStmt.getGuard() instanceof Disjunction)) {
+        // Statically dead for this fixed prefix: no negative community constraint needed.
+        continue;
+      }
+      if (matchedCv != null
+          && trace.accepted
+          && cv != null
+          && cv.action == LineAction.PERMIT
+          && hasSameRouteMutations(cv, matchedCv)) {
+        // Semantically identical permit clause: firing it yields the exact same route.
+        continue;
+      }
+      CommunityList cl = ownerCfg.getCommunityLists().get(ccl.name);
+      out.addAll(extractTriggeringCommunitiesToExclude(cl, inputComms, null));
+    }
+    return out;
+  }
+
+  /** Returns {@code true} iff {@code a} and {@code b} apply identical route-attribute mutations. */
+  public static boolean hasSameRouteMutations(ClauseView a, ClauseView b) {
+    return a.prependAsns.equals(b.prependAsns)
+        && Objects.equals(a.localPref, b.localPref)
+        && Objects.equals(a.med, b.med)
+        && a.setCommunities.equals(b.setCommunities)
+        && a.addCommunities.equals(b.addCommunities)
+        && a.deleteCommunities.equals(b.deleteCommunities)
+        && a.deleteCommunityLists.equals(b.deleteCommunityLists)
+        && a.deleteAllCommunities == b.deleteAllCommunities;
+  }
+
+  /** Returns {@code true} iff {@code clause} wipes or deletes {@code comm} on {@code ownerCfg}. */
+  public static boolean clauseStripsCommunity(
+      @Nullable Configuration ownerCfg, @Nullable ClauseView clause, StandardCommunity comm) {
+    if (clause == null) {
+      return false;
+    }
+    if (clause.deleteAllCommunities || !clause.setCommunities.isEmpty()) {
+      return !clause.setCommunities.contains(comm.matchString());
+    }
+    if (clause.deleteCommunities.contains(comm.matchString())) {
+      return true;
+    }
+    if (ownerCfg != null) {
+      for (String dclName : clause.deleteCommunityLists) {
+        CommunityList dcl = ownerCfg.getCommunityLists().get(dclName);
+        if (dcl != null && dcl.matchCommunities(null, Collections.singleton(comm))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static void extractMatchedCommunitiesFromTrace(
@@ -707,12 +1063,13 @@ public final class ContractSynthesizer {
       Prefix prefix,
       boolean isProtected,
       @Nullable ClauseTrace trace,
+      @Nullable ClauseTrace pairedExportTrace,
       SimulationSnapshot snap,
       ConstraintEvaluator eval,
       Map<String, MutableContract> builders,
       Deque<ClosureItem> worklist,
       Set<String> visitedClosure) {
-    if (trace == null || !trace.accepted || trace.matchedSeq == null) {
+    if (trace == null) {
       return;
     }
     Configuration ownerCfg = snap.getConfigurations().get(trace.ownerDevice);
@@ -724,40 +1081,71 @@ public final class ContractSynthesizer {
       return;
     }
     Set<StandardCommunity> peerComms = ((Bgpv4Route) peerBest).getStandardCommunities();
-    if (peerComms.isEmpty()) {
-      return;
-    }
-    for (CheckedCommunityList ccl : trace.checkedCommunityLists) {
-      if (!ccl.matched || ccl.seq != trace.matchedSeq) {
-        continue;
-      }
-      CommunityList cl = ownerCfg.getCommunityLists().get(ccl.name);
-      if (cl == null) {
-        continue;
-      }
-      for (StandardCommunity comm : peerComms) {
-        if (!cl.matchCommunities(null, Collections.singleton(comm))) {
+    // 1. Positive community guards on the matched clause (both PERMIT and explicit DENY clauses).
+    if (trace.matchedSeq != null && !peerComms.isEmpty()) {
+      for (CheckedCommunityList ccl : trace.checkedCommunityLists) {
+        if (!ccl.matched || ccl.seq != trace.matchedSeq) {
           continue;
         }
-        SymbolicConstraint commAssume =
-            new SymbolicConstraint(
-                ObservationPoint.bestRoute(
-                    consumer.vrf, peer, PrefixTarget.of(prefix), RouteField.COMMUNITIES),
-                ConstraintOp.CONTAINS,
-                ConstraintValue.ofCommunity(comm));
-        if (eval.evaluate(commAssume)) {
-          consumer.assumptions.add(commAssume);
-          MutableContract peerContract = getOrCreate(builders, peer, consumer.vrf);
-          peerContract.guarantees.add(commAssume);
-          enqueueClosure(
-              worklist,
-              visitedClosure,
-              peer,
-              consumer.vrf,
-              prefix,
-              RouteField.COMMUNITIES,
-              isProtected);
+        CommunityList cl = ownerCfg.getCommunityLists().get(ccl.name);
+        if (cl == null) {
+          continue;
         }
+        for (StandardCommunity comm : peerComms) {
+          if (!cl.matchCommunities(null, Collections.singleton(comm))) {
+            continue;
+          }
+          SymbolicConstraint commAssume =
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(
+                      consumer.vrf, peer, PrefixTarget.of(prefix), RouteField.COMMUNITIES),
+                  ConstraintOp.CONTAINS,
+                  ConstraintValue.ofCommunity(comm));
+          if (eval.evaluate(commAssume)) {
+            consumer.assumptions.add(commAssume);
+            MutableContract peerContract = getOrCreate(builders, peer, consumer.vrf);
+            peerContract.guarantees.add(commAssume);
+            enqueueClosure(
+                worklist,
+                visitedClosure,
+                peer,
+                consumer.vrf,
+                prefix,
+                RouteField.COMMUNITIES,
+                isProtected);
+          }
+        }
+      }
+    }
+
+    // 2. Negative community guards from earlier bypassed clauses (path-condition completeness).
+    Set<StandardCommunity> traceInputComms =
+        trace.inputRoute != null ? trace.inputRoute.getStandardCommunities() : peerComms;
+    Configuration peerCfg = snap.getConfigurations().get(peer);
+    ClauseView exportCv = resolveClauseView(snap, peer, pairedExportTrace);
+    for (StandardCommunity excludedComm :
+        extractNegativeBypassedCommunities(ownerCfg, trace, traceInputComms)) {
+      if (pairedExportTrace != null && clauseStripsCommunity(peerCfg, exportCv, excludedComm)) {
+        continue;
+      }
+      SymbolicConstraint notCommAssume =
+          new SymbolicConstraint(
+              ObservationPoint.bestRoute(
+                  consumer.vrf, peer, PrefixTarget.of(prefix), RouteField.COMMUNITIES),
+              ConstraintOp.NOT_CONTAINS,
+              ConstraintValue.ofCommunity(excludedComm));
+      if (eval.evaluate(notCommAssume)) {
+        consumer.assumptions.add(notCommAssume);
+        MutableContract peerContract = getOrCreate(builders, peer, consumer.vrf);
+        peerContract.guarantees.add(notCommAssume);
+        enqueueClosure(
+            worklist,
+            visitedClosure,
+            peer,
+            consumer.vrf,
+            prefix,
+            RouteField.COMMUNITIES,
+            isProtected);
       }
     }
   }
@@ -876,26 +1264,41 @@ public final class ContractSynthesizer {
             item.isProtected);
       }
 
-      // Propagate guaranteed community membership upstream whenever the upstream provider also
-      // carries that community (stops cleanly at the device that originally tagged the community).
+      // Propagate guaranteed community membership (CONTAINS) and exclusion (NOT_CONTAINS) upstream
+      // whenever the upstream provider is a BGP route satisfying that constraint and the edge does
+      // not strip/overwrite the community.
       if (item.field == RouteField.COMMUNITIES) {
         List<SymbolicConstraint> commGuarantees = new java.util.ArrayList<>();
         for (SymbolicConstraint g : mc.guarantees) {
           if (g.getLhs().getStage() == ObservationStage.BEST_ROUTE
               && g.getLhs().getField() == RouteField.COMMUNITIES
-              && g.getOp() == ConstraintOp.CONTAINS
+              && (g.getOp() == ConstraintOp.CONTAINS || g.getOp() == ConstraintOp.NOT_CONTAINS)
               && g.getLhs().getTarget().contains(item.prefix)
               && g.getRhs().getCommunityValue() != null) {
             commGuarantees.add(g);
           }
         }
+        ClauseTrace upExpTrace =
+            inspector.getExportTrace(item.vrf, upstream, item.device, item.prefix);
+        ClauseTrace devImpTrace =
+            inspector.getImportTrace(item.vrf, item.device, upstream, item.prefix);
+        ClauseView upExpCv = resolveClauseView(snap, upstream, upExpTrace);
+        ClauseView devImpCv = resolveClauseView(snap, item.device, devImpTrace);
+        Configuration upCfg = snap.getConfigurations().get(upstream);
+        Configuration devCfg = snap.getConfigurations().get(item.device);
         for (SymbolicConstraint g : commGuarantees) {
+          StandardCommunity commVal = g.getRhs().getCommunityValue();
+          if (g.getOp() == ConstraintOp.NOT_CONTAINS
+              && (clauseStripsCommunity(upCfg, upExpCv, commVal)
+                  || clauseStripsCommunity(devCfg, devImpCv, commVal))) {
+            continue;
+          }
           SymbolicConstraint upComm =
               new SymbolicConstraint(
                   ObservationPoint.bestRoute(
                       item.vrf, upstream, PrefixTarget.of(item.prefix), RouteField.COMMUNITIES),
-                  ConstraintOp.CONTAINS,
-                  ConstraintValue.ofCommunity(g.getRhs().getCommunityValue()));
+                  g.getOp(),
+                  ConstraintValue.ofCommunity(commVal));
           if (eval.evaluate(upComm)) {
             mc.assumptions.add(upComm);
             MutableContract upContract = getOrCreate(builders, upstream, item.vrf);
@@ -945,29 +1348,32 @@ public final class ContractSynthesizer {
                   item.isProtected);
             }
           }
+        } else if (additiveTransfer && selfVal != null) {
+          // Symbolic BGP/IGP root whose upstream is a non-BGP originator (e.g., CONNECTED):
+          // keep this root parameter free symbolically; tighten only if compositional discharge
+          // later finds genuinely independent roots that need boundary separation.
+          AbstractRoute upBest = eval.findOverallBestRoute(upstream, item.vrf, item.prefix);
+          if (upBest != null) {
+            SymbolicConstraint upProto =
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(
+                        item.vrf, upstream, PrefixTarget.of(item.prefix), RouteField.PROTOCOL),
+                    ConstraintOp.EQ,
+                    ConstraintValue.ofProtocol(upBest.getProtocol()));
+            if (eval.evaluate(upProto)) {
+              mc.assumptions.add(upProto);
+              MutableContract upContract = getOrCreate(builders, upstream, item.vrf);
+              recordPrefixPolarity(upContract, item.prefix, item.isProtected);
+              upContract.guarantees.add(upProto);
+            }
+          }
         } else if (selfVal != null) {
+          // Genuine protocol reset or constant policy overwrite (e.g., eBGP LP=100, set metric):
+          // emit the concrete value guarantee at this overwrite boundary.
           SymbolicConstraint exact =
               new SymbolicConstraint(selfPt, ConstraintOp.EQ, ConstraintValue.ofLong(selfVal));
           if (eval.evaluate(exact)) {
             mc.guarantees.add(exact);
-          }
-          // When upstream is a non-BGP originator (e.g., CONNECTED), also tie to its protocol.
-          if (upVal == null) {
-            AbstractRoute upBest = eval.findOverallBestRoute(upstream, item.vrf, item.prefix);
-            if (upBest != null) {
-              SymbolicConstraint upProto =
-                  new SymbolicConstraint(
-                      ObservationPoint.bestRoute(
-                          item.vrf, upstream, PrefixTarget.of(item.prefix), RouteField.PROTOCOL),
-                      ConstraintOp.EQ,
-                      ConstraintValue.ofProtocol(upBest.getProtocol()));
-              if (eval.evaluate(upProto)) {
-                mc.assumptions.add(upProto);
-                MutableContract upContract = getOrCreate(builders, upstream, item.vrf);
-                recordPrefixPolarity(upContract, item.prefix, item.isProtected);
-                upContract.guarantees.add(upProto);
-              }
-            }
           }
         }
       }
@@ -1155,8 +1561,9 @@ public final class ContractSynthesizer {
   }
 
   /**
-   * Verifies every assumption, guarantee, and compositional neighbor provider link against {@code
-   * eval}.
+   * Verifies every assumption and guarantee against {@code eval}, AND proves full compositional
+   * logical entailment ({@code AND_{u in Pred(R)} G_u => A_R}) via {@link
+   * #verifyCompositionalDischarge(Map)}.
    */
   public static List<String> verifyContracts(
       @Nonnull Map<String, DeviceContract> contracts, @Nonnull ConstraintEvaluator eval) {
@@ -1166,52 +1573,6 @@ public final class ContractSynthesizer {
         if (!eval.evaluate(a)) {
           errors.add("Unwitnessed assumption on " + c.getContractKey() + ": " + a.canonicalKey());
         }
-        // Compositional coverage check: referenced neighbor must provide matching guarantee.
-        String lhsDev = a.getLhs().getDevice();
-        if (!lhsDev.equals(c.getDevice()) || !a.getLhs().getVrf().equals(c.getVrf())) {
-          String nbrKey = DeviceContract.contractKey(lhsDev, a.getLhs().getVrf());
-          DeviceContract nbr = contracts.get(nbrKey);
-          if (nbr == null || nbr.getGuarantees().isEmpty()) {
-            errors.add(
-                "Missing compositional provider contract " + nbrKey + " for " + a.canonicalKey());
-          } else if (a.getRhs().getKind() != ConstraintValue.Kind.RELATIVE_REF) {
-            if (!nbr.getGuarantees().contains(a)) {
-              errors.add(
-                  "Provider " + nbrKey + " does not explicitly guarantee " + a.canonicalKey());
-            }
-          } else if (!providerCoversNumericPoint(nbr, a.getLhs())) {
-            errors.add(
-                "Provider "
-                    + nbrKey
-                    + " does not guarantee numeric field "
-                    + a.getLhs().getField()
-                    + " for "
-                    + a.canonicalKey());
-          }
-        }
-        if (a.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF) {
-          ObservationPoint ref = a.getRhs().getRefPoint();
-          if (ref != null
-              && (!ref.getDevice().equals(c.getDevice()) || !ref.getVrf().equals(c.getVrf()))) {
-            String refKey = DeviceContract.contractKey(ref.getDevice(), ref.getVrf());
-            DeviceContract nbr = contracts.get(refKey);
-            if (nbr == null || nbr.getGuarantees().isEmpty()) {
-              errors.add(
-                  "Missing compositional ref-provider contract "
-                      + refKey
-                      + " for "
-                      + a.canonicalKey());
-            } else if (!providerCoversNumericPoint(nbr, ref)) {
-              errors.add(
-                  "Ref-provider "
-                      + refKey
-                      + " does not guarantee numeric field "
-                      + ref.getField()
-                      + " for "
-                      + a.canonicalKey());
-            }
-          }
-        }
       }
       for (SymbolicConstraint g : c.getGuarantees()) {
         if (!eval.evaluate(g)) {
@@ -1219,7 +1580,683 @@ public final class ContractSynthesizer {
         }
       }
     }
+    errors.addAll(verifyCompositionalDischarge(contracts));
     return errors;
+  }
+
+  /**
+   * Pure-Java snapshot-independent compositional discharge prover verifying that upstream
+   * guarantees logically entail every downstream assumption ({@code AND_{u in Pred*(R)} G_u =>
+   * A_R}) across unary, community, and parameterized {@code RELATIVE_REF} constraints.
+   *
+   * <p>Implements a complete integer Difference Logic (QF_IDL) decision procedure via shortest-path
+   * closure ({@code v - u <= w}) over upstream guarantees, uniformly proving:
+   *
+   * <ul>
+   *   <li>Shared-ancestor symbolic affine equalities ({@code G_r1: r1 = r2 + 1 => A_r3: r2 = r1 -
+   *       1}) for all symbolic {@code k} without constant pinning;
+   *   <li>Arbitrary inequality transfer chains ({@code r1 <= r2 + 2 /\ r2 <= r0 + 1 => r1 <= r0 +
+   *       3});
+   *   <li>Multi-point bidirectional bound tightening on shared symbolic parameters;
+   *   <li>Independent-root interval separation through the zero anchor; and
+   *   <li>Contradictory upstream guarantee detection via negative cycles.
+   * </ul>
+   */
+  @Nonnull
+  public static List<String> verifyCompositionalDischarge(
+      @Nonnull Map<String, DeviceContract> contracts) {
+    List<String> errors = new java.util.ArrayList<>();
+    DifferenceGraph globalDiff = buildDifferenceGraph(contracts, Collections.emptySet());
+    if (globalDiff.hasNegativeCycle) {
+      errors.add("Inconsistent numeric guarantees detected (negative difference cycle)");
+      return errors;
+    }
+
+    Map<String, Set<String>> reverseDeps = buildReverseContractDeps(contracts);
+    for (DeviceContract c : contracts.values()) {
+      if (c.getAssumptions().isEmpty()) {
+        continue;
+      }
+      // Derive difference bounds strictly from non-descendant contracts (excluding c and any
+      // contract transitively depending on c) so circular self-justification is impossible.
+      Set<String> excluded = collectSelfAndDescendants(c.getContractKey(), reverseDeps);
+      DifferenceGraph diff = buildDifferenceGraph(contracts, excluded);
+      if (diff.hasNegativeCycle) {
+        errors.add(
+            "Inconsistent upstream numeric guarantees (negative difference cycle) for "
+                + c.getContractKey());
+        continue;
+      }
+      for (SymbolicConstraint a : c.getAssumptions()) {
+        ObservationPoint lhs = a.getLhs();
+        String lhsDev = lhs.getDevice();
+        if (a.getRhs().getKind() != ConstraintValue.Kind.RELATIVE_REF) {
+          if (!lhsDev.equals(c.getDevice()) || !lhs.getVrf().equals(c.getVrf())) {
+            String nbrKey = DeviceContract.contractKey(lhsDev, lhs.getVrf());
+            DeviceContract nbr = contracts.get(nbrKey);
+            if (nbr == null || nbr.getGuarantees().isEmpty()) {
+              errors.add(
+                  "Missing compositional provider contract " + nbrKey + " for " + a.canonicalKey());
+            } else if (!guaranteesEntailUnary(nbr, a, diff)) {
+              errors.add(
+                  "Provider "
+                      + nbrKey
+                      + " guarantees do not logically entail "
+                      + a.canonicalKey());
+            }
+          }
+          continue;
+        }
+
+        // RELATIVE_REF assumption: lhs op ref + offset.
+        ObservationPoint ref = a.getRhs().getRefPoint();
+        DeviceContract lhsNbr = null;
+        if (!lhsDev.equals(c.getDevice()) || !lhs.getVrf().equals(c.getVrf())) {
+          String nbrKey = DeviceContract.contractKey(lhsDev, lhs.getVrf());
+          lhsNbr = contracts.get(nbrKey);
+          if (lhsNbr == null || lhsNbr.getGuarantees().isEmpty()) {
+            errors.add(
+                "Missing compositional provider contract " + nbrKey + " for " + a.canonicalKey());
+            continue;
+          }
+        }
+        DeviceContract refNbr = null;
+        if (ref != null
+            && (!ref.getDevice().equals(c.getDevice()) || !ref.getVrf().equals(c.getVrf()))) {
+          String refKey = DeviceContract.contractKey(ref.getDevice(), ref.getVrf());
+          refNbr = contracts.get(refKey);
+          if (refNbr == null || refNbr.getGuarantees().isEmpty()) {
+            errors.add(
+                "Missing compositional ref-provider contract "
+                    + refKey
+                    + " for "
+                    + a.canonicalKey());
+            continue;
+          }
+        }
+        if (ref == null) {
+          continue;
+        }
+
+        if (diffGraphEntailsRelativeRef(lhs, a.getOp(), ref, a.getRhs(), diff)) {
+          continue;
+        }
+
+        if (lhsNbr != null && !providerCoversNumericPoint(lhsNbr, lhs)) {
+          errors.add(
+              "Provider "
+                  + lhsNbr.getContractKey()
+                  + " does not guarantee numeric field "
+                  + lhs.getField()
+                  + " for "
+                  + a.canonicalKey());
+          continue;
+        }
+        if (refNbr != null && !providerCoversNumericPoint(refNbr, ref)) {
+          errors.add(
+              "Ref-provider "
+                  + refNbr.getContractKey()
+                  + " does not guarantee numeric field "
+                  + ref.getField()
+                  + " for "
+                  + a.canonicalKey());
+          continue;
+        }
+        errors.add(
+            "Upstream guarantees do not logically entail relative assumption on "
+                + c.getContractKey()
+                + ": "
+                + a.canonicalKey());
+      }
+    }
+    return errors;
+  }
+
+  private static void tightenUnresolvedPathARoots(
+      Map<String, MutableContract> builders, ConstraintEvaluator eval) {
+    Map<String, DeviceContract> interim = new TreeMap<>();
+    for (Map.Entry<String, MutableContract> e : builders.entrySet()) {
+      interim.put(e.getKey(), e.getValue().build());
+    }
+    if (verifyCompositionalDischarge(interim).isEmpty()) {
+      return;
+    }
+
+    // Build parent transfer lookup from emitted EQ RELATIVE_REF guarantees so we tighten only
+    // symbolic roots (keeping transit devices' symbolic transfer equations intact).
+    Map<String, ObservationPoint> transferParent = new LinkedHashMap<>();
+    for (MutableContract mc : builders.values()) {
+      for (SymbolicConstraint g : mc.guarantees) {
+        if (g.getOp() == ConstraintOp.EQ
+            && g.getLhs().getStage() == ObservationStage.BEST_ROUTE
+            && isNumericRouteField(g.getLhs().getField())
+            && g.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF
+            && g.getRhs().getRefPoint() != null) {
+          ObservationPoint ref = g.getRhs().getRefPoint();
+          for (Prefix m : g.getLhs().getTarget().getMembers()) {
+            Prefix refP = ref.getTarget().contains(m) ? m : ref.getTarget().getRepresentative();
+            String key =
+                numericPointKey(
+                    g.getLhs().getDevice(), g.getLhs().getVrf(), m, g.getLhs().getField());
+            transferParent.putIfAbsent(
+                key,
+                ObservationPoint.bestRoute(
+                    ref.getVrf(), ref.getDevice(), PrefixTarget.of(refP), ref.getField()));
+          }
+        }
+      }
+    }
+
+    for (MutableContract mc : new java.util.ArrayList<>(builders.values())) {
+      for (SymbolicConstraint a : new java.util.ArrayList<>(mc.assumptions)) {
+        ObservationPoint lhs = a.getLhs();
+        if (lhs.getStage() != ObservationStage.BEST_ROUTE || !isNumericRouteField(lhs.getField())) {
+          continue;
+        }
+        if (a.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF
+            && a.getRhs().getRefPoint() != null) {
+          ObservationPoint ref = a.getRhs().getRefPoint();
+          ConstraintOp op1;
+          ConstraintOp op2;
+          switch (a.getOp()) {
+            case EQ:
+              op1 = ConstraintOp.EQ;
+              op2 = ConstraintOp.EQ;
+              break;
+            case LT:
+            case LE:
+              op1 = ConstraintOp.LE;
+              op2 = ConstraintOp.GE;
+              break;
+            case GT:
+            case GE:
+              op1 = ConstraintOp.GE;
+              op2 = ConstraintOp.LE;
+              break;
+            default:
+              continue;
+          }
+          for (Prefix m : lhs.getTarget().getMembers()) {
+            Prefix refP = ref.getTarget().contains(m) ? m : ref.getTarget().getRepresentative();
+            ObservationPoint r1 =
+                resolvePathARoot(
+                    ObservationPoint.bestRoute(
+                        lhs.getVrf(), lhs.getDevice(), PrefixTarget.of(m), lhs.getField()),
+                    m,
+                    transferParent);
+            ObservationPoint r2 =
+                resolvePathARoot(
+                    ObservationPoint.bestRoute(
+                        ref.getVrf(), ref.getDevice(), PrefixTarget.of(refP), ref.getField()),
+                    refP,
+                    transferParent);
+            String k1 =
+                numericPointKey(
+                    r1.getDevice(), r1.getVrf(), r1.getTarget().getRepresentative(), r1.getField());
+            String k2 =
+                numericPointKey(
+                    r2.getDevice(), r2.getVrf(), r2.getTarget().getRepresentative(), r2.getField());
+            if (k1.equals(k2)) {
+              continue;
+            }
+            Prefix p1 = r1.getTarget().getRepresentative();
+            Prefix p2 = r2.getTarget().getRepresentative();
+            Long v1 = eval.readNumericField(r1, p1);
+            Long v2 = eval.readNumericField(r2, p2);
+            if (v1 == null || v2 == null) {
+              continue;
+            }
+            MutableContract m1 = getOrCreate(builders, r1.getDevice(), r1.getVrf());
+            SymbolicConstraint g1 = new SymbolicConstraint(r1, op1, ConstraintValue.ofLong(v1));
+            if (eval.evaluate(g1)) {
+              m1.guarantees.add(g1);
+            }
+            MutableContract m2 = getOrCreate(builders, r2.getDevice(), r2.getVrf());
+            SymbolicConstraint g2 = new SymbolicConstraint(r2, op2, ConstraintValue.ofLong(v2));
+            if (eval.evaluate(g2)) {
+              m2.guarantees.add(g2);
+            }
+          }
+        } else if (a.getRhs().getKind() == ConstraintValue.Kind.LONG) {
+          for (Prefix m : lhs.getTarget().getMembers()) {
+            ObservationPoint r1 =
+                resolvePathARoot(
+                    ObservationPoint.bestRoute(
+                        lhs.getVrf(), lhs.getDevice(), PrefixTarget.of(m), lhs.getField()),
+                    m,
+                    transferParent);
+            Prefix p1 = r1.getTarget().getRepresentative();
+            Long v1 = eval.readNumericField(r1, p1);
+            if (v1 == null) {
+              continue;
+            }
+            MutableContract m1 = getOrCreate(builders, r1.getDevice(), r1.getVrf());
+            SymbolicConstraint g1 =
+                new SymbolicConstraint(r1, ConstraintOp.EQ, ConstraintValue.ofLong(v1));
+            if (eval.evaluate(g1)) {
+              m1.guarantees.add(g1);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private static ObservationPoint resolvePathARoot(
+      ObservationPoint start, Prefix startPrefix, Map<String, ObservationPoint> transferParent) {
+    ObservationPoint cur = start;
+    Prefix curPrefix = startPrefix;
+    Set<String> seen = new HashSet<>();
+    String curKey = numericPointKey(cur.getDevice(), cur.getVrf(), curPrefix, cur.getField());
+    seen.add(curKey);
+    while (transferParent.containsKey(curKey)) {
+      ObservationPoint next = transferParent.get(curKey);
+      Prefix nextPrefix = next.getTarget().getRepresentative();
+      String nextKey =
+          numericPointKey(next.getDevice(), next.getVrf(), nextPrefix, next.getField());
+      if (!seen.add(nextKey)) {
+        break;
+      }
+      cur = next;
+      curPrefix = nextPrefix;
+      curKey = nextKey;
+    }
+    return cur;
+  }
+
+  /**
+   * Complete integer Difference Logic (QF_IDL) shortest-path graph.
+   *
+   * <p>Every directed edge {@code u -> v} with weight {@code w} encodes {@code v - u <= w}. Node
+   * index {@code 0} is the constant zero anchor {@code __ZERO__}, so unary bounds {@code x <= c}
+   * and {@code x >= c} are encoded as {@code 0 -> x (c)} and {@code x -> 0 (-c)}.
+   */
+  private static final class DifferenceGraph {
+    static final String ZERO_NODE = "__ZERO__";
+
+    final Map<String, Integer> nodeIndex = new LinkedHashMap<>();
+    final Set<String> explicitlyConstrained = new HashSet<>();
+    final List<Object[]> rawEdges = new java.util.ArrayList<>();
+    @Nullable BigInteger[][] dist;
+    boolean hasNegativeCycle;
+
+    DifferenceGraph() {
+      nodeIndex.put(ZERO_NODE, 0);
+    }
+
+    int indexOf(String key) {
+      return nodeIndex.computeIfAbsent(key, k -> nodeIndex.size());
+    }
+
+    void addUpperDiff(String from, String to, BigInteger weight) {
+      int u = indexOf(from);
+      int v = indexOf(to);
+      rawEdges.add(new Object[] {u, v, weight});
+    }
+
+    void addUnary(String key, ConstraintOp op, BigInteger val) {
+      explicitlyConstrained.add(key);
+      switch (op) {
+        case EQ:
+          addUpperDiff(ZERO_NODE, key, val);
+          addUpperDiff(key, ZERO_NODE, val.negate());
+          break;
+        case LE:
+          addUpperDiff(ZERO_NODE, key, val);
+          break;
+        case LT:
+          addUpperDiff(ZERO_NODE, key, val.subtract(BigInteger.ONE));
+          break;
+        case GE:
+          addUpperDiff(key, ZERO_NODE, val.negate());
+          break;
+        case GT:
+          addUpperDiff(key, ZERO_NODE, val.add(BigInteger.ONE).negate());
+          break;
+        default:
+          break;
+      }
+    }
+
+    void addRelative(String lhsKey, ConstraintOp op, String refKey, BigInteger delta) {
+      explicitlyConstrained.add(lhsKey);
+      switch (op) {
+        case EQ:
+          addUpperDiff(refKey, lhsKey, delta);
+          addUpperDiff(lhsKey, refKey, delta.negate());
+          break;
+        case LE:
+          addUpperDiff(refKey, lhsKey, delta);
+          break;
+        case LT:
+          addUpperDiff(refKey, lhsKey, delta.subtract(BigInteger.ONE));
+          break;
+        case GE:
+          addUpperDiff(lhsKey, refKey, delta.negate());
+          break;
+        case GT:
+          addUpperDiff(lhsKey, refKey, delta.add(BigInteger.ONE).negate());
+          break;
+        default:
+          break;
+      }
+    }
+
+    void close() {
+      int n = nodeIndex.size();
+      BigInteger[][] d = new BigInteger[n][n];
+      for (int i = 0; i < n; i++) {
+        d[i][i] = BigInteger.ZERO;
+      }
+      for (Object[] e : rawEdges) {
+        int u = (Integer) e[0];
+        int v = (Integer) e[1];
+        BigInteger w = (BigInteger) e[2];
+        if (d[u][v] == null || w.compareTo(d[u][v]) < 0) {
+          d[u][v] = w;
+        }
+      }
+      for (int k = 0; k < n; k++) {
+        for (int i = 0; i < n; i++) {
+          BigInteger dik = d[i][k];
+          if (dik == null) {
+            continue;
+          }
+          for (int j = 0; j < n; j++) {
+            BigInteger dkj = d[k][j];
+            if (dkj == null) {
+              continue;
+            }
+            BigInteger cand = dik.add(dkj);
+            if (d[i][j] == null || cand.compareTo(d[i][j]) < 0) {
+              d[i][j] = cand;
+            }
+          }
+        }
+      }
+      boolean neg = false;
+      for (int i = 0; i < n; i++) {
+        if (d[i][i] != null && d[i][i].signum() < 0) {
+          neg = true;
+        }
+      }
+      this.dist = d;
+      this.hasNegativeCycle = neg;
+    }
+
+    boolean entailsUnary(String key, ConstraintOp op, BigInteger target) {
+      if (hasNegativeCycle || dist == null || !explicitlyConstrained.contains(key)) {
+        return false;
+      }
+      Integer idx = nodeIndex.get(key);
+      if (idx == null) {
+        return false;
+      }
+      BigInteger hi = dist[0][idx];
+      BigInteger negLo = dist[idx][0];
+      switch (op) {
+        case LE:
+          return hi != null && hi.compareTo(target) <= 0;
+        case LT:
+          return hi != null && hi.compareTo(target) < 0;
+        case GE:
+          return negLo != null && negLo.compareTo(target.negate()) <= 0;
+        case GT:
+          return negLo != null && negLo.compareTo(target.negate()) < 0;
+        case EQ:
+          return hi != null
+              && negLo != null
+              && hi.compareTo(target) <= 0
+              && negLo.compareTo(target.negate()) <= 0;
+        case NE:
+          return (hi != null && hi.compareTo(target) < 0)
+              || (negLo != null && negLo.compareTo(target.negate()) < 0);
+        default:
+          return false;
+      }
+    }
+
+    boolean entailsRelative(String lhsKey, ConstraintOp op, String refKey, BigInteger delta) {
+      if (hasNegativeCycle || dist == null) {
+        return false;
+      }
+      Integer i1 = nodeIndex.get(lhsKey);
+      Integer i2 = nodeIndex.get(refKey);
+      if (i1 == null || i2 == null) {
+        return false;
+      }
+      if (i1.equals(i2)) {
+        return explicitlyConstrained.contains(lhsKey)
+            && compareSign(BigInteger.ZERO.subtract(delta).signum(), op);
+      }
+      // maxLhsMinusRef = tightest upper bound on (lhs - ref);
+      // maxRefMinusLhs = tightest upper bound on (ref - lhs).
+      BigInteger maxLhsMinusRef = dist[i2][i1];
+      BigInteger maxRefMinusLhs = dist[i1][i2];
+      switch (op) {
+        case LE:
+          return maxLhsMinusRef != null && maxLhsMinusRef.compareTo(delta) <= 0;
+        case LT:
+          return maxLhsMinusRef != null && maxLhsMinusRef.compareTo(delta) < 0;
+        case GE:
+          return maxRefMinusLhs != null && maxRefMinusLhs.compareTo(delta.negate()) <= 0;
+        case GT:
+          return maxRefMinusLhs != null && maxRefMinusLhs.compareTo(delta.negate()) < 0;
+        case EQ:
+          return maxLhsMinusRef != null
+              && maxRefMinusLhs != null
+              && maxLhsMinusRef.compareTo(delta) <= 0
+              && maxRefMinusLhs.compareTo(delta.negate()) <= 0;
+        case NE:
+          return (maxLhsMinusRef != null && maxLhsMinusRef.compareTo(delta) < 0)
+              || (maxRefMinusLhs != null && maxRefMinusLhs.compareTo(delta.negate()) < 0);
+        default:
+          return false;
+      }
+    }
+  }
+
+  private static String numericPointKey(String dev, String vrf, Prefix p, RouteField field) {
+    return dev + "|" + vrf + "|" + p + "|" + field.name();
+  }
+
+  private static boolean isNumericRouteField(RouteField field) {
+    switch (field) {
+      case LOCAL_PREF:
+      case AS_PATH_LEN:
+      case MED:
+      case METRIC:
+      case ADMIN_DISTANCE:
+      case TAG:
+      case NEXT_HOP_COUNT:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private static Map<String, Set<String>> buildReverseContractDeps(
+      Map<String, DeviceContract> contracts) {
+    Map<String, Set<String>> rev = new LinkedHashMap<>();
+    for (DeviceContract c : contracts.values()) {
+      String cKey = c.getContractKey();
+      for (SymbolicConstraint a : c.getAssumptions()) {
+        ObservationPoint lhs = a.getLhs();
+        if (!lhs.getDevice().equals(c.getDevice()) || !lhs.getVrf().equals(c.getVrf())) {
+          String uKey = DeviceContract.contractKey(lhs.getDevice(), lhs.getVrf());
+          rev.computeIfAbsent(uKey, k -> new HashSet<>()).add(cKey);
+        }
+        if (a.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF
+            && a.getRhs().getRefPoint() != null) {
+          ObservationPoint ref = a.getRhs().getRefPoint();
+          if (!ref.getDevice().equals(c.getDevice()) || !ref.getVrf().equals(c.getVrf())) {
+            String uKey = DeviceContract.contractKey(ref.getDevice(), ref.getVrf());
+            rev.computeIfAbsent(uKey, k -> new HashSet<>()).add(cKey);
+          }
+        }
+      }
+    }
+    return rev;
+  }
+
+  private static Set<String> collectSelfAndDescendants(
+      String startKey, Map<String, Set<String>> reverseDeps) {
+    Set<String> excluded = new HashSet<>();
+    Deque<String> queue = new ArrayDeque<>();
+    excluded.add(startKey);
+    queue.add(startKey);
+    while (!queue.isEmpty()) {
+      String cur = queue.poll();
+      for (String dep : reverseDeps.getOrDefault(cur, Collections.emptySet())) {
+        if (excluded.add(dep)) {
+          queue.add(dep);
+        }
+      }
+    }
+    return excluded;
+  }
+
+  private static DifferenceGraph buildDifferenceGraph(
+      Map<String, DeviceContract> contracts, Set<String> excludedContractKeys) {
+    DifferenceGraph graph = new DifferenceGraph();
+    for (DeviceContract c : contracts.values()) {
+      if (excludedContractKeys.contains(c.getContractKey())) {
+        continue;
+      }
+      for (SymbolicConstraint g : c.getGuarantees()) {
+        ObservationPoint lhs = g.getLhs();
+        if (lhs.getStage() != ObservationStage.BEST_ROUTE
+            || !isNumericRouteField(lhs.getField())) {
+          continue;
+        }
+        ConstraintValue rhs = g.getRhs();
+        if (rhs.getKind() == ConstraintValue.Kind.LONG && rhs.getLongValue() != null) {
+          BigInteger val = BigInteger.valueOf(rhs.getLongValue());
+          for (Prefix m : lhs.getTarget().getMembers()) {
+            String key = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
+            graph.addUnary(key, g.getOp(), val);
+          }
+        } else if (rhs.getKind() == ConstraintValue.Kind.RELATIVE_REF
+            && rhs.getRefPoint() != null) {
+          ObservationPoint ref = rhs.getRefPoint();
+          BigInteger delta = BigInteger.valueOf(rhs.getOffset());
+          for (Prefix m : lhs.getTarget().getMembers()) {
+            Prefix refPrefix =
+                ref.getTarget().contains(m) ? m : ref.getTarget().getRepresentative();
+            String lhsKey = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
+            String refKey =
+                numericPointKey(ref.getDevice(), ref.getVrf(), refPrefix, ref.getField());
+            graph.addRelative(lhsKey, g.getOp(), refKey, delta);
+          }
+        }
+      }
+    }
+    graph.close();
+    return graph;
+  }
+
+  private static boolean guaranteesEntailUnary(
+      DeviceContract nbr, SymbolicConstraint a, DifferenceGraph diff) {
+    if (nbr.getGuarantees().contains(a)) {
+      return true;
+    }
+    ObservationPoint lhs = a.getLhs();
+    if (lhs.getStage() == ObservationStage.BEST_ROUTE
+        && isNumericRouteField(lhs.getField())
+        && a.getRhs().getKind() == ConstraintValue.Kind.LONG
+        && a.getRhs().getLongValue() != null) {
+      BigInteger target = BigInteger.valueOf(a.getRhs().getLongValue());
+      for (Prefix m : lhs.getTarget().getMembers()) {
+        String key = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
+        if (!diff.entailsUnary(key, a.getOp(), target)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (lhs.getStage() == ObservationStage.BEST_ROUTE
+        && lhs.getField() == RouteField.COMMUNITIES) {
+      return guaranteesEntailCommunityConstraint(nbr, a);
+    }
+    return false;
+  }
+
+  private static boolean diffGraphEntailsRelativeRef(
+      ObservationPoint lhs,
+      ConstraintOp op,
+      ObservationPoint ref,
+      ConstraintValue rhsVal,
+      DifferenceGraph diff) {
+    BigInteger delta = BigInteger.valueOf(rhsVal.getOffset());
+    for (Prefix m : lhs.getTarget().getMembers()) {
+      Prefix refPrefix = ref.getTarget().contains(m) ? m : ref.getTarget().getRepresentative();
+      String k1 = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
+      String k2 = numericPointKey(ref.getDevice(), ref.getVrf(), refPrefix, ref.getField());
+      if (!diff.entailsRelative(k1, op, k2, delta)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean compareSign(int signum, ConstraintOp op) {
+    switch (op) {
+      case EQ:
+        return signum == 0;
+      case LT:
+        return signum < 0;
+      case LE:
+        return signum <= 0;
+      case GT:
+        return signum > 0;
+      case GE:
+        return signum >= 0;
+      case NE:
+        return signum != 0;
+      default:
+        return false;
+    }
+  }
+
+  private static boolean guaranteesEntailCommunityConstraint(
+      DeviceContract nbr, SymbolicConstraint a) {
+    ObservationPoint lhs = a.getLhs();
+    for (Prefix m : lhs.getTarget().getMembers()) {
+      boolean entailed = false;
+      for (SymbolicConstraint g : nbr.getGuarantees()) {
+        if (g.getLhs().getStage() != ObservationStage.BEST_ROUTE
+            || g.getLhs().getField() != RouteField.COMMUNITIES
+            || !g.getLhs().getDevice().equals(lhs.getDevice())
+            || !g.getLhs().getVrf().equals(lhs.getVrf())
+            || !g.getLhs().getTarget().contains(m)) {
+          continue;
+        }
+        if (a.getOp() == ConstraintOp.CONTAINS && a.getRhs().getCommunityValue() != null) {
+          StandardCommunity want = a.getRhs().getCommunityValue();
+          if ((g.getOp() == ConstraintOp.CONTAINS && want.equals(g.getRhs().getCommunityValue()))
+              || ((g.getOp() == ConstraintOp.CONTAINS_ALL || g.getOp() == ConstraintOp.EQ)
+                  && g.getRhs().getCommunitySet().contains(want))) {
+            entailed = true;
+            break;
+          }
+        } else if (a.getOp() == ConstraintOp.NOT_CONTAINS
+            && a.getRhs().getCommunityValue() != null) {
+          StandardCommunity forbid = a.getRhs().getCommunityValue();
+          if ((g.getOp() == ConstraintOp.NOT_CONTAINS
+                  && forbid.equals(g.getRhs().getCommunityValue()))
+              || (g.getOp() == ConstraintOp.DISJOINT_FROM
+                  && g.getRhs().getCommunitySet().contains(forbid))
+              || (g.getOp() == ConstraintOp.EQ && !g.getRhs().getCommunitySet().contains(forbid))) {
+            entailed = true;
+            break;
+          }
+        }
+      }
+      if (!entailed) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static boolean providerCoversNumericPoint(DeviceContract nbr, ObservationPoint pt) {
@@ -1438,15 +2475,6 @@ public final class ContractSynthesizer {
    * prefix} through {@code consumerDevice} in the converged snapshot (making {@code u} strictly
    * downstream of {@code consumerDevice}, which would introduce a circular Assume-Guarantee edge).
    */
-  private static boolean hasAssumptionForPrefix(MutableContract mc, Prefix prefix) {
-    for (SymbolicConstraint a : mc.assumptions) {
-      if (a.getLhs().getTarget().contains(prefix)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private static boolean referencesDownstreamPeer(
       SymbolicConstraint assumption, String consumerDevice, SimulationSnapshot snap) {
     ObservationPoint lhs = assumption.getLhs();

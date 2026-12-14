@@ -409,7 +409,7 @@ public final class ConstraintEvaluator {
   }
 
   @Nullable
-  Long readNumericField(ObservationPoint pt, Prefix prefix) {
+  public Long readNumericField(ObservationPoint pt, Prefix prefix) {
     if (pt.getStage() == ObservationStage.BEST_ROUTE) {
       AbstractRoute best = findOverallBestRoute(pt.getDevice(), pt.getVrf(), prefix);
       if (best == null) {

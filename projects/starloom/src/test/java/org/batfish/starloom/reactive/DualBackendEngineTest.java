@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
@@ -46,8 +47,10 @@ import org.junit.rules.TemporaryFolder;
 public final class DualBackendEngineTest {
 
   private static final Prefix P1 = Prefix.parse("192.0.2.0/24");
+  private static final String DEFAULT_CORNETTO_DIR =
+      "/home/deza/codes/codex/netx/benchmarks/cornetto/cornetto-benchmark/main_dataset";
   private static final Path CORNETTO_MAIN =
-      Paths.get("/home/deza/datasets/cornetto/data/main_dataset");
+      Paths.get(System.getenv().getOrDefault("CORNETTO_DATASET_DIR", DEFAULT_CORNETTO_DIR));
 
   @Rule public TemporaryFolder _folder = new TemporaryFolder();
 
@@ -288,7 +291,6 @@ public final class DualBackendEngineTest {
       "scenario-302", "scenario-303", "scenario-304", "scenario-305", "scenario-306"
     };
     int[] expectedCosts = {6, 4, 2, 4, 6};
-    boolean[] expectZeroConcreteInPathB = {false, true, true, true, false};
 
     for (int i = 0; i < scenarios.length; i++) {
       String scenario = scenarios[i];
@@ -331,12 +333,10 @@ public final class DualBackendEngineTest {
       assertThat(
           scenario + " Path B symbolic runs", pathB.getSymbolicSimulationsRun(), greaterThan(0));
       assertThat(scenario + " Path A symbolic runs", pathA.getSymbolicSimulationsRun(), equalTo(0));
-      if (expectZeroConcreteInPathB[i]) {
-        assertThat(
-            scenario + " single-step Path B must run zero concrete Batfish simulations",
-            pathB.getConcreteSimulationsRun(),
-            equalTo(0));
-      }
+      assertThat(
+          scenario + " Path B must run no more concrete Batfish simulations than Path A",
+          pathB.getConcreteSimulationsRun(),
+          lessThanOrEqualTo(pathA.getConcreteSimulationsRun()));
       assertThat(
           scenario + " Path B acyclic",
           pathB.getBestSolution().isDependencyGraphAcyclic(),

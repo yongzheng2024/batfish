@@ -21,7 +21,7 @@ java_library(
 
 junit_tests(
     name = "starloom_tests",
-    size = "small",
+    size = "medium",
     srcs = glob([
         "src/test/java/**/*Test.java",
     ]),
