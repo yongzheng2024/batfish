@@ -498,6 +498,7 @@ public final class StarLoomEngine {
     final String bundleKey;
     final ImmutableList<DerivationStep> steps;
     @Nullable final ExpansionState rootExpansion;
+    final boolean pendingExpansion;
 
     SearchNode(
         List<StarLoomEdit> edits,
@@ -505,18 +506,21 @@ public final class StarLoomEngine {
         int depth,
         String bundleKey,
         List<DerivationStep> steps,
-        @Nullable ExpansionState rootExpansion) {
+        @Nullable ExpansionState rootExpansion,
+        boolean pendingExpansion) {
       this.edits = ImmutableList.copyOf(edits);
       this.cost = cost;
       this.depth = depth;
       this.bundleKey = bundleKey;
       this.steps = ImmutableList.copyOf(steps);
       this.rootExpansion = rootExpansion;
+      this.pendingExpansion = pendingExpansion;
     }
   }
 
   private static final Comparator<SearchNode> NODE_ORDER =
       Comparator.comparingInt((SearchNode n) -> n.cost)
+          .thenComparingInt(n -> n.pendingExpansion ? 1 : 0)
           .thenComparingInt(n -> n.edits.size())
           .thenComparingInt(n -> n.depth)
           .thenComparing(n -> n.bundleKey);
@@ -616,7 +620,13 @@ public final class StarLoomEngine {
     expansionCache.put(rootKey, rootExpansion);
     pq.add(
         new SearchNode(
-            Collections.emptyList(), 0, 0, rootKey, Collections.emptyList(), rootExpansion));
+            Collections.emptyList(),
+            0,
+            0,
+            rootKey,
+            Collections.emptyList(),
+            rootExpansion,
+            false));
 
     List<RepairSolution> solutions = new ArrayList<>();
     Integer bestCost = null;
@@ -655,82 +665,101 @@ public final class StarLoomEngine {
       }
 
       EvaluationOutcome outcome = null;
-      if (node.rootExpansion == null) {
-        outcome = evaluationCache.get(node.bundleKey);
-        if (outcome == null) {
-          if (simulationsRun >= config.getMaxSimulations()) {
-            minTruncatedCost = minNullable(minTruncatedCost, node.cost);
-            terminationReason = TerminationReason.MAX_SIMULATIONS_REACHED;
+      if (!node.pendingExpansion) {
+        if (node.rootExpansion == null) {
+          outcome = evaluationCache.get(node.bundleKey);
+          if (outcome == null) {
+            if (simulationsRun >= config.getMaxSimulations()) {
+              minTruncatedCost = minNullable(minTruncatedCost, node.cost);
+              terminationReason = TerminationReason.MAX_SIMULATIONS_REACHED;
+              break;
+            }
+            outcome =
+                backend.evaluate(
+                    baseSnapshot,
+                    baseInspector,
+                    intents,
+                    baseLoc.getViolatedIntents(),
+                    node.edits,
+                    node.steps,
+                    config.getIntentEvaluator());
+            if (outcome.isInfeasibleEdit()) {
+              // Skip infeasible edit combination without consuming a simulation budget.
+              continue;
+            }
+            if (outcome.ranAnySimulation()) {
+              simulationsRun++;
+            }
+            if (outcome.ranSymbolicSimulation()) {
+              symbolicSimulationsRun++;
+            }
+            if (outcome.ranConcreteSimulation()) {
+              concreteSimulationsRun++;
+            }
+            evaluationCache.put(node.bundleKey, outcome);
+          }
+        }
+        statesExplored++;
+
+        // Check full specification satisfaction on the backend's evaluation outcome.
+        if (outcome != null && outcome.isSatisfied()) {
+          solvedKeys.add(node.bundleKey);
+          solutions.add(
+              new RepairSolution(
+                  node.edits,
+                  node.cost,
+                  node.bundleKey,
+                  outcome.getConcreteSnapshot(),
+                  mode,
+                  outcome.getSymbolicResult(),
+                  outcome.getContracts(),
+                  node.steps,
+                  outcome.isContractsWitnessed(),
+                  outcome.getContractWitnessErrors(),
+                  outcome.getSharedObjectSliceOverlaps(),
+                  outcome.isDependencyGraphAcyclic()));
+          if (bestCost == null || node.cost < bestCost) {
+            bestCost = node.cost;
+          }
+          if (config.getSearchMode() == SearchMode.FIRST_OPTIMAL) {
+            terminationReason = TerminationReason.FIRST_OPTIMAL_FOUND;
             break;
           }
-          outcome =
-              backend.evaluate(
-                  baseSnapshot,
-                  baseInspector,
-                  intents,
-                  baseLoc.getViolatedIntents(),
+          if (solutions.size() >= config.getMaxSolutions()) {
+            if (!pq.isEmpty()) {
+              minTruncatedCost = minNullable(minTruncatedCost, pq.peek().cost);
+            }
+            terminationReason = TerminationReason.MAX_SOLUTIONS_REACHED;
+            break;
+          }
+          // Do not expand an already-satisfied state into higher-cost supersets.
+          continue;
+        }
+
+        // Non-early-pruning expansion: even if node did not reduce violation count yet, schedule
+        // expansion (within depth/cost budget) so multi-fault joint repairs compose cleanly.
+        if (node.depth >= config.getMaxDepth()) {
+          // Depth truncation could hide a zero-cost or low-cost deeper extension from this node.
+          minTruncatedCost = minNullable(minTruncatedCost, node.cost);
+          continue;
+        }
+        if (node.rootExpansion == null) {
+          // Lazy expansion: defer backend.prepareExpansion() until all cheaper/equal-cost
+          // candidate evaluations finish, avoiding wasted concrete simulations when a same-cost
+          // sibling already solves the problem.
+          pq.add(
+              new SearchNode(
                   node.edits,
+                  node.cost,
+                  node.depth,
+                  node.bundleKey,
                   node.steps,
-                  config.getIntentEvaluator());
-          if (outcome.isInfeasibleEdit()) {
-            // Skip infeasible edit combination without consuming a simulation budget.
-            continue;
-          }
-          if (outcome.ranAnySimulation()) {
-            simulationsRun++;
-          }
-          if (outcome.ranSymbolicSimulation()) {
-            symbolicSimulationsRun++;
-          }
-          if (outcome.ranConcreteSimulation()) {
-            concreteSimulationsRun++;
-          }
-          evaluationCache.put(node.bundleKey, outcome);
+                  null,
+                  true));
+          continue;
         }
-      }
-      statesExplored++;
-
-      // Check full specification satisfaction on the backend's evaluation outcome.
-      if (outcome != null && outcome.isSatisfied()) {
-        solvedKeys.add(node.bundleKey);
-        solutions.add(
-            new RepairSolution(
-                node.edits,
-                node.cost,
-                node.bundleKey,
-                outcome.getConcreteSnapshot(),
-                mode,
-                outcome.getSymbolicResult(),
-                outcome.getContracts(),
-                node.steps,
-                outcome.isContractsWitnessed(),
-                outcome.getContractWitnessErrors(),
-                outcome.getSharedObjectSliceOverlaps(),
-                outcome.isDependencyGraphAcyclic()));
-        if (bestCost == null || node.cost < bestCost) {
-          bestCost = node.cost;
-        }
-        if (config.getSearchMode() == SearchMode.FIRST_OPTIMAL) {
-          terminationReason = TerminationReason.FIRST_OPTIMAL_FOUND;
-          break;
-        }
-        if (solutions.size() >= config.getMaxSolutions()) {
-          if (!pq.isEmpty()) {
-            minTruncatedCost = minNullable(minTruncatedCost, pq.peek().cost);
-          }
-          terminationReason = TerminationReason.MAX_SOLUTIONS_REACHED;
-          break;
-        }
-        // Do not expand an already-satisfied state into higher-cost supersets.
-        continue;
-      }
-
-      // Non-early-pruning expansion: even if node did not reduce violation count yet, expand it
-      // (within depth/cost budget) so multi-fault joint repairs compose cleanly.
-      if (node.depth >= config.getMaxDepth()) {
-        // Depth truncation could hide a zero-cost or low-cost deeper extension from this node.
-        minTruncatedCost = minNullable(minTruncatedCost, node.cost);
-        continue;
+      } else {
+        outcome = evaluationCache.get(node.bundleKey);
       }
 
       ExpansionState expState = node.rootExpansion;
@@ -972,7 +1001,7 @@ public final class StarLoomEngine {
     List<DerivationStep> nextSteps = new ArrayList<>(parent.steps.size() + 1);
     nextSteps.addAll(parent.steps);
     nextSteps.add(new DerivationStep(nextDepth, trigger.getDevice(), trigger.getVrf(), opt));
-    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null));
+    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null, false));
     return null;
   }
 
@@ -1029,7 +1058,7 @@ public final class StarLoomEngine {
           new DerivationStep(
               nextDepth, pair.trigger.getDevice(), pair.trigger.getVrf(), pair.option));
     }
-    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null));
+    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null, false));
     return null;
   }
 

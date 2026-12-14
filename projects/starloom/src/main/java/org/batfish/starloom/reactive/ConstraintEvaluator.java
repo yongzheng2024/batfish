@@ -308,7 +308,7 @@ public final class ConstraintEvaluator {
   }
 
   @Nullable
-  AbstractRoute findOverallBestRoute(String device, String vrf, Prefix prefix) {
+  public AbstractRoute findOverallBestRoute(String device, String vrf, Prefix prefix) {
     SortedMap<String, GenericRib<AnnotatedRoute<AbstractRoute>>> vrfRibs =
         _snapshot.getDataPlane().getRibs().get(device);
     if (vrfRibs == null) {
