@@ -196,6 +196,13 @@ public final class Step3cEdgeCaseAuditTest {
         BatfishConfigEditor.applyEdits(snap.getConfigurations(), snap.getLayer3Topology(), edits));
   }
 
+  private static SimulationSnapshot witness(SimulationSnapshot base, RepairSolution sol)
+      throws IOException {
+    return sol.getRepairedSnapshot() != null
+        ? sol.getRepairedSnapshot()
+        : replay(base, sol.getNormalizedEdits());
+  }
+
   private static Contributor alternatives() {
     return (query, goal, p, ctx, messenger, out) -> {
       for (int admin = 1; admin <= 3; admin++) {
@@ -222,7 +229,7 @@ public final class Step3cEdgeCaseAuditTest {
         int admin = Integer.parseInt(sol.getNormalizedEdits().get(0).getParams().get("admin"));
         assertEquals(
             admin,
-            new ConstraintEvaluator(sol.getRepairedSnapshot())
+            new ConstraintEvaluator(witness(snap, sol))
                 .findOverallBestRoute("r1", DEFAULT, T)
                 .getAdministrativeCost());
         assertTrue(
@@ -933,7 +940,7 @@ public final class Step3cEdgeCaseAuditTest {
       StarLoomResult result = solve(snap, EngineConfig.builder().setMaxCost(2), want);
       assertEquals(2, result.getBestCost());
       assertTrue(
-          new ConstraintEvaluator(result.getBestSolution().getRepairedSnapshot())
+          new ConstraintEvaluator(witness(snap, result.getBestSolution()))
               .evaluateIntent(want));
     }
   }
@@ -965,7 +972,7 @@ public final class Step3cEdgeCaseAuditTest {
     StarLoomResult alone = solve(snap, EngineConfig.builder().setMaxCost(2), reach);
     assertEquals(2, alone.getBestCost());
     assertTrue(
-        new ConstraintEvaluator(alone.getBestSolution().getRepairedSnapshot())
+        new ConstraintEvaluator(witness(snap, alone.getBestSolution()))
             .evaluateIntent(isolated));
     assertEquals(
         "r3 has no adjacency to the repaired pair",
@@ -1079,7 +1086,7 @@ public final class Step3cEdgeCaseAuditTest {
                         .anyMatch(e -> e.getKind() == Kind.FLIP_ACL_LINE))
             .findFirst()
             .get();
-    assertTrue(new ConstraintEvaluator(modified.getRepairedSnapshot()).evaluateIntent(keep));
+    assertTrue(new ConstraintEvaluator(witness(snap, modified)).evaluateIntent(keep));
     assertTrue(
         "Q uses the same outbound ACL as P",
         modified.getContracts().get("r1|default").getProtectedPrefixes().contains(Q));
@@ -1294,7 +1301,7 @@ public final class Step3cEdgeCaseAuditTest {
     assertEquals(8, result.getBestCost());
     assertTrue(result.getBestSolution().getDerivationSteps().size() <= 3);
     assertTrue(
-        new ConstraintEvaluator(result.getBestSolution().getRepairedSnapshot())
+        new ConstraintEvaluator(witness(snap, result.getBestSolution()))
             .evaluateIntent(reach));
   }
 
@@ -1485,7 +1492,7 @@ public final class Step3cEdgeCaseAuditTest {
     StarLoomResult result = solve(snap, EngineConfig.builder(), reach, waypoint);
     assertTrue(result.isSolved());
     for (RepairSolution solution : result.getSolutions()) {
-      ConstraintEvaluator verified = new ConstraintEvaluator(solution.getRepairedSnapshot());
+      ConstraintEvaluator verified = new ConstraintEvaluator(witness(snap, solution));
       assertTrue(verified.evaluateIntent(reach));
       assertTrue(verified.evaluateIntent(waypoint));
     }
@@ -1622,7 +1629,7 @@ public final class Step3cEdgeCaseAuditTest {
       }
       assertEquals(ImmutableSet.of(owner), modified);
       assertTrue(
-          new ConstraintEvaluator(solution.getRepairedSnapshot())
+          new ConstraintEvaluator(witness(snap, solution))
               .evaluate(community("r1", DEFAULT, P, "2:99")));
     }
     assertEquals(ImmutableSet.of("r1", "r2"), owners);

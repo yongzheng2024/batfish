@@ -805,6 +805,22 @@ public final class SymbolicRepairPlan {
       Collection<NetworkIntent> violatedIntents,
       Collection<Option> options,
       Collection<DerivationStep> derivationSteps) {
+    return fromReactivePlan(
+        baseSnapshot, baseInspector, violatedIntents, options, derivationSteps, null);
+  }
+
+  /**
+   * Builds a {@link SymbolicRepairPlan} from distributed reactive {@link Option}s / {@link
+   * DerivationStep}s and an optional deduplicated {@code normalizedEdits} bundle.
+   */
+  @Nonnull
+  public static SymbolicRepairPlan fromReactivePlan(
+      SimulationSnapshot baseSnapshot,
+      PolicySliceInspector baseInspector,
+      Collection<NetworkIntent> violatedIntents,
+      Collection<Option> options,
+      Collection<DerivationStep> derivationSteps,
+      @Nullable Collection<StarLoomEdit> normalizedEdits) {
     requireNonNull(baseSnapshot, "baseSnapshot");
     requireNonNull(baseInspector, "baseInspector");
     Builder b = builder();
@@ -815,9 +831,13 @@ public final class SymbolicRepairPlan {
     Map<String, List<SymbolicConstraint>> attrByNode = new LinkedHashMap<>();
 
     // 1. Seed target prefixes and selection directives from violated intents.
+    Set<Prefix> inferredPrefixes = new TreeSet<>();
+    String inferredVrf = Configuration.DEFAULT_VRF_NAME;
     for (NetworkIntent intent : violatedIntents) {
+      inferredVrf = intent.getVrf();
       for (Prefix p : intent.getTarget().getMembers()) {
         b.addTargetPrefix(p);
+        inferredPrefixes.add(p);
         String nk = nodeKey(intent.getDevice(), intent.getVrf(), p);
         for (SymbolicConstraint g : intent.getGoalConstraints()) {
           ingestConstraintDirective(
@@ -840,8 +860,10 @@ public final class SymbolicRepairPlan {
         b.addLocalizedTarget(w);
       }
       for (SymbolicConstraint c : opt.getObserved()) {
+        inferredVrf = c.getLhs().getVrf();
         for (Prefix p : c.getLhs().getTarget().getMembers()) {
           b.addTargetPrefix(p);
+          inferredPrefixes.add(p);
           String nk = nodeKey(c.getLhs().getDevice(), c.getLhs().getVrf(), p);
           ingestConstraintDirective(
               nk, c, modeByNode, preferredByNode, forbiddenByNode, protoByNode, attrByNode);
@@ -850,9 +872,15 @@ public final class SymbolicRepairPlan {
       for (SymbolicConstraint a : opt.getAssume()) {
         for (Prefix p : a.getLhs().getTarget().getMembers()) {
           b.addTargetPrefix(p);
+          inferredPrefixes.add(p);
         }
       }
-      ingestOptionEdits(opt, b);
+      if (normalizedEdits == null) {
+        ingestOptionEdits(opt, b);
+      }
+    }
+    if (normalizedEdits != null) {
+      ingestEdits(normalizedEdits, inferredPrefixes, inferredVrf, b);
     }
 
     // 4. Materialize merged per-node selection directives.
@@ -941,10 +969,14 @@ public final class SymbolicRepairPlan {
         optVrf = a.getLhs().getVrf();
       }
     }
+    ingestEdits(opt.getEdits(), optPrefixes, optVrf, b);
+  }
 
+  private static void ingestEdits(
+      Collection<StarLoomEdit> edits, Set<Prefix> optPrefixes, String optVrf, Builder b) {
     // Track newly created route-maps and peer policy attachments.
     Set<String> createdRouteMaps = new TreeSet<>();
-    for (StarLoomEdit edit : opt.getEdits()) {
+    for (StarLoomEdit edit : edits) {
       b.addLocalizedTarget(editToTargetId(edit));
       String vrf = edit.getParams().getOrDefault("vrf", optVrf);
       switch (edit.getKind()) {
@@ -983,9 +1015,13 @@ public final class SymbolicRepairPlan {
               String nhPeer = edit.getParams().get("nextHopDevice");
               String nhIpStr = edit.getParams().get("nextHopIp");
               Ip nhIp = nhIpStr == null || nhIpStr.isEmpty() ? null : Ip.parse(nhIpStr);
+              String adminStr = edit.getParams().get("admin");
+              if (adminStr == null || adminStr.trim().isEmpty()) {
+                adminStr = edit.getParams().get("adminDistance");
+              }
               long ad =
-                  edit.getParams().containsKey("adminDistance")
-                      ? Long.parseLong(edit.getParams().get("adminDistance"))
+                  adminStr != null && !adminStr.trim().isEmpty()
+                      ? Long.parseLong(adminStr.trim())
                       : 1L;
               b.addSymbolicOrigination(
                   new SymbolicOrigination(
@@ -1045,6 +1081,19 @@ public final class SymbolicRepairPlan {
                       ? "export"
                       : "import";
               b.putAttachedPeerPolicy(vrf, edit.getDevice(), peer, normDir, rm);
+            }
+            break;
+          }
+        case DETACH_PEER_POLICY:
+          {
+            String peer = edit.getParams().get("peerDevice");
+            String dir = edit.getParams().get("direction");
+            if (peer != null && dir != null) {
+              String normDir =
+                  "out".equalsIgnoreCase(dir) || "export".equalsIgnoreCase(dir)
+                      ? "export"
+                      : "import";
+              b.putAttachedPeerPolicy(vrf, edit.getDevice(), peer, normDir, "");
             }
             break;
           }
@@ -1152,7 +1201,7 @@ public final class SymbolicRepairPlan {
     }
 
     // Translate policy edits into exact clause-level overlays (both existing and synthetic RMs).
-    for (StarLoomEdit edit : opt.getEdits()) {
+    for (StarLoomEdit edit : edits) {
       String rmKey =
           PolicySliceInspector.configKey(edit.getDevice(), "route_map", edit.getTargetObject());
       switch (edit.getKind()) {

@@ -19,9 +19,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Prefix;
-import org.batfish.starloom.edit.BatfishConfigEditor;
 import org.batfish.starloom.model.DeviceContract;
 import org.batfish.starloom.model.NetworkIntent;
 import org.batfish.starloom.model.PrefixTarget;
@@ -36,12 +34,15 @@ import org.batfish.starloom.model.SymbolicConstraint;
 import org.batfish.starloom.reactive.ContractSynthesizer.DerivationStep;
 import org.batfish.starloom.reactive.ContractSynthesizer.SynthesisResult;
 import org.batfish.starloom.reactive.ReactiveMessenger.MergeResult;
+import org.batfish.starloom.reactive.SimulationBackend.EvaluationOutcome;
+import org.batfish.starloom.reactive.SimulationBackend.ExpansionState;
+import org.batfish.starloom.reactive.SimulationBackend.SimulationMode;
 import org.batfish.starloom.reactive.TriggerLocalizer.DeviceTrigger;
 import org.batfish.starloom.reactive.TriggerLocalizer.IntentEvaluator;
 import org.batfish.starloom.reactive.TriggerLocalizer.LocalizationResult;
-import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.PolicySliceInspector;
+import org.batfish.starloom.sym.SelectiveSymbolicSimulator.SymbolicSimulationResult;
 
 /**
  * Pure-Java StarLoom Stage 2 &lt;-&gt; Stage 3 closed-loop repair and symbolic Assume-Guarantee
@@ -49,8 +50,10 @@ import org.batfish.starloom.sim.PolicySliceInspector;
  *
  * <p>Uses lazy best-first (Dijkstra) search over normalized net configuration diffs {@code Δ} from
  * baseline {@code C0}, enforcing monotonic edit costs via OCC conflict checking, non-early-pruning
- * multi-fault composition, full in-memory Batfish IBDP verification on pop, and backward
- * compositional closure of per-device symbolic {@link DeviceContract}s ({@code A_R => G_R}).
+ * multi-fault composition, pluggable {@link SimulationBackend} evaluation (defaulting to Path B
+ * {@link SimulationMode#SELECTIVE_SYMBOLIC}, with Path A {@link SimulationMode#CONCRETE} and hybrid
+ * {@link SimulationMode#SYMBOLIC_THEN_CONCRETE} also supported), and per-device symbolic {@link
+ * DeviceContract} synthesis ({@code A_R => G_R}).
  */
 public final class StarLoomEngine {
 
@@ -75,9 +78,11 @@ public final class StarLoomEngine {
     SEARCH_SPACE_EXHAUSTED
   }
 
-  /** Immutable configuration controlling search budgets, optimality mode, and plugins. */
+  /** Immutable configuration controlling search budgets, optimality mode, backend, and plugins. */
   public static final class EngineConfig {
     @Nonnull private final SearchMode _searchMode;
+    @Nonnull private final SimulationMode _simulationMode;
+    @Nullable private final SimulationBackend _customBackend;
     private final int _costSlack;
     private final int _maxCost;
     private final int _maxSimulations;
@@ -91,6 +96,8 @@ public final class StarLoomEngine {
 
     private EngineConfig(Builder b) {
       _searchMode = b._searchMode;
+      _simulationMode = b._simulationMode;
+      _customBackend = b._customBackend;
       _costSlack = b._costSlack;
       _maxCost = b._maxCost;
       _maxSimulations = b._maxSimulations;
@@ -116,6 +123,16 @@ public final class StarLoomEngine {
     @Nonnull
     public SearchMode getSearchMode() {
       return _searchMode;
+    }
+
+    @Nonnull
+    public SimulationMode getSimulationMode() {
+      return _simulationMode;
+    }
+
+    @Nonnull
+    public SimulationBackend resolveBackend() {
+      return _customBackend != null ? _customBackend : SimulationBackend.forMode(_simulationMode);
     }
 
     public int getCostSlack() {
@@ -163,6 +180,8 @@ public final class StarLoomEngine {
     /** Fluent builder for {@link EngineConfig}. */
     public static final class Builder {
       private SearchMode _searchMode = SearchMode.ALL_OPTIMAL;
+      private SimulationMode _simulationMode = SimulationMode.SELECTIVE_SYMBOLIC;
+      @Nullable private SimulationBackend _customBackend;
       private int _costSlack = 0;
       private int _maxCost = 20;
       private int _maxSimulations = 120;
@@ -177,6 +196,18 @@ public final class StarLoomEngine {
 
       public Builder setSearchMode(@Nonnull SearchMode searchMode) {
         _searchMode = requireNonNull(searchMode, "searchMode");
+        return this;
+      }
+
+      public Builder setSimulationMode(@Nonnull SimulationMode simulationMode) {
+        _simulationMode = requireNonNull(simulationMode, "simulationMode");
+        _customBackend = null;
+        return this;
+      }
+
+      public Builder setSimulationBackend(@Nonnull SimulationBackend simulationBackend) {
+        _customBackend = requireNonNull(simulationBackend, "simulationBackend");
+        _simulationMode = simulationBackend.getMode();
         return this;
       }
 
@@ -246,37 +277,46 @@ public final class StarLoomEngine {
     }
   }
 
-  /** One Batfish-verified repair solution together with its symbolic {@link DeviceContract}s. */
+  /** One verified repair solution together with its symbolic {@link DeviceContract}s. */
   public static final class RepairSolution {
     @Nonnull private final ImmutableList<StarLoomEdit> _normalizedEdits;
     private final int _totalCost;
     @Nonnull private final String _bundleKey;
-    @Nonnull private final SimulationSnapshot _repairedSnapshot;
+    @Nullable private final SimulationSnapshot _repairedSnapshot;
+    @Nonnull private final SimulationMode _simulationMode;
+    @Nullable private final SymbolicSimulationResult _symbolicResult;
     @Nonnull private final ImmutableSortedMap<String, DeviceContract> _contracts;
     @Nonnull private final ImmutableList<DerivationStep> _derivationSteps;
     private final boolean _contractsWitnessed;
     @Nonnull private final ImmutableList<String> _contractWitnessErrors;
     @Nonnull private final ImmutableSortedMap<String, SortedSet<String>> _sharedObjectSliceOverlaps;
+    private final boolean _dependencyGraphAcyclic;
 
     RepairSolution(
         List<StarLoomEdit> normalizedEdits,
         int totalCost,
         String bundleKey,
-        SimulationSnapshot repairedSnapshot,
+        @Nullable SimulationSnapshot repairedSnapshot,
+        SimulationMode simulationMode,
+        @Nullable SymbolicSimulationResult symbolicResult,
         Map<String, DeviceContract> contracts,
         List<DerivationStep> derivationSteps,
         boolean contractsWitnessed,
         List<String> contractWitnessErrors,
-        Map<String, SortedSet<String>> sharedObjectSliceOverlaps) {
+        Map<String, SortedSet<String>> sharedObjectSliceOverlaps,
+        boolean dependencyGraphAcyclic) {
       _normalizedEdits = ImmutableList.copyOf(normalizedEdits);
       _totalCost = totalCost;
       _bundleKey = bundleKey;
       _repairedSnapshot = repairedSnapshot;
+      _simulationMode = requireNonNull(simulationMode, "simulationMode");
+      _symbolicResult = symbolicResult;
       _contracts = ImmutableSortedMap.copyOf(contracts);
       _derivationSteps = ImmutableList.copyOf(derivationSteps);
       _contractsWitnessed = contractsWitnessed;
       _contractWitnessErrors = ImmutableList.copyOf(contractWitnessErrors);
       _sharedObjectSliceOverlaps = ImmutableSortedMap.copyOf(sharedObjectSliceOverlaps);
+      _dependencyGraphAcyclic = dependencyGraphAcyclic;
     }
 
     @Nonnull
@@ -293,9 +333,28 @@ public final class StarLoomEngine {
       return _bundleKey;
     }
 
-    @Nonnull
+    /**
+     * Concrete Batfish witness snapshot for this solution, or {@code null} when solved purely in
+     * {@link SimulationMode#SELECTIVE_SYMBOLIC} mode without concrete materialization.
+     */
+    @Nullable
     public SimulationSnapshot getRepairedSnapshot() {
       return _repairedSnapshot;
+    }
+
+    @Nonnull
+    public SimulationMode getSimulationMode() {
+      return _simulationMode;
+    }
+
+    /**
+     * Full selective symbolic simulation result when produced by {@link
+     * SimulationMode#SELECTIVE_SYMBOLIC} or {@link SimulationMode#SYMBOLIC_THEN_CONCRETE}, or
+     * {@code null} in {@link SimulationMode#CONCRETE} mode.
+     */
+    @Nullable
+    public SymbolicSimulationResult getSymbolicResult() {
+      return _symbolicResult;
     }
 
     /** Per-{@code (device|vrf)} symbolic Assume-Guarantee interfaces ({@code A_R => G_R}). */
@@ -327,6 +386,10 @@ public final class StarLoomEngine {
     public SortedMap<String, SortedSet<String>> getSharedObjectSliceOverlaps() {
       return _sharedObjectSliceOverlaps;
     }
+
+    public boolean isDependencyGraphAcyclic() {
+      return _dependencyGraphAcyclic;
+    }
   }
 
   /** Complete search outcome returned by {@link StarLoomEngine}. */
@@ -334,7 +397,10 @@ public final class StarLoomEngine {
     @Nonnull private final ImmutableList<RepairSolution> _solutions;
     private final boolean _provenOptimalInSearchSpace;
     @Nonnull private final TerminationReason _terminationReason;
+    @Nonnull private final SimulationMode _simulationMode;
     private final int _simulationsRun;
+    private final int _symbolicSimulationsRun;
+    private final int _concreteSimulationsRun;
     private final int _statesExplored;
     @Nonnull private final ImmutableList<NetworkIntent> _initiallyViolatedIntents;
     @Nonnull private final ImmutableList<NetworkIntent> _initiallyIntactIntents;
@@ -343,14 +409,20 @@ public final class StarLoomEngine {
         List<RepairSolution> solutions,
         boolean provenOptimalInSearchSpace,
         TerminationReason terminationReason,
+        SimulationMode simulationMode,
         int simulationsRun,
+        int symbolicSimulationsRun,
+        int concreteSimulationsRun,
         int statesExplored,
         List<NetworkIntent> initiallyViolatedIntents,
         List<NetworkIntent> initiallyIntactIntents) {
       _solutions = ImmutableList.copyOf(solutions);
       _provenOptimalInSearchSpace = provenOptimalInSearchSpace;
       _terminationReason = terminationReason;
+      _simulationMode = requireNonNull(simulationMode, "simulationMode");
       _simulationsRun = simulationsRun;
+      _symbolicSimulationsRun = symbolicSimulationsRun;
+      _concreteSimulationsRun = concreteSimulationsRun;
       _statesExplored = statesExplored;
       _initiallyViolatedIntents = ImmutableList.copyOf(initiallyViolatedIntents);
       _initiallyIntactIntents = ImmutableList.copyOf(initiallyIntactIntents);
@@ -387,8 +459,21 @@ public final class StarLoomEngine {
       return _terminationReason;
     }
 
+    @Nonnull
+    public SimulationMode getSimulationMode() {
+      return _simulationMode;
+    }
+
     public int getSimulationsRun() {
       return _simulationsRun;
+    }
+
+    public int getSymbolicSimulationsRun() {
+      return _symbolicSimulationsRun;
+    }
+
+    public int getConcreteSimulationsRun() {
+      return _concreteSimulationsRun;
     }
 
     public int getStatesExplored() {
@@ -412,9 +497,7 @@ public final class StarLoomEngine {
     final int depth;
     final String bundleKey;
     final ImmutableList<DerivationStep> steps;
-    @Nullable final SimulationSnapshot preSimulatedSnapshot;
-    @Nullable final PolicySliceInspector preSimulatedInspector;
-    @Nullable final LocalizationResult preSimulatedLocalization;
+    @Nullable final ExpansionState rootExpansion;
 
     SearchNode(
         List<StarLoomEdit> edits,
@@ -422,17 +505,13 @@ public final class StarLoomEngine {
         int depth,
         String bundleKey,
         List<DerivationStep> steps,
-        @Nullable SimulationSnapshot preSimulatedSnapshot,
-        @Nullable PolicySliceInspector preSimulatedInspector,
-        @Nullable LocalizationResult preSimulatedLocalization) {
+        @Nullable ExpansionState rootExpansion) {
       this.edits = ImmutableList.copyOf(edits);
       this.cost = cost;
       this.depth = depth;
       this.bundleKey = bundleKey;
       this.steps = ImmutableList.copyOf(steps);
-      this.preSimulatedSnapshot = preSimulatedSnapshot;
-      this.preSimulatedInspector = preSimulatedInspector;
-      this.preSimulatedLocalization = preSimulatedLocalization;
+      this.rootExpansion = rootExpansion;
     }
   }
 
@@ -483,6 +562,8 @@ public final class StarLoomEngine {
     requireNonNull(intents, "intents");
     requireNonNull(config, "config");
 
+    SimulationBackend backend = config.resolveBackend();
+    SimulationMode mode = backend.getMode();
     PolicySliceInspector baseInspector = new PolicySliceInspector(baseSnapshot);
     LocalizationResult baseLoc =
         TriggerLocalizer.localizeIntents(
@@ -503,15 +584,21 @@ public final class StarLoomEngine {
               0,
               StarLoomEdit.bundleKey(Collections.emptyList()),
               baseSnapshot,
+              mode,
+              null,
               emptySyn.getContracts(),
               Collections.emptyList(),
               emptySyn.isAllWitnessed(),
               emptySyn.getWitnessErrors(),
-              emptySyn.getSharedObjectSliceOverlaps());
+              emptySyn.getSharedObjectSliceOverlaps(),
+              true);
       return new StarLoomResult(
           ImmutableList.of(noop),
           true,
           TerminationReason.ALREADY_SATISFIED,
+          mode,
+          0,
+          0,
           0,
           1,
           baseLoc.getViolatedIntents(),
@@ -520,26 +607,23 @@ public final class StarLoomEngine {
 
     PriorityQueue<SearchNode> pq = new PriorityQueue<>(NODE_ORDER);
     Map<String, Integer> bestDepthByKey = new LinkedHashMap<>();
-    Map<String, CachedSimulation> simulatedCache = new LinkedHashMap<>();
+    Map<String, EvaluationOutcome> evaluationCache = new LinkedHashMap<>();
+    Map<String, ExpansionState> expansionCache = new LinkedHashMap<>();
     Set<String> solvedKeys = new HashSet<>();
     String rootKey = StarLoomEdit.bundleKey(Collections.emptyList());
+    ExpansionState rootExpansion = new ExpansionState(baseSnapshot, baseInspector, baseLoc, false);
     bestDepthByKey.put(rootKey, 0);
-    simulatedCache.put(rootKey, new CachedSimulation(baseSnapshot, baseInspector, baseLoc));
+    expansionCache.put(rootKey, rootExpansion);
     pq.add(
         new SearchNode(
-            Collections.emptyList(),
-            0,
-            0,
-            rootKey,
-            Collections.emptyList(),
-            baseSnapshot,
-            baseInspector,
-            baseLoc));
+            Collections.emptyList(), 0, 0, rootKey, Collections.emptyList(), rootExpansion));
 
     List<RepairSolution> solutions = new ArrayList<>();
     Integer bestCost = null;
     Integer minTruncatedCost = null;
     int simulationsRun = 0;
+    int symbolicSimulationsRun = 0;
+    int concreteSimulationsRun = 0;
     int statesExplored = 0;
     TerminationReason terminationReason = TerminationReason.SEARCH_SPACE_EXHAUSTED;
 
@@ -570,59 +654,59 @@ public final class StarLoomEngine {
         continue;
       }
 
-      SimulationSnapshot snap = node.preSimulatedSnapshot;
-      PolicySliceInspector inspector = node.preSimulatedInspector;
-      LocalizationResult loc = node.preSimulatedLocalization;
-
-      if (snap == null) {
-        CachedSimulation cached = simulatedCache.get(node.bundleKey);
-        if (cached != null) {
-          snap = cached.snapshot;
-          inspector = cached.inspector;
-          loc = cached.localization;
-        } else {
+      EvaluationOutcome outcome = null;
+      if (node.rootExpansion == null) {
+        outcome = evaluationCache.get(node.bundleKey);
+        if (outcome == null) {
           if (simulationsRun >= config.getMaxSimulations()) {
             minTruncatedCost = minNullable(minTruncatedCost, node.cost);
             terminationReason = TerminationReason.MAX_SIMULATIONS_REACHED;
             break;
           }
-          SortedMap<String, Configuration> mutated;
-          try {
-            mutated =
-                BatfishConfigEditor.applyEdits(
-                    baseSnapshot.getConfigurations(), baseSnapshot.getLayer3Topology(), node.edits);
-          } catch (IllegalArgumentException | IllegalStateException e) {
-            // Skip infeasible edit combination without failing the search.
+          outcome =
+              backend.evaluate(
+                  baseSnapshot,
+                  baseInspector,
+                  intents,
+                  baseLoc.getViolatedIntents(),
+                  node.edits,
+                  node.steps,
+                  config.getIntentEvaluator());
+          if (outcome.isInfeasibleEdit()) {
+            // Skip infeasible edit combination without consuming a simulation budget.
             continue;
           }
-          snap = BatfishSimulationAdapter.simulateFromConfigurations(mutated);
-          simulationsRun++;
-          inspector = new PolicySliceInspector(snap);
-          loc =
-              TriggerLocalizer.localizeIntents(
-                  snap, inspector, intents, config.getIntentEvaluator());
-          simulatedCache.put(node.bundleKey, new CachedSimulation(snap, inspector, loc));
+          if (outcome.ranAnySimulation()) {
+            simulationsRun++;
+          }
+          if (outcome.ranSymbolicSimulation()) {
+            symbolicSimulationsRun++;
+          }
+          if (outcome.ranConcreteSimulation()) {
+            concreteSimulationsRun++;
+          }
+          evaluationCache.put(node.bundleKey, outcome);
         }
       }
       statesExplored++;
 
-      // Check full specification satisfaction on the verified IBDP snapshot.
-      if (loc.isAllSatisfied()) {
+      // Check full specification satisfaction on the backend's evaluation outcome.
+      if (outcome != null && outcome.isSatisfied()) {
         solvedKeys.add(node.bundleKey);
-        SynthesisResult syn =
-            ContractSynthesizer.synthesize(
-                snap, inspector, intents, baseLoc.getViolatedIntents(), node.edits, node.steps);
         solutions.add(
             new RepairSolution(
                 node.edits,
                 node.cost,
                 node.bundleKey,
-                snap,
-                syn.getContracts(),
+                outcome.getConcreteSnapshot(),
+                mode,
+                outcome.getSymbolicResult(),
+                outcome.getContracts(),
                 node.steps,
-                syn.isAllWitnessed(),
-                syn.getWitnessErrors(),
-                syn.getSharedObjectSliceOverlaps()));
+                outcome.isContractsWitnessed(),
+                outcome.getContractWitnessErrors(),
+                outcome.getSharedObjectSliceOverlaps(),
+                outcome.isDependencyGraphAcyclic()));
         if (bestCost == null || node.cost < bestCost) {
           bestCost = node.cost;
         }
@@ -649,7 +733,31 @@ public final class StarLoomEngine {
         continue;
       }
 
-      ReactiveContext ctx = new ReactiveContext(snap, inspector, loc.getIntactIntents());
+      ExpansionState expState = node.rootExpansion;
+      if (expState == null) {
+        expState = expansionCache.get(node.bundleKey);
+        if (expState == null && outcome != null) {
+          expState =
+              backend.prepareExpansion(
+                  baseSnapshot, intents, node.edits, outcome, config.getIntentEvaluator());
+          if (expState == null) {
+            continue;
+          }
+          if (expState.ranConcreteSimulation()) {
+            concreteSimulationsRun++;
+          }
+          expansionCache.put(node.bundleKey, expState);
+        }
+      }
+      if (expState == null) {
+        continue;
+      }
+
+      ReactiveContext ctx =
+          new ReactiveContext(
+              expState.getSnapshot(),
+              expState.getInspector(),
+              expState.getLocalization().getIntactIntents());
       ReactiveDeviceHandler handler =
           new ReactiveDeviceHandler(
               ctx,
@@ -659,7 +767,7 @@ public final class StarLoomEngine {
 
       List<TriggerOptionPair> bestPerTrigger = new ArrayList<>();
       boolean[] expansionHadCutoff = new boolean[] {false};
-      for (DeviceTrigger trigger : loc.getTriggers()) {
+      for (DeviceTrigger trigger : expState.getLocalization().getTriggers()) {
         List<Option> triggerOptions =
             collectOptionsForTrigger(trigger, node.depth, handler, config, expansionHadCutoff);
         if (triggerOptions.isEmpty()) {
@@ -703,25 +811,13 @@ public final class StarLoomEngine {
         solutions,
         provenOptimal,
         terminationReason,
+        mode,
         simulationsRun,
+        symbolicSimulationsRun,
+        concreteSimulationsRun,
         statesExplored,
         baseLoc.getViolatedIntents(),
         baseLoc.getIntactIntents());
-  }
-
-  private static final class CachedSimulation {
-    final SimulationSnapshot snapshot;
-    final PolicySliceInspector inspector;
-    final LocalizationResult localization;
-
-    CachedSimulation(
-        SimulationSnapshot snapshot,
-        PolicySliceInspector inspector,
-        LocalizationResult localization) {
-      this.snapshot = snapshot;
-      this.inspector = inspector;
-      this.localization = localization;
-    }
   }
 
   private static long costCeiling(int bestCost, EngineConfig config) {
@@ -876,7 +972,7 @@ public final class StarLoomEngine {
     List<DerivationStep> nextSteps = new ArrayList<>(parent.steps.size() + 1);
     nextSteps.addAll(parent.steps);
     nextSteps.add(new DerivationStep(nextDepth, trigger.getDevice(), trigger.getVrf(), opt));
-    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null, null, null));
+    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null));
     return null;
   }
 
@@ -933,7 +1029,7 @@ public final class StarLoomEngine {
           new DerivationStep(
               nextDepth, pair.trigger.getDevice(), pair.trigger.getVrf(), pair.option));
     }
-    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null, null, null));
+    pq.add(new SearchNode(nextEdits, nextCost, nextDepth, key, nextSteps, null));
     return null;
   }
 

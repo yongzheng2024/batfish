@@ -810,14 +810,14 @@ public final class SelectiveSymbolicSimulator {
           String expRm = PolicyEditApplier.extractSourceExportRouteMap(sCfg, rawExp);
           String attachedExp = plan.getAttachedPeerPolicy(vrf, sender, receiver, "export");
           if (attachedExp != null) {
-            expRm = attachedExp;
+            expRm = attachedExp.isEmpty() ? null : attachedExp;
           }
           String impRm =
               PolicyEditApplier.extractSourceExportRouteMap(
                   rCfg, nbReceiver.getIpv4UnicastAddressFamily().getImportPolicy());
           String attachedImp = plan.getAttachedPeerPolicy(vrf, receiver, sender, "import");
           if (attachedImp != null) {
-            impRm = attachedImp;
+            impRm = attachedImp.isEmpty() ? null : attachedImp;
           }
           boolean nhs = !isIbgp || hasNextHopSelf(sCfg, rawExp);
           boolean receiverIsRrClient =
@@ -971,8 +971,10 @@ public final class SelectiveSymbolicSimulator {
         rProc != null && rProc.getRouterId() != null
             ? rProc.getRouterId()
             : inferPeerLocalIp(snap, vrf, receiver, sender, isIbgp);
-    String expRm = plan.getAttachedPeerPolicy(vrf, sender, receiver, "export");
-    String impRm = plan.getAttachedPeerPolicy(vrf, receiver, sender, "import");
+    String rawAttachedExp = plan.getAttachedPeerPolicy(vrf, sender, receiver, "export");
+    String rawAttachedImp = plan.getAttachedPeerPolicy(vrf, receiver, sender, "import");
+    String expRm = rawAttachedExp == null || rawAttachedExp.isEmpty() ? null : rawAttachedExp;
+    String impRm = rawAttachedImp == null || rawAttachedImp.isEmpty() ? null : rawAttachedImp;
     edges.add(
         new EffectiveBgpEdge(
             vrf,

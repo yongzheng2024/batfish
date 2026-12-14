@@ -180,6 +180,13 @@ public final class SharedExportOverlapAuditTest {
         BatfishConfigEditor.applyEdits(base.getConfigurations(), base.getLayer3Topology(), edits));
   }
 
+  private static SimulationSnapshot witness(SimulationSnapshot base, RepairSolution sol)
+      throws IOException {
+    return sol.getRepairedSnapshot() != null
+        ? sol.getRepairedSnapshot()
+        : replay(base, sol.getNormalizedEdits());
+  }
+
   private static void holds(SimulationSnapshot snap, NetworkIntent... intents) {
     ConstraintEvaluator eval = new ConstraintEvaluator(snap);
     for (NetworkIntent intent : intents) {
@@ -287,7 +294,7 @@ public final class SharedExportOverlapAuditTest {
     baseline(base, repair, keep);
     for (RepairSolution sol : solve(base, new BgpPolicyRepairContributor(), repair, keep)) {
       assertTrue(has(sol.getNormalizedEdits(), Kind.ATTACH_PEER_POLICY));
-      PolicySliceInspector after = new PolicySliceInspector(sol.getRepairedSnapshot());
+      PolicySliceInspector after = new PolicySliceInspector(witness(base, sol));
       String dedicated = after.getExportTrace("r2", "r1", P).policyName;
       assertFalse(RM.equals(dedicated));
       assertEquals(RM, after.getExportTrace("r2", "r3", P).policyName);
@@ -380,7 +387,7 @@ public final class SharedExportOverlapAuditTest {
       assertEquals(ImmutableMap.of(RM_KEY, BOTH), sol.getSharedObjectSliceOverlaps());
       SynthesisResult result =
           synth(
-              sol.getRepairedSnapshot(),
+              witness(base, sol),
               sol.getNormalizedEdits(),
               sol.getDerivationSteps(),
               repair);
@@ -691,7 +698,7 @@ public final class SharedExportOverlapAuditTest {
     for (RepairSolution sol : solve(base, new AclRepairContributor(), repair, keep)) {
       assertEquals(
           ImmutableSet.of("r3|default"),
-          new PolicySliceInspector(sol.getRepairedSnapshot())
+          new PolicySliceInspector(witness(base, sol))
               .getAffectedConsumerSlicesForConfig(ACL_KEY));
       assertTrue(sol.getSharedObjectSliceOverlaps().isEmpty());
     }

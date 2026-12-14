@@ -24,6 +24,7 @@ import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
+import org.batfish.starloom.edit.BatfishConfigEditor;
 import org.batfish.starloom.model.DeviceContract;
 import org.batfish.starloom.model.NetworkIntent;
 import org.batfish.starloom.model.PrefixTarget;
@@ -333,8 +334,9 @@ public final class Step3cStarLoomEngineTest {
     assertThat(result.isSolved(), is(true));
     RepairSolution best = result.getBestSolution();
     assertThat(best, is(notNullValue()));
-    assertThat(best.getRepairedSnapshot().evaluatePredicate(r3ReachP1), is(true));
-    assertThat(best.getRepairedSnapshot().evaluatePredicate(r3WaypointP2), is(true));
+    SimulationSnapshot witness = witnessSnapshot(snap, best);
+    assertThat(witness.evaluatePredicate(r3ReachP1), is(true));
+    assertThat(witness.evaluatePredicate(r3WaypointP2), is(true));
     assertThat(best.getContractWitnessErrors().toString(), best.isContractsWitnessed(), is(true));
   }
 
@@ -438,8 +440,9 @@ public final class Step3cStarLoomEngineTest {
     assertThat(result.getBestCost(), equalTo(6));
     RepairSolution best = result.getBestSolution();
     assertThat(best, is(notNullValue()));
-    assertThat(best.getRepairedSnapshot().evaluatePredicate(reachP1), is(true));
-    assertThat(best.getRepairedSnapshot().evaluatePredicate(reachP2), is(true));
+    SimulationSnapshot witness = witnessSnapshot(snap, best);
+    assertThat(witness.evaluatePredicate(reachP1), is(true));
+    assertThat(witness.evaluatePredicate(reachP2), is(true));
     boolean hasAclEdit =
         best.getNormalizedEdits().stream()
             .anyMatch(e -> e.getKind().getDomain() == StarLoomEdit.Domain.ACL);
@@ -623,10 +626,11 @@ public final class Step3cStarLoomEngineTest {
         scenario + " should be proven optimal", result.isProvenOptimalInSearchSpace(), is(true));
 
     for (RepairSolution sol : result.getSolutions()) {
+      SimulationSnapshot witness = witnessSnapshot(base, sol);
       for (SpecPredicate p : specs) {
         assertThat(
             scenario + " predicate failed on repaired snapshot: " + p,
-            sol.getRepairedSnapshot().evaluatePredicate(p),
+            witness.evaluatePredicate(p),
             equalTo(p.expectedInRepaired()));
       }
       assertThat(
@@ -637,5 +641,15 @@ public final class Step3cStarLoomEngineTest {
           scenario + " contracts must not be empty", sol.getContracts().values(), is(not(empty())));
     }
     return result;
+  }
+
+  private static SimulationSnapshot witnessSnapshot(SimulationSnapshot base, RepairSolution sol)
+      throws IOException {
+    if (sol.getRepairedSnapshot() != null) {
+      return sol.getRepairedSnapshot();
+    }
+    return BatfishSimulationAdapter.simulateFromConfigurations(
+        BatfishConfigEditor.applyEdits(
+            base.getConfigurations(), base.getLayer3Topology(), sol.getNormalizedEdits()));
   }
 }
