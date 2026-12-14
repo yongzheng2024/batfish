@@ -253,11 +253,13 @@ public final class DualBackendSeamAuditTest {
             result,
             IntentEvaluator.DEFAULT);
     assertNotNull(state);
-    assertEquals(!result.ranConcreteSimulation(), state.ranConcreteSimulation());
+    assertFalse(state.ranConcreteSimulation());
     if (result.ranConcreteSimulation()) {
       assertSame(result.getConcreteSnapshot(), state.getSnapshot());
       assertSame(result.getConcreteInspector(), state.getInspector());
       assertSame(result.getConcreteLocalization(), state.getLocalization());
+    } else {
+      assertTrue(state.getSnapshot().isSymbolicOverlay());
     }
     assertEquals(ImmutableList.of(ABSENT), state.getLocalization().getViolatedIntents());
     assertTrue(new ConstraintEvaluator(state.getSnapshot()).evaluateIntent(distance(200)));
@@ -278,11 +280,12 @@ public final class DualBackendSeamAuditTest {
     assertFalse(cut.isSolved());
     assertFalse(cut.isProvenOptimalInSearchSpace());
     assertEquals(TerminationReason.MAX_SIMULATIONS_REACHED, cut.getTerminationReason());
-    assertRuns(cut, 2, 2, 2);
+    assertRuns(cut, 2, 2, 0);
 
-    // Removing either route alone leaves one violation. Both orders lead to the same diff.
+    // Removing either route alone leaves one violation. Both orders lead to the same diff; only the
+    // final symbolically satisfied union triggers 1 concrete Batfish witness pass.
     StarLoomResult full = solve(base, ABSENT, hybrid.setMaxSimulations(3));
-    assertRuns(full, 3, 3, 3);
+    assertRuns(full, 3, 3, 1);
     assertEquals(1, full.getSolutions().size());
     assertEquals(4, full.getBestCost());
     assertTrue(full.isProvenOptimalInSearchSpace());
@@ -528,7 +531,7 @@ public final class DualBackendSeamAuditTest {
             .evaluatePredicate(reach.getSourcePredicate()));
     StarLoomResult symbolic =
         solve(base, reach, search(rounds).setMaxSimulations(2).setMaxDepth(2));
-    assertRuns(symbolic, 2, 2, 1);
+    assertRuns(symbolic, 2, 2, 0);
     assertEquals(6, symbolic.getBestCost());
     RepairSolution solution = symbolic.getBestSolution();
     assertEquals(concrete.getBestSolution().getBundleKey(), solution.getBundleKey());
@@ -578,7 +581,7 @@ public final class DualBackendSeamAuditTest {
     assertFalse(shallow.isProvenOptimalInSearchSpace());
 
     StarLoomResult cut = solve(base, PRESENT, cascade().setMaxSimulations(1));
-    assertRuns(cut, 1, 1, 1);
+    assertRuns(cut, 1, 1, 0);
     assertFalse(cut.isSolved());
     assertFalse(cut.isProvenOptimalInSearchSpace());
     assertEquals(TerminationReason.MAX_SIMULATIONS_REACHED, cut.getTerminationReason());
@@ -592,7 +595,7 @@ public final class DualBackendSeamAuditTest {
   public void testAllOptimalAndSlackAfterLazyConcreteExpansion() throws IOException {
     SimulationSnapshot base = peers(IMPORT_DENY, EXPORT_DENY, "");
     StarLoomResult optimal = solve(base, PRESENT, cascade().setMaxSimulations(3));
-    assertRuns(optimal, 3, 3, 1);
+    assertRuns(optimal, 3, 3, 0);
     assertEquals(TerminationReason.OPTIMAL_EXHAUSTED, optimal.getTerminationReason());
     assertTrue(optimal.isProvenOptimalInSearchSpace());
     assertEquals(2, optimal.getSolutions().size());
@@ -610,7 +613,7 @@ public final class DualBackendSeamAuditTest {
                 .setSearchMode(SearchMode.WITH_COST_SLACK)
                 .setCostSlack(2)
                 .setMaxSimulations(4));
-    assertRuns(slack, 4, 4, 1);
+    assertRuns(slack, 4, 4, 0);
     assertEquals(TerminationReason.SLACK_EXHAUSTED, slack.getTerminationReason());
     assertEquals(3, slack.getSolutions().size());
     assertEquals(6, slack.getSolutions().get(2).getTotalCost());

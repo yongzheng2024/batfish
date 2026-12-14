@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -172,6 +173,10 @@ public final class BatfishSimulationAdapter {
     @Nonnull private final Map<String, Map<Prefix, ForwardingGraph>> _forwardingGraphsByVrf;
     @Nonnull private final List<ForwardingRow> _forwardingRows;
     @Nonnull private final Map<Ip, Set<String>> _ipOwners;
+    @Nullable private final Set<Prefix> _overlaidMainPrefixes;
+    @Nullable private final Set<Prefix> _overlaidBgpPrefixes;
+    @Nullable private final Map<String, List<AbstractRoute>> _mainRibOverlay;
+    @Nullable private final Map<String, Set<Bgpv4Route>> _bgpRouteOverlay;
 
     SimulationSnapshot(
         SortedMap<String, Configuration> configurations,
@@ -181,6 +186,32 @@ public final class BatfishSimulationAdapter {
         Map<String, Map<Prefix, ForwardingGraph>> forwardingGraphsByVrf,
         List<ForwardingRow> forwardingRows,
         Map<Ip, Set<String>> ipOwners) {
+      this(
+          configurations,
+          dataPlane,
+          layer3Topology,
+          bgpTopology,
+          forwardingGraphsByVrf,
+          forwardingRows,
+          ipOwners,
+          null,
+          null,
+          null,
+          null);
+    }
+
+    private SimulationSnapshot(
+        SortedMap<String, Configuration> configurations,
+        IncrementalDataPlane dataPlane,
+        Topology layer3Topology,
+        BgpTopology bgpTopology,
+        Map<String, Map<Prefix, ForwardingGraph>> forwardingGraphsByVrf,
+        List<ForwardingRow> forwardingRows,
+        Map<Ip, Set<String>> ipOwners,
+        @Nullable Set<Prefix> overlaidMainPrefixes,
+        @Nullable Set<Prefix> overlaidBgpPrefixes,
+        @Nullable Map<String, List<AbstractRoute>> mainRibOverlay,
+        @Nullable Map<String, Set<Bgpv4Route>> bgpRouteOverlay) {
       _configurations = configurations;
       _dataPlane = dataPlane;
       _layer3Topology = layer3Topology;
@@ -188,6 +219,43 @@ public final class BatfishSimulationAdapter {
       _forwardingGraphsByVrf = forwardingGraphsByVrf;
       _forwardingRows = forwardingRows;
       _ipOwners = ipOwners;
+      _overlaidMainPrefixes = overlaidMainPrefixes;
+      _overlaidBgpPrefixes = overlaidBgpPrefixes;
+      _mainRibOverlay = mainRibOverlay;
+      _bgpRouteOverlay = bgpRouteOverlay;
+    }
+
+    /**
+     * Creates a lightweight symbolic-overlay snapshot reusing this snapshot's baseline Batfish
+     * data plane for untouched prefixes while overriding mutated configurations, BGP topology,
+     * forwarding graphs/rows, and simulated prefix routes without running concrete Batfish IBDP.
+     */
+    @Nonnull
+    public SimulationSnapshot withSymbolicOverlay(
+        @Nonnull SortedMap<String, Configuration> configurations,
+        @Nonnull BgpTopology bgpTopology,
+        @Nonnull Map<String, Map<Prefix, ForwardingGraph>> forwardingGraphsByVrf,
+        @Nonnull List<ForwardingRow> forwardingRows,
+        @Nonnull Set<Prefix> overlaidMainPrefixes,
+        @Nonnull Set<Prefix> overlaidBgpPrefixes,
+        @Nonnull Map<String, List<AbstractRoute>> mainRibOverlay,
+        @Nonnull Map<String, Set<Bgpv4Route>> bgpRouteOverlay) {
+      return new SimulationSnapshot(
+          configurations,
+          _dataPlane,
+          _layer3Topology,
+          bgpTopology,
+          forwardingGraphsByVrf,
+          forwardingRows,
+          _ipOwners,
+          ImmutableSet.copyOf(overlaidMainPrefixes),
+          ImmutableSet.copyOf(overlaidBgpPrefixes),
+          mainRibOverlay,
+          bgpRouteOverlay);
+    }
+
+    public boolean isSymbolicOverlay() {
+      return _overlaidMainPrefixes != null;
     }
 
     @Nonnull
@@ -236,9 +304,47 @@ public final class BatfishSimulationAdapter {
     }
 
     @Nonnull
+    public Collection<AbstractRoute> getMainRibRoutes(String hostname, String vrf) {
+      SortedMap<String, GenericRib<AnnotatedRoute<AbstractRoute>>> vrfRibs =
+          _dataPlane.getRibs().get(hostname);
+      GenericRib<AnnotatedRoute<AbstractRoute>> baseRib = vrfRibs == null ? null : vrfRibs.get(vrf);
+      if (_overlaidMainPrefixes == null || _mainRibOverlay == null) {
+        return baseRib == null ? Collections.emptyList() : baseRib.getRoutes();
+      }
+      List<AbstractRoute> merged = new ArrayList<>();
+      if (baseRib != null) {
+        for (AbstractRoute r : baseRib.getRoutes()) {
+          if (!_overlaidMainPrefixes.contains(r.getNetwork())) {
+            merged.add(r);
+          }
+        }
+      }
+      List<AbstractRoute> ov = _mainRibOverlay.get(hostname + "|" + vrf);
+      if (ov != null) {
+        merged.addAll(ov);
+      }
+      return merged;
+    }
+
+    @Nonnull
     public Set<Bgpv4Route> getBgpRoutes(String hostname, String vrf) {
-      Set<Bgpv4Route> routes = _dataPlane.getBgpRoutesAll().get(hostname, vrf);
-      return routes == null ? Collections.emptySet() : routes;
+      Set<Bgpv4Route> baseRoutes = _dataPlane.getBgpRoutesAll().get(hostname, vrf);
+      if (_overlaidBgpPrefixes == null || _bgpRouteOverlay == null) {
+        return baseRoutes == null ? Collections.emptySet() : baseRoutes;
+      }
+      Set<Bgpv4Route> merged = new LinkedHashSet<>();
+      if (baseRoutes != null) {
+        for (Bgpv4Route r : baseRoutes) {
+          if (!_overlaidBgpPrefixes.contains(r.getNetwork())) {
+            merged.add(r);
+          }
+        }
+      }
+      Set<Bgpv4Route> ov = _bgpRouteOverlay.get(hostname + "|" + vrf);
+      if (ov != null) {
+        merged.addAll(ov);
+      }
+      return merged;
     }
 
     @Nonnull

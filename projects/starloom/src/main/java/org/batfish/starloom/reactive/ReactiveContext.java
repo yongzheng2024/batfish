@@ -6,6 +6,7 @@ import com.google.common.collect.ImmutableList;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -14,12 +15,10 @@ import java.util.Set;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.AbstractRoute;
-import org.batfish.datamodel.AnnotatedRoute;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.ConcreteInterfaceAddress;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Edge;
-import org.batfish.datamodel.GenericRib;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.Prefix;
@@ -39,20 +38,60 @@ import org.batfish.starloom.sim.PolicySliceInspector;
  */
 public final class ReactiveContext {
 
+  /**
+   * Controls whether Pillar 1 emits full concrete CLI edit micro-variants ({@link #CONCRETE_CLI})
+   * or canonical protocol-level behavioral actions ({@link #ABSTRACT_BEHAVIORAL}, used by default
+   * Path B {@code SELECTIVE_SYMBOLIC} -&gt; SpecLoom synthesis).
+   */
+  public enum ReactiveMode {
+    CONCRETE_CLI,
+    ABSTRACT_BEHAVIORAL
+  }
+
   @Nonnull private final SimulationSnapshot _snapshot;
   @Nonnull private final PolicySliceInspector _inspector;
   @Nonnull private final ConstraintEvaluator _evaluator;
   @Nonnull private final ImmutableList<NetworkIntent> _intactIntents;
+  @Nonnull private final ReactiveMode _mode;
+  @Nonnull private final Map<String, List<Option>> _rootGoalOptionCache;
   private int _trialSeq;
 
   public ReactiveContext(
       @Nonnull SimulationSnapshot snapshot,
       @Nonnull PolicySliceInspector inspector,
       @Nonnull List<NetworkIntent> intactIntents) {
+    this(snapshot, inspector, intactIntents, ReactiveMode.CONCRETE_CLI);
+  }
+
+  public ReactiveContext(
+      @Nonnull SimulationSnapshot snapshot,
+      @Nonnull PolicySliceInspector inspector,
+      @Nonnull List<NetworkIntent> intactIntents,
+      @Nonnull ReactiveMode mode) {
     _snapshot = requireNonNull(snapshot, "snapshot");
     _inspector = requireNonNull(inspector, "inspector");
     _evaluator = new ConstraintEvaluator(snapshot);
     _intactIntents = ImmutableList.copyOf(requireNonNull(intactIntents, "intactIntents"));
+    _mode = requireNonNull(mode, "mode");
+    _rootGoalOptionCache = new LinkedHashMap<>();
+  }
+
+  @Nullable
+  public List<Option> getRootGoalOptions(@Nonnull String key) {
+    return _rootGoalOptionCache.get(key);
+  }
+
+  public void putRootGoalOptions(@Nonnull String key, @Nonnull List<Option> options) {
+    _rootGoalOptionCache.put(key, ImmutableList.copyOf(options));
+  }
+
+  @Nonnull
+  public ReactiveMode getMode() {
+    return _mode;
+  }
+
+  public boolean isAbstractBehavioral() {
+    return _mode == ReactiveMode.ABSTRACT_BEHAVIORAL;
   }
 
   @Nonnull
@@ -81,9 +120,18 @@ public final class ReactiveContext {
     return prefix + "_" + _trialSeq;
   }
 
-  /** Registers an option deduplicated by its normalized edits and symbolic assumptions. */
+  /**
+   * Registers an option deduplicated by its normalized edits (and symbolic assumptions in {@link
+   * ReactiveMode#CONCRETE_CLI} mode; in {@link ReactiveMode#ABSTRACT_BEHAVIORAL} mode Pillar 3
+   * derives sound symbolic assumptions, so duplicate assumptions on the same edit bundle are
+   * collapsed immediately).
+   */
   public void recordOption(@Nonnull Map<String, Option> outOptions, @Nonnull Option option) {
-    String key = StarLoomEdit.bundleKey(option.getEdits()) + "||" + option.getAssume();
+    String bundleKey = StarLoomEdit.bundleKey(option.getEdits());
+    String key =
+        _mode == ReactiveMode.ABSTRACT_BEHAVIORAL
+            ? bundleKey
+            : bundleKey + "||" + option.getAssume();
     outOptions.putIfAbsent(key, option);
   }
 
@@ -192,13 +240,8 @@ public final class ReactiveContext {
   }
 
   public long readPeerRibMetric(@Nonnull String peer, @Nonnull String vrf, @Nonnull Prefix prefix) {
-    Map<String, GenericRib<AnnotatedRoute<AbstractRoute>>> vrfRibs =
-        _snapshot.getDataPlane().getRibs().get(peer);
-    if (vrfRibs == null || !vrfRibs.containsKey(vrf)) {
-      return 0L;
-    }
     long best = Long.MAX_VALUE;
-    for (AbstractRoute r : vrfRibs.get(vrf).getRoutes()) {
+    for (AbstractRoute r : _snapshot.getMainRibRoutes(peer, vrf)) {
       if (prefix.equals(r.getNetwork())) {
         best = Math.min(best, r.getMetric());
       }

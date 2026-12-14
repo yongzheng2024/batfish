@@ -152,14 +152,64 @@ public final class ReactiveMessenger {
     }
   }
 
+  /**
+   * Branch-independent memoization cache shared across multiple {@link ReactiveMessenger}
+   * dispatches operating over the same immutable expansion state.
+   *
+   * <p>Stores only completely untainted replies (zero cycle, hop-depth, or budget cutoffs anywhere
+   * in their derivation subtree) together with their exact {@code maxRelativeDepth} and {@code
+   * touchedDevicePrefixes}, ensuring sound reuse without masking cycles or hop-depth limits.
+   */
+  public static final class SharedReplyCache {
+    static final class Entry {
+      final ReactiveReply reply;
+      final int maxRelativeDepth;
+      final Set<String> touchedDevicePrefixes;
+
+      Entry(ReactiveReply reply, int maxRelativeDepth, Set<String> touchedDevicePrefixes) {
+        this.reply = reply;
+        this.maxRelativeDepth = maxRelativeDepth;
+        this.touchedDevicePrefixes = touchedDevicePrefixes;
+      }
+    }
+
+    private final Map<String, Entry> _entries = new LinkedHashMap<>();
+
+    @Nullable
+    Entry get(String key) {
+      return _entries.get(key);
+    }
+
+    void put(String key, Entry entry) {
+      _entries.put(key, entry);
+    }
+
+    public int size() {
+      return _entries.size();
+    }
+  }
+
+  private static final class FrameState {
+    boolean tainted;
+    final int entryHopDepth;
+    int maxDescendantHopDepth;
+    final Set<String> touchedDevicePrefixes = new HashSet<>();
+
+    FrameState(int entryHopDepth) {
+      this.entryHopDepth = entryHopDepth;
+      this.maxDescendantHopDepth = entryHopDepth;
+    }
+  }
+
   @Nonnull private final String _branchId;
   private final int _maxHopDepth;
   private final int _maxMessages;
   @Nonnull private final QueryHandler _handler;
   @Nonnull private final Map<String, ReactiveReply> _cache;
+  @Nullable private final SharedReplyCache _sharedCache;
   @Nonnull private final Set<String> _activeCallStack;
   @Nonnull private final Set<String> _activeDevicePrefixStack;
-  @Nonnull private final Deque<boolean[]> _frameCutoffTainted;
+  @Nonnull private final Deque<FrameState> _frameStack;
 
   private int _totalDispatched;
   private int _cacheHits;
@@ -170,6 +220,15 @@ public final class ReactiveMessenger {
 
   public ReactiveMessenger(
       @Nonnull String branchId, int maxHopDepth, int maxMessages, @Nonnull QueryHandler handler) {
+    this(branchId, maxHopDepth, maxMessages, handler, null);
+  }
+
+  public ReactiveMessenger(
+      @Nonnull String branchId,
+      int maxHopDepth,
+      int maxMessages,
+      @Nonnull QueryHandler handler,
+      @Nullable SharedReplyCache sharedCache) {
     _branchId = requireNonNull(branchId, "branchId");
     checkArgument(!_branchId.trim().isEmpty(), "branchId must not be blank");
     checkArgument(maxHopDepth >= 0, "maxHopDepth must be >= 0");
@@ -178,9 +237,10 @@ public final class ReactiveMessenger {
     _maxMessages = maxMessages;
     _handler = requireNonNull(handler, "handler");
     _cache = new LinkedHashMap<>();
+    _sharedCache = sharedCache;
     _activeCallStack = new LinkedHashSet<>();
     _activeDevicePrefixStack = new LinkedHashSet<>();
-    _frameCutoffTainted = new ArrayDeque<>();
+    _frameStack = new ArrayDeque<>();
   }
 
   /** Allocates a deterministic unique query identifier scoped to this branch messenger. */
@@ -262,6 +322,19 @@ public final class ReactiveMessenger {
       return cached.reboundTo(query);
     }
 
+    String sharedKey = _sharedCache == null ? null : query.sharedCacheKey();
+    if (_sharedCache != null && sharedKey != null) {
+      SharedReplyCache.Entry shared = _sharedCache.get(sharedKey);
+      if (shared != null
+          && query.getHopDepth() + shared.maxRelativeDepth <= _maxHopDepth
+          && isDisjointFromActiveFrames(shared.touchedDevicePrefixes)) {
+        _cacheHits++;
+        propagateSubtreeStatsToAncestors(
+            query.getHopDepth() + shared.maxRelativeDepth, shared.touchedDevicePrefixes);
+        return shared.reply.reboundTo(query);
+      }
+    }
+
     // 4. Hop depth and message budget bounds (transient cutoffs, never cached).
     if (query.getHopDepth() > _maxHopDepth) {
       _depthCutoffs++;
@@ -277,17 +350,24 @@ public final class ReactiveMessenger {
     _totalDispatched++;
     _activeCallStack.add(cacheKey);
     List<String> pushedDevicePrefixes = pushActiveDevicePrefixes(query, vrf, scopePrefixes);
-    boolean[] currentFrameTaint = new boolean[] {false};
-    _frameCutoffTainted.push(currentFrameTaint);
+    FrameState currentFrame = new FrameState(query.getHopDepth());
+    for (Prefix p : scopePrefixes) {
+      currentFrame.touchedDevicePrefixes.add(devicePrefixKey(probedEndpoint, vrf, p));
+    }
+    _frameStack.push(currentFrame);
 
     ReactiveReply reply;
     try {
       reply = requireNonNull(_handler.handle(query, this), "QueryHandler returned null reply");
     } finally {
-      _frameCutoffTainted.pop();
+      _frameStack.pop();
       _activeCallStack.remove(cacheKey);
       _activeDevicePrefixStack.removeAll(pushedDevicePrefixes);
     }
+
+    // Propagate subtree depth & visited device-prefixes to active parent frames.
+    propagateSubtreeStatsToAncestors(
+        currentFrame.maxDescendantHopDepth, currentFrame.touchedDevicePrefixes);
 
     // Validate complete reply fencing (branchId, queryId, and reversed sender/recipient).
     if (!query.getBranchId().equals(reply.getBranchId())
@@ -300,17 +380,45 @@ public final class ReactiveMessenger {
     // Propagate both local and handler-reported transient cutoffs to all active ancestors.
     boolean replyIsTransient =
         reply.getReason() != null && reply.getReason().isTransientOrPathDependent();
-    if (replyIsTransient || currentFrameTaint[0]) {
+    if (replyIsTransient || currentFrame.tainted) {
       taintActiveAncestors();
     } else if (reply.isCacheable()) {
       _cache.put(cacheKey, reply);
+      if (_sharedCache != null && sharedKey != null) {
+        int relDepth = Math.max(0, currentFrame.maxDescendantHopDepth - currentFrame.entryHopDepth);
+        _sharedCache.put(
+            sharedKey,
+            new SharedReplyCache.Entry(
+                reply, relDepth, new HashSet<>(currentFrame.touchedDevicePrefixes)));
+      }
     }
     return reply;
   }
 
   private void taintActiveAncestors() {
-    for (boolean[] frame : _frameCutoffTainted) {
-      frame[0] = true;
+    for (FrameState frame : _frameStack) {
+      frame.tainted = true;
+    }
+  }
+
+  private boolean isDisjointFromActiveFrames(Set<String> touched) {
+    if (_activeDevicePrefixStack.isEmpty() || touched.isEmpty()) {
+      return true;
+    }
+    for (String key : touched) {
+      if (_activeDevicePrefixStack.contains(key)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private void propagateSubtreeStatsToAncestors(int maxHopDepth, Set<String> touched) {
+    for (FrameState frame : _frameStack) {
+      if (maxHopDepth > frame.maxDescendantHopDepth) {
+        frame.maxDescendantHopDepth = maxHopDepth;
+      }
+      frame.touchedDevicePrefixes.addAll(touched);
     }
   }
 

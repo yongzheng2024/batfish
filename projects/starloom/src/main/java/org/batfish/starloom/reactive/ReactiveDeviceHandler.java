@@ -144,6 +144,8 @@ public final class ReactiveDeviceHandler implements ReactiveMessenger.QueryHandl
     }
 
     // Expand every unsatisfied (constraint, memberPrefix) pair conjunctively (pointwise universal).
+    boolean cacheRootGoal =
+        query.getHopDepth() == 0 && "engine_trigger".equals(query.getFrom());
     List<List<Option>> conjunctiveGroups = new ArrayList<>();
     for (SymbolicConstraint goal : query.getProve()) {
       for (Prefix member : goal.getLhs().getTarget().getMembers()) {
@@ -151,7 +153,18 @@ public final class ReactiveDeviceHandler implements ReactiveMessenger.QueryHandl
         if (_ctx.getEvaluator().evaluate(memberGoal)) {
           continue;
         }
-        List<Option> memberOptions = collectDiverseOptions(query, memberGoal, member, messenger);
+        String rootGoalKey =
+            cacheRootGoal ? device + "|" + memberGoal.canonicalKey() : null;
+        List<Option> memberOptions =
+            rootGoalKey == null ? null : _ctx.getRootGoalOptions(rootGoalKey);
+        if (memberOptions == null) {
+          int prevCutoffs = messenger.getDepthCutoffs() + messenger.getBudgetCutoffs();
+          memberOptions = collectDiverseOptions(query, memberGoal, member, messenger);
+          if (rootGoalKey != null
+              && messenger.getDepthCutoffs() + messenger.getBudgetCutoffs() == prevCutoffs) {
+            _ctx.putRootGoalOptions(rootGoalKey, memberOptions);
+          }
+        }
         if (memberOptions.isEmpty()) {
           return ReactiveReply.unknown(query, FailureReason.NO_WITNESS);
         }

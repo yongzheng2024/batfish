@@ -21,6 +21,7 @@ import org.batfish.starloom.model.SpecPredicate;
 import org.batfish.starloom.model.SymbolicConstraint;
 import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.PolicySliceInspector;
+import org.batfish.starloom.sym.SelectiveSymbolicSimulator.SymbolicSimulationResult;
 
 /**
  * Stage 1 trigger localizer: partitions arbitrary {@link NetworkIntent}s (control-plane or
@@ -230,7 +231,41 @@ public final class TriggerLocalizer {
         violated.add(intent);
       }
     }
+    return buildLocalizationResult(inspector, intact, violated);
+  }
 
+  /**
+   * Builds deterministic per-{@code (device, vrf)} triggers directly from a converged {@link
+   * SymbolicSimulationResult} without running concrete Batfish IBDP, using the simulator's exact
+   * unsatisfied violated intents and regressed intact intents as the violated partition.
+   */
+  @Nonnull
+  public static LocalizationResult localizeFromSymbolicResult(
+      @Nonnull PolicySliceInspector symbolicInspector,
+      @Nonnull List<NetworkIntent> allIntents,
+      @Nonnull SymbolicSimulationResult symResult) {
+    requireNonNull(symbolicInspector, "symbolicInspector");
+    requireNonNull(allIntents, "allIntents");
+    requireNonNull(symResult, "symResult");
+
+    Set<NetworkIntent> violatedSet = new LinkedHashSet<>();
+    violatedSet.addAll(symResult.getUnsatisfiedViolatedIntents());
+    violatedSet.addAll(symResult.getRegressedIntactIntents());
+
+    List<NetworkIntent> intact = new ArrayList<>();
+    List<NetworkIntent> violated = new ArrayList<>();
+    for (NetworkIntent intent : allIntents) {
+      if (violatedSet.contains(intent)) {
+        violated.add(intent);
+      } else {
+        intact.add(intent);
+      }
+    }
+    return buildLocalizationResult(symbolicInspector, intact, violated);
+  }
+
+  private static LocalizationResult buildLocalizationResult(
+      PolicySliceInspector inspector, List<NetworkIntent> intact, List<NetworkIntent> violated) {
     if (violated.isEmpty()) {
       return new LocalizationResult(intact, violated, Collections.emptyList());
     }

@@ -33,7 +33,9 @@ import org.batfish.starloom.model.StarLoomEdit;
 import org.batfish.starloom.model.SymbolicConstraint;
 import org.batfish.starloom.reactive.ContractSynthesizer.DerivationStep;
 import org.batfish.starloom.reactive.ContractSynthesizer.SynthesisResult;
+import org.batfish.starloom.reactive.ReactiveContext.ReactiveMode;
 import org.batfish.starloom.reactive.ReactiveMessenger.MergeResult;
+import org.batfish.starloom.reactive.ReactiveMessenger.SharedReplyCache;
 import org.batfish.starloom.reactive.SimulationBackend.EvaluationOutcome;
 import org.batfish.starloom.reactive.SimulationBackend.ExpansionState;
 import org.batfish.starloom.reactive.SimulationBackend.SimulationMode;
@@ -782,23 +784,30 @@ public final class StarLoomEngine {
         continue;
       }
 
+      ReactiveMode reactiveMode =
+          mode == SimulationMode.SELECTIVE_SYMBOLIC
+              ? ReactiveMode.ABSTRACT_BEHAVIORAL
+              : ReactiveMode.CONCRETE_CLI;
       ReactiveContext ctx =
           new ReactiveContext(
               expState.getSnapshot(),
               expState.getInspector(),
-              expState.getLocalization().getIntactIntents());
+              expState.getLocalization().getIntactIntents(),
+              reactiveMode);
       ReactiveDeviceHandler handler =
           new ReactiveDeviceHandler(
               ctx,
               config.getContributors(),
               ReactiveDeviceHandler.DEFAULT_MAX_OPTIONS_PER_GOAL,
               ReactiveDeviceHandler.DEFAULT_MAX_COMBINED_OPTIONS);
+      SharedReplyCache sharedReplyCache = new SharedReplyCache();
 
       List<TriggerOptionPair> bestPerTrigger = new ArrayList<>();
       boolean[] expansionHadCutoff = new boolean[] {false};
       for (DeviceTrigger trigger : expState.getLocalization().getTriggers()) {
         List<Option> triggerOptions =
-            collectOptionsForTrigger(trigger, node.depth, handler, config, expansionHadCutoff);
+            collectOptionsForTrigger(
+                trigger, node.depth, handler, sharedReplyCache, config, expansionHadCutoff);
         if (triggerOptions.isEmpty()) {
           continue;
         }
@@ -859,6 +868,7 @@ public final class StarLoomEngine {
       DeviceTrigger trigger,
       int depth,
       ReactiveDeviceHandler handler,
+      SharedReplyCache sharedReplyCache,
       EngineConfig config,
       boolean[] expansionHadCutoff) {
     Map<String, Option> dedup = new LinkedHashMap<>();
@@ -872,6 +882,7 @@ public final class StarLoomEngine {
         depth,
         "comb",
         handler,
+        sharedReplyCache,
         config,
         dedup,
         expansionHadCutoff);
@@ -895,6 +906,7 @@ public final class StarLoomEngine {
             depth,
             "ind" + (idx++),
             handler,
+            sharedReplyCache,
             config,
             dedup,
             expansionHadCutoff);
@@ -917,6 +929,7 @@ public final class StarLoomEngine {
       int depth,
       String branchSuffix,
       ReactiveDeviceHandler handler,
+      SharedReplyCache sharedReplyCache,
       EngineConfig config,
       Map<String, Option> dedup,
       boolean[] expansionHadCutoff) {
@@ -930,7 +943,11 @@ public final class StarLoomEngine {
     String branchId = "d" + depth + "_" + device + "_" + vrf + "_" + branchSuffix;
     ReactiveMessenger messenger =
         new ReactiveMessenger(
-            branchId, config.getMaxHopDepth(), config.getMaxMessagesPerExpansion(), handler);
+            branchId,
+            config.getMaxHopDepth(),
+            config.getMaxMessagesPerExpansion(),
+            handler,
+            sharedReplyCache);
     ReactiveQuery req =
         ReactiveQuery.request(
             messenger.nextQueryId(),

@@ -11,16 +11,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
-import java.util.SortedMap;
 import java.util.SortedSet;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.AbstractRoute;
-import org.batfish.datamodel.AnnotatedRoute;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.ConcreteInterfaceAddress;
 import org.batfish.datamodel.Configuration;
-import org.batfish.datamodel.GenericRib;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.Prefix;
@@ -309,17 +306,12 @@ public final class ConstraintEvaluator {
 
   @Nullable
   public AbstractRoute findOverallBestRoute(String device, String vrf, Prefix prefix) {
-    SortedMap<String, GenericRib<AnnotatedRoute<AbstractRoute>>> vrfRibs =
-        _snapshot.getDataPlane().getRibs().get(device);
-    if (vrfRibs == null) {
-      return null;
-    }
-    GenericRib<AnnotatedRoute<AbstractRoute>> rib = vrfRibs.get(vrf);
-    if (rib == null) {
+    Collection<AbstractRoute> routes = _snapshot.getMainRibRoutes(device, vrf);
+    if (routes.isEmpty()) {
       return null;
     }
     List<AbstractRoute> matches = new ArrayList<>();
-    for (AbstractRoute r : rib.getRoutes()) {
+    for (AbstractRoute r : routes) {
       if (prefix.equals(r.getNetwork())) {
         matches.add(r);
       }

@@ -15,14 +15,17 @@ import java.util.TreeSet;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.BgpActivePeerConfig;
+import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.CommunityList;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.LineAction;
 import org.batfish.datamodel.Prefix;
+import org.batfish.datamodel.Route;
 import org.batfish.datamodel.RouteFilterLine;
 import org.batfish.datamodel.RouteFilterList;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
+import org.batfish.datamodel.routing_policy.Environment;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
 import org.batfish.starloom.edit.PolicyEditApplier;
 import org.batfish.starloom.edit.PolicyEditApplier.ClauseView;
@@ -89,6 +92,7 @@ final class PolicyObjectRepairHelper {
           rmObj,
           clauses,
           trace.matchedSeq,
+          trace.inputRoute,
           prefix,
           peerAssume,
           goal,
@@ -96,6 +100,8 @@ final class PolicyObjectRepairHelper {
           outOptions);
       return;
     }
+
+    int beforeImplicitCount = outOptions.size();
 
     // If rmName is shared across multiple consumer slices (e.g., export route-map attached to
     // multiple downstream peers), also offer a dedicated per-peer route-map clone permitting
@@ -166,6 +172,12 @@ final class PolicyObjectRepairHelper {
           outOptions);
     }
 
+    // In abstract behavioral mode, skip the synthetic append-clause fallback when an existing
+    // checked prefix-list / community-list clause already produced an unblock action on rmName.
+    if (ctx.isAbstractBehavioral() && outOptions.size() > beforeImplicitCount) {
+      return;
+    }
+
     // Fallback: append a dedicated permit clause at the end of rmName.
     int nextSeq = clauses.isEmpty() ? 10 : clauses.get(clauses.size() - 1).seq + 10;
     String newPl =
@@ -207,6 +219,7 @@ final class PolicyObjectRepairHelper {
       String rmObj,
       List<ClauseView> clauses,
       int denySeq,
+      Bgpv4Route inputRoute,
       Prefix prefix,
       SymbolicConstraint peerAssume,
       SymbolicConstraint goal,
@@ -216,41 +229,49 @@ final class PolicyObjectRepairHelper {
         isDenyClauseProtectingIsolation(owner, rmName, denySeq, peer, direction, prefix, ctx);
     boolean sharedAcrossPeers = isSharedAcrossPolicyBindings(rmObj, ctx);
     if (!protectsIsolation) {
-      StarLoomEdit del =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.DELETE_RM_CLAUSE,
-              owner,
-              rmName,
-              ImmutableMap.of("seq", Integer.toString(denySeq)),
-              "delete blocking deny clause " + denySeq + " in " + owner + ":" + rmName);
-      ctx.recordOption(
-          outOptions,
-          new Option(
-              ctx.nextTrialId("del_deny"),
-              ImmutableList.of(peerAssume),
-              ImmutableList.of(goal),
-              ImmutableList.of(del),
-              ImmutableList.of(rmObj),
-              ImmutableList.of(rmObj),
-              ImmutableList.of()));
+      boolean abstractMode = ctx.isAbstractBehavioral();
+      boolean subsequentPermits =
+          abstractMode
+              && hasSubsequentPermittingClause(ownerCfg, clauses, denySeq, inputRoute, direction);
+      if (!abstractMode || subsequentPermits) {
+        StarLoomEdit del =
+            new StarLoomEdit(
+                StarLoomEdit.Kind.DELETE_RM_CLAUSE,
+                owner,
+                rmName,
+                ImmutableMap.of("seq", Integer.toString(denySeq)),
+                "delete blocking deny clause " + denySeq + " in " + owner + ":" + rmName);
+        ctx.recordOption(
+            outOptions,
+            new Option(
+                ctx.nextTrialId("del_deny"),
+                ImmutableList.of(peerAssume),
+                ImmutableList.of(goal),
+                ImmutableList.of(del),
+                ImmutableList.of(rmObj),
+                ImmutableList.of(rmObj),
+                ImmutableList.of()));
+      }
 
-      StarLoomEdit flip =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.FLIP_RM_CLAUSE,
-              owner,
-              rmName,
-              ImmutableMap.of("seq", Integer.toString(denySeq)),
-              "flip deny clause " + denySeq + " to permit in " + owner + ":" + rmName);
-      ctx.recordOption(
-          outOptions,
-          new Option(
-              ctx.nextTrialId("flip_deny"),
-              ImmutableList.of(peerAssume),
-              ImmutableList.of(goal),
-              ImmutableList.of(flip),
-              ImmutableList.of(rmObj),
-              ImmutableList.of(rmObj),
-              ImmutableList.of()));
+      if (!abstractMode || !subsequentPermits) {
+        StarLoomEdit flip =
+            new StarLoomEdit(
+                StarLoomEdit.Kind.FLIP_RM_CLAUSE,
+                owner,
+                rmName,
+                ImmutableMap.of("seq", Integer.toString(denySeq)),
+                "flip deny clause " + denySeq + " to permit in " + owner + ":" + rmName);
+        ctx.recordOption(
+            outOptions,
+            new Option(
+                ctx.nextTrialId("flip_deny"),
+                ImmutableList.of(peerAssume),
+                ImmutableList.of(goal),
+                ImmutableList.of(flip),
+                ImmutableList.of(rmObj),
+                ImmutableList.of(rmObj),
+                ImmutableList.of()));
+      }
     }
 
     if (sharedAcrossPeers) {
@@ -268,6 +289,10 @@ final class PolicyObjectRepairHelper {
           goal,
           ctx,
           outOptions);
+    }
+
+    if (ctx.isAbstractBehavioral() && !protectsIsolation) {
+      return;
     }
 
     Integer beforeSeq = findFreeSeqBefore(clauses, denySeq);
@@ -415,6 +440,9 @@ final class PolicyObjectRepairHelper {
               ImmutableList.of(rmObj, plObj),
               ImmutableList.of(plObj),
               ImmutableList.of()));
+      if (ctx.isAbstractBehavioral()) {
+        return;
+      }
     }
 
     RouteFilterList currentPl = ownerCfg.getRouteFilterLists().get(plName);
@@ -1650,6 +1678,40 @@ final class PolicyObjectRepairHelper {
   }
 
   @Nullable
+  /**
+   * Returns {@code true} iff removing {@code denySeq} lets {@code inputRoute} fall through to a
+   * subsequent {@code PERMIT} clause in {@code clauses} rather than hitting another deny or
+   * implicit deny.
+   */
+  private static boolean hasSubsequentPermittingClause(
+      Configuration ownerCfg,
+      List<ClauseView> clauses,
+      int denySeq,
+      Bgpv4Route inputRoute,
+      String direction) {
+    Environment.Direction envDir =
+        "out".equalsIgnoreCase(direction) ? Environment.Direction.OUT : Environment.Direction.IN;
+    for (ClauseView cv : clauses) {
+      if (cv.seq <= denySeq) {
+        continue;
+      }
+      Bgpv4Route.Builder outBuilder = inputRoute.toBuilder();
+      if (envDir == Environment.Direction.OUT) {
+        outBuilder.setNextHopIp(Route.UNSET_ROUTE_NEXT_HOP_IP);
+      }
+      Environment env =
+          Environment.builder(ownerCfg)
+              .setOriginalRoute(inputRoute)
+              .setOutputRoute(outBuilder)
+              .setDirection(envDir)
+              .build();
+      if (cv.ifStmt.getGuard().evaluate(env).getBooleanValue()) {
+        return cv.action == LineAction.PERMIT;
+      }
+    }
+    return false;
+  }
+
   private static ClauseView findClause(List<ClauseView> clauses, int seq) {
     for (ClauseView cv : clauses) {
       if (cv.seq == seq) {

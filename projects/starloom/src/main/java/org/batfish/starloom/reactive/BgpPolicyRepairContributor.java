@@ -13,21 +13,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.SortedMap;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.batfish.datamodel.AbstractRoute;
-import org.batfish.datamodel.AnnotatedRoute;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.ConcreteInterfaceAddress;
 import org.batfish.datamodel.Configuration;
-import org.batfish.datamodel.GenericRib;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
 import org.batfish.starloom.edit.PolicyEditApplier.ClauseView;
+import org.batfish.starloom.model.BehavioralAction;
 import org.batfish.starloom.model.PrefixTarget;
 import org.batfish.starloom.model.ReactiveMessage.MessageScope;
 import org.batfish.starloom.model.ReactiveMessage.Option;
@@ -856,6 +854,8 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     List<NumericSolution> solutions =
         ReactiveAnalysisSupport.solveNumericPreferences(
             candidates, goalKind, targetPeers, exactVal);
+    Set<String> seenBehavioralSignatures =
+        ctx.isAbstractBehavioral() ? new LinkedHashSet<>() : null;
     for (NumericSolution sol : solutions) {
       if (sol.getChangedKnobs() == 0) {
         continue;
@@ -1039,6 +1039,10 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       }
 
       if (!valid || edits.isEmpty()) {
+        continue;
+      }
+      if (seenBehavioralSignatures != null
+          && !seenBehavioralSignatures.add(BehavioralAction.signatureForBundle(edits))) {
         continue;
       }
 
@@ -1403,31 +1407,22 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
   }
 
   private static boolean isIpReachableByLpm(String device, String vrf, Ip ip, ReactiveContext ctx) {
-    SortedMap<String, GenericRib<AnnotatedRoute<AbstractRoute>>> vrfRibs =
-        ctx.getSnapshot().getDataPlane().getRibs().get(device);
-    if (vrfRibs == null) {
-      return false;
+    for (AbstractRoute r : ctx.getSnapshot().getMainRibRoutes(device, vrf)) {
+      if (r.getNetwork().containsIp(ip)) {
+        return true;
+      }
     }
-    GenericRib<AnnotatedRoute<AbstractRoute>> rib = vrfRibs.get(vrf);
-    if (rib == null) {
-      return false;
-    }
-    return !rib.longestPrefixMatch(ip).isEmpty();
+    return false;
   }
 
   private static Prefix findCoveringUnderlayPrefix(
       Ip ip, String peer, String vrf, ReactiveContext ctx) {
     Prefix best = null;
     // 1. Prefer the longest covering route in peer's VRF RIB.
-    SortedMap<String, GenericRib<AnnotatedRoute<AbstractRoute>>> peerRibs =
-        ctx.getSnapshot().getDataPlane().getRibs().get(peer);
-    if (peerRibs != null && peerRibs.containsKey(vrf)) {
-      for (AbstractRoute r : peerRibs.get(vrf).getRoutes()) {
-        Prefix net = r.getNetwork();
-        if (net.containsIp(ip)
-            && (best == null || net.getPrefixLength() > best.getPrefixLength())) {
-          best = net;
-        }
+    for (AbstractRoute r : ctx.getSnapshot().getMainRibRoutes(peer, vrf)) {
+      Prefix net = r.getNetwork();
+      if (net.containsIp(ip) && (best == null || net.getPrefixLength() > best.getPrefixLength())) {
+        best = net;
       }
     }
     if (best != null) {

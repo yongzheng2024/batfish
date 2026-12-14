@@ -49,8 +49,9 @@ public interface SimulationBackend {
   enum SimulationMode {
     /**
      * Default (Path B): selective multi-protocol symbolic simulation directly on {@code C0} +
-     * reactive {@code SymbolicRepairPlan}, producing wider symbolic {@link DeviceContract}s in
-     * milliseconds with zero concrete re-simulation on single-step / disjoint-batch repairs.
+     * reactive {@code SymbolicRepairPlan}, expanding depth {@code >= 2} cascades purely on
+     * symbolic overlay state with zero concrete Batfish IBDP re-simulations while producing wider
+     * symbolic {@link DeviceContract}s.
      */
     SELECTIVE_SYMBOLIC,
     /**

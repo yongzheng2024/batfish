@@ -604,6 +604,32 @@ public final class ReactiveMessage {
       return sb.toString();
     }
 
+    /**
+     * Branch-independent deduplication key for cross-trigger memoization on the same immutable
+     * expansion state. {@link QueryMode#REQUEST} queries depend only on {@code (to, scope, prove)}
+     * whereas {@link QueryMode#OFFER} queries additionally include the offering provider {@code
+     * from} and {@code offerPayload}.
+     */
+    @Nonnull
+    public String sharedCacheKey() {
+      StringBuilder sb = new StringBuilder();
+      sb.append(_mode.name()).append('|');
+      if (_mode == QueryMode.OFFER) {
+        sb.append(_from).append("->");
+      }
+      sb.append(_to)
+          .append('|')
+          .append(_scope.canonicalKey())
+          .append('|')
+          .append(_offerPayload == null ? "NONE" : _offerPayload.canonicalKey())
+          .append("|[");
+      for (SymbolicConstraint c : _prove) {
+        sb.append(c.canonicalKey()).append(';');
+      }
+      sb.append(']');
+      return sb.toString();
+    }
+
     @Override
     public boolean equals(Object o) {
       if (this == o) {

@@ -81,6 +81,50 @@ public final class BatfishConfigEditor {
     if (edits.isEmpty()) {
       return true;
     }
+    Set<String> neededDevices = collectTouchedDevices(layer3Topology, edits);
+    SortedMap<String, Configuration> subset = new TreeMap<>();
+    for (String dev : neededDevices) {
+      Configuration cfg = baseConfigs.get(dev);
+      if (cfg != null) {
+        subset.put(dev, cloneMutableConfiguration(cfg));
+      }
+    }
+    try {
+      DEFAULT_INSTANCE.applyOnMutable(subset, layer3Topology, edits);
+      return true;
+    } catch (IllegalArgumentException | IllegalStateException | NullPointerException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Applies {@code edits} by deep-cloning only the devices touched by {@code edits} while sharing
+   * unmodified {@link Configuration} instances from {@code baseConfigs}. Safe for read-only
+   * inspection and symbolic overlay expansion.
+   */
+  @Nonnull
+  public static SortedMap<String, Configuration> applyEditsSelective(
+      @Nonnull SortedMap<String, Configuration> baseConfigs,
+      @Nonnull Topology layer3Topology,
+      @Nonnull List<StarLoomEdit> edits) {
+    if (edits.isEmpty()) {
+      return new TreeMap<>(baseConfigs);
+    }
+    Set<String> touched = collectTouchedDevices(layer3Topology, edits);
+    SortedMap<String, Configuration> configs = new TreeMap<>();
+    for (Map.Entry<String, Configuration> entry : baseConfigs.entrySet()) {
+      if (touched.contains(entry.getKey())) {
+        configs.put(entry.getKey(), cloneMutableConfiguration(entry.getValue()));
+      } else {
+        configs.put(entry.getKey(), entry.getValue());
+      }
+    }
+    DEFAULT_INSTANCE.applyOnMutable(configs, layer3Topology, edits);
+    return configs;
+  }
+
+  private static Set<String> collectTouchedDevices(
+      Topology layer3Topology, List<StarLoomEdit> edits) {
     Set<String> neededDevices = new HashSet<>();
     for (StarLoomEdit edit : edits) {
       neededDevices.add(edit.getDevice());
@@ -98,19 +142,7 @@ public final class BatfishConfigEditor {
         }
       }
     }
-    SortedMap<String, Configuration> subset = new TreeMap<>();
-    for (String dev : neededDevices) {
-      Configuration cfg = baseConfigs.get(dev);
-      if (cfg != null) {
-        subset.put(dev, cloneMutableConfiguration(cfg));
-      }
-    }
-    try {
-      DEFAULT_INSTANCE.applyOnMutable(subset, layer3Topology, edits);
-      return true;
-    } catch (IllegalArgumentException | IllegalStateException | NullPointerException e) {
-      return false;
-    }
+    return neededDevices;
   }
 
   /**

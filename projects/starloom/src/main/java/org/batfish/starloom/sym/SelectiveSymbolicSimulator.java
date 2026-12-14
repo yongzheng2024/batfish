@@ -101,6 +101,7 @@ import org.batfish.starloom.refine.BidirectionalContractRefiner.BgpEdgeSummary;
 import org.batfish.starloom.refine.BidirectionalContractRefiner.RefinementResult;
 import org.batfish.starloom.refine.BidirectionalContractRefiner.SymbolicSimulationTrace;
 import org.batfish.starloom.refine.CommunityPathConditionExtractor;
+import org.batfish.starloom.sim.BatfishSimulationAdapter.ForwardingRow;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.PolicySliceInspector;
 import org.batfish.starloom.sim.PolicySliceInspector.ClauseTrace;
@@ -164,6 +165,12 @@ public final class SelectiveSymbolicSimulator {
     @Nonnull private final ImmutableList<NetworkIntent> _satisfiedViolatedIntents;
     @Nonnull private final ImmutableList<NetworkIntent> _unsatisfiedViolatedIntents;
     @Nonnull private final ImmutableList<NetworkIntent> _regressedIntactIntents;
+    @Nonnull private final ImmutableSortedSet<Prefix> _simulatedTargetPrefixes;
+    @Nonnull private final ImmutableSortedSet<Prefix> _simulatedUnderlayPrefixes;
+    @Nonnull private final ImmutableSortedMap<String, SymbolicRouteState> _bgpBestRoutes;
+    @Nonnull private final Map<String, Map<String, SortedSet<String>>> _forwardingAdjByVrfPrefix;
+    @Nonnull private final ImmutableList<ForwardingRow> _aclBlockedRows;
+    @Nonnull private final ImmutableSortedSet<String> _establishedBgpEdgeKeys;
 
     SymbolicSimulationResult(
         boolean feasible,
@@ -177,7 +184,13 @@ public final class SelectiveSymbolicSimulator {
         Map<String, SortedSet<String>> sharedObjectSliceOverlaps,
         List<NetworkIntent> satisfiedViolatedIntents,
         List<NetworkIntent> unsatisfiedViolatedIntents,
-        List<NetworkIntent> regressedIntactIntents) {
+        List<NetworkIntent> regressedIntactIntents,
+        Set<Prefix> simulatedTargetPrefixes,
+        Set<Prefix> simulatedUnderlayPrefixes,
+        Map<String, SymbolicRouteState> bgpBestRoutes,
+        Map<String, Map<String, SortedSet<String>>> forwardingAdjByVrfPrefix,
+        List<ForwardingRow> aclBlockedRows,
+        Set<String> establishedBgpEdgeKeys) {
       _feasible = feasible;
       _dependencyGraphAcyclic = dependencyGraphAcyclic;
       _conflicts = ImmutableList.copyOf(conflicts);
@@ -198,6 +211,21 @@ public final class SelectiveSymbolicSimulator {
       _satisfiedViolatedIntents = ImmutableList.copyOf(satisfiedViolatedIntents);
       _unsatisfiedViolatedIntents = ImmutableList.copyOf(unsatisfiedViolatedIntents);
       _regressedIntactIntents = ImmutableList.copyOf(regressedIntactIntents);
+      _simulatedTargetPrefixes = ImmutableSortedSet.copyOf(simulatedTargetPrefixes);
+      _simulatedUnderlayPrefixes = ImmutableSortedSet.copyOf(simulatedUnderlayPrefixes);
+      _bgpBestRoutes = ImmutableSortedMap.copyOf(bgpBestRoutes);
+      Map<String, Map<String, SortedSet<String>>> fwdCopy = new TreeMap<>();
+      for (Map.Entry<String, Map<String, SortedSet<String>>> e :
+          forwardingAdjByVrfPrefix.entrySet()) {
+        Map<String, SortedSet<String>> devAdj = new TreeMap<>();
+        for (Map.Entry<String, SortedSet<String>> de : e.getValue().entrySet()) {
+          devAdj.put(de.getKey(), ImmutableSortedSet.copyOf(de.getValue()));
+        }
+        fwdCopy.put(e.getKey(), Collections.unmodifiableMap(devAdj));
+      }
+      _forwardingAdjByVrfPrefix = Collections.unmodifiableMap(fwdCopy);
+      _aclBlockedRows = ImmutableList.copyOf(aclBlockedRows);
+      _establishedBgpEdgeKeys = ImmutableSortedSet.copyOf(establishedBgpEdgeKeys);
     }
 
     public boolean isFeasible() {
@@ -263,6 +291,42 @@ public final class SelectiveSymbolicSimulator {
     @Nonnull
     public List<NetworkIntent> getRegressedIntactIntents() {
       return _regressedIntactIntents;
+    }
+
+    /** Target + Tier-2 coupled prefixes simulated in BGP/forwarding phases. */
+    @Nonnull
+    public SortedSet<Prefix> getSimulatedTargetPrefixes() {
+      return _simulatedTargetPrefixes;
+    }
+
+    /** Underlay prefixes simulated in the IGP/Connected/Static fixed-point phase. */
+    @Nonnull
+    public SortedSet<Prefix> getSimulatedUnderlayPrefixes() {
+      return _simulatedUnderlayPrefixes;
+    }
+
+    /** Converged BGP RIB best route per {@code device|vrf|prefix} (including originations). */
+    @Nonnull
+    public SortedMap<String, SymbolicRouteState> getBgpBestRoutes() {
+      return _bgpBestRoutes;
+    }
+
+    /** Symbolic forwarding adjacency {@code (vrf|prefix) -> (device -> permittedNextHops)}. */
+    @Nonnull
+    public Map<String, Map<String, SortedSet<String>>> getForwardingAdjByVrfPrefix() {
+      return _forwardingAdjByVrfPrefix;
+    }
+
+    /** Data-plane hops blocked by interface ACLs during symbolic forwarding. */
+    @Nonnull
+    public List<ForwardingRow> getAclBlockedRows() {
+      return _aclBlockedRows;
+    }
+
+    /** Active BGP session edge keys {@code vrf|sender|receiver} (including symbolic sessions). */
+    @Nonnull
+    public SortedSet<String> getEstablishedBgpEdgeKeys() {
+      return _establishedBgpEdgeKeys;
     }
   }
 
@@ -424,6 +488,22 @@ public final class SelectiveSymbolicSimulator {
       @Nonnull SymbolicRepairPlan plan,
       @Nonnull List<NetworkIntent> allIntents,
       @Nonnull List<NetworkIntent> violatedIntents) {
+    return simulate(baseSnapshot, baseInspector, plan, allIntents, violatedIntents, false);
+  }
+
+  /**
+   * Executes general multi-protocol selective symbolic simulation on {@code baseSnapshot} guided by
+   * {@code plan}. When {@code skipRefinementOnUnsatisfied} is {@code true}, Phase 4 contract
+   * refinement is skipped whenever intents remain unsatisfied or regressed (for fast search).
+   */
+  @Nonnull
+  public static SymbolicSimulationResult simulate(
+      @Nonnull SimulationSnapshot baseSnapshot,
+      @Nonnull PolicySliceInspector baseInspector,
+      @Nonnull SymbolicRepairPlan plan,
+      @Nonnull List<NetworkIntent> allIntents,
+      @Nonnull List<NetworkIntent> violatedIntents,
+      boolean skipRefinementOnUnsatisfied) {
     requireNonNull(baseSnapshot, "baseSnapshot");
     requireNonNull(baseInspector, "baseInspector");
     requireNonNull(plan, "plan");
@@ -539,6 +619,7 @@ public final class SelectiveSymbolicSimulator {
     }
 
     // Phase 3: Data-plane forwarding graph + ACL evaluation and intent verification.
+    List<ForwardingRow> aclBlockedRows = new ArrayList<>();
     Map<String, Map<String, SortedSet<String>>> forwardingByVrfPrefix =
         buildSymbolicForwardingGraphs(
             baseSnapshot,
@@ -550,6 +631,7 @@ public final class SelectiveSymbolicSimulator {
             importedByNode,
             underlayBest,
             underlayNextHops,
+            aclBlockedRows,
             conflicts);
 
     ConstraintEvaluator baseEval = new ConstraintEvaluator(baseSnapshot);
@@ -617,45 +699,63 @@ public final class SelectiveSymbolicSimulator {
       }
     }
 
-    // Phase 4: Hand off converged symbolic trace to Pillar 3 (BidirectionalContractRefiner).
-    Map<String, List<BgpEdgeSummary>> bgpSummariesByVrf = new LinkedHashMap<>();
-    for (Map.Entry<String, List<EffectiveBgpEdge>> e : bgpEdgesByVrf.entrySet()) {
-      List<BgpEdgeSummary> list = new ArrayList<>(e.getValue().size());
-      for (EffectiveBgpEdge edge : e.getValue()) {
-        list.add(
-            new BgpEdgeSummary(edge.vrf, edge.sender, edge.receiver, edge.exportRm, edge.importRm));
+    Set<String> establishedEdgeKeys = new TreeSet<>();
+    for (List<EffectiveBgpEdge> edges : bgpEdgesByVrf.values()) {
+      for (EffectiveBgpEdge edge : edges) {
+        establishedEdgeKeys.add(edge.vrf + "|" + edge.sender + "|" + edge.receiver);
       }
-      bgpSummariesByVrf.put(e.getKey(), list);
     }
-    RefinementResult refined =
-        BidirectionalContractRefiner.refine(
-            new SymbolicSimulationTrace(
-                baseSnapshot,
-                baseInspector,
-                plan,
-                allIntents,
-                violatedIntents,
-                violatedSet,
-                targetPrefixes,
-                convergedRoutes,
-                selectedNextHops,
-                importedByNode,
-                underlayDepsByNode,
-                matchedCommsByEdge,
-                excludedCommsByEdge,
-                edgeAsDeltaByEdge,
-                ibgpEdgeKeys,
-                edgeOverwroteMed,
-                edgeOverwroteLp,
-                bgpSummariesByVrf,
-                forwardingByVrfPrefix,
-                generatedOriginators,
-                baseEval));
 
-    Map<String, DeviceContract> built = refined.contracts;
-    Map<String, SortedSet<String>> overlaps = refined.sharedObjectOverlaps;
-    boolean acyclic = refined.acyclic;
-    conflicts.addAll(refined.conflicts);
+    // Phase 4: Hand off converged symbolic trace to Pillar 3 (BidirectionalContractRefiner).
+    Map<String, DeviceContract> built;
+    Map<String, SortedSet<String>> overlaps;
+    boolean acyclic;
+    if (skipRefinementOnUnsatisfied
+        && (!unsatisfiedViolated.isEmpty() || !regressedIntact.isEmpty())) {
+      built = Collections.emptyMap();
+      overlaps = Collections.emptyMap();
+      acyclic = true;
+    } else {
+      Map<String, List<BgpEdgeSummary>> bgpSummariesByVrf = new LinkedHashMap<>();
+      for (Map.Entry<String, List<EffectiveBgpEdge>> e : bgpEdgesByVrf.entrySet()) {
+        List<BgpEdgeSummary> list = new ArrayList<>(e.getValue().size());
+        for (EffectiveBgpEdge edge : e.getValue()) {
+          list.add(
+              new BgpEdgeSummary(
+                  edge.vrf, edge.sender, edge.receiver, edge.exportRm, edge.importRm));
+        }
+        bgpSummariesByVrf.put(e.getKey(), list);
+      }
+      RefinementResult refined =
+          BidirectionalContractRefiner.refine(
+              new SymbolicSimulationTrace(
+                  baseSnapshot,
+                  baseInspector,
+                  plan,
+                  allIntents,
+                  violatedIntents,
+                  violatedSet,
+                  targetPrefixes,
+                  convergedRoutes,
+                  selectedNextHops,
+                  importedByNode,
+                  underlayDepsByNode,
+                  matchedCommsByEdge,
+                  excludedCommsByEdge,
+                  edgeAsDeltaByEdge,
+                  ibgpEdgeKeys,
+                  edgeOverwroteMed,
+                  edgeOverwroteLp,
+                  bgpSummariesByVrf,
+                  forwardingByVrfPrefix,
+                  generatedOriginators,
+                  baseEval));
+
+      built = refined.contracts;
+      overlaps = refined.sharedObjectOverlaps;
+      acyclic = refined.acyclic;
+      conflicts.addAll(refined.conflicts);
+    }
 
     boolean feasible =
         conflicts.isEmpty()
@@ -675,7 +775,13 @@ public final class SelectiveSymbolicSimulator {
         overlaps,
         satisfiedViolated,
         unsatisfiedViolated,
-        regressedIntact);
+        regressedIntact,
+        targetPrefixes,
+        underlayPrefixes,
+        bgpBest,
+        forwardingByVrfPrefix,
+        aclBlockedRows,
+        establishedEdgeKeys);
   }
 
   // ==================== Phase 0: Scope & Effective Graphs ====================
@@ -3880,6 +3986,7 @@ public final class SelectiveSymbolicSimulator {
       Map<String, Map<String, SymbolicRouteState>> importedByNode,
       Map<String, SymbolicRouteState> underlayBest,
       Map<String, SortedSet<String>> underlayNextHops,
+      List<ForwardingRow> aclBlockedRows,
       List<String> conflicts) {
     Map<String, Map<String, SortedSet<String>>> graphs = new LinkedHashMap<>();
     for (String vrf : activeVrfs) {
@@ -3955,7 +4062,7 @@ public final class SelectiveSymbolicSimulator {
           }
           SortedSet<String> permittedHops = new TreeSet<>();
           for (String hop : physicalHops) {
-            if (isHopPermittedByAcl(snap, plan, dev, hop, vrf, p, conflicts)) {
+            if (isHopPermittedByAcl(snap, plan, dev, hop, vrf, p, aclBlockedRows, conflicts)) {
               permittedHops.add(hop);
             } else {
               NodeSelectionDirective sel = plan.getNodeSelection(dev, vrf, p);
@@ -3989,12 +4096,14 @@ public final class SelectiveSymbolicSimulator {
       String dst,
       String vrf,
       Prefix prefix,
+      List<ForwardingRow> aclBlockedRows,
       List<String> conflicts) {
     Configuration srcCfg = snap.getConfigurations().get(src);
     Configuration dstCfg = snap.getConfigurations().get(dst);
     if (srcCfg == null || dstCfg == null) {
       return false;
     }
+    List<ForwardingRow> candidateBlocked = new ArrayList<>();
     for (Edge e : snap.getLayer3Topology().getEdges()) {
       if (!e.getNode1().equals(src) || !e.getNode2().equals(dst)) {
         continue;
@@ -4017,7 +4126,20 @@ public final class SelectiveSymbolicSimulator {
       if (outOk && inOk) {
         return true;
       }
+      Ip remoteIp =
+          inIface.getConcreteAddress() == null ? null : inIface.getConcreteAddress().getIp();
+      if (!outOk) {
+        candidateBlocked.add(
+            new ForwardingRow(
+                src, vrf, prefix, "forwarded_blocked_out_acl", outIface.getName(), remoteIp));
+      }
+      if (!inOk) {
+        candidateBlocked.add(
+            new ForwardingRow(
+                src, vrf, prefix, "forwarded_blocked_in_acl", outIface.getName(), remoteIp));
+      }
     }
+    aclBlockedRows.addAll(candidateBlocked);
     return false;
   }
 

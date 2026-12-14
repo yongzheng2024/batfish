@@ -20,16 +20,18 @@ import org.batfish.starloom.sim.PolicySliceInspector;
 import org.batfish.starloom.sym.SelectiveSymbolicSimulator;
 import org.batfish.starloom.sym.SelectiveSymbolicSimulator.SymbolicSimulationResult;
 import org.batfish.starloom.sym.SymbolicRepairPlan;
+import org.batfish.starloom.sym.SymbolicSnapshotOverlay;
 
 /**
  * Path B {@link SimulationBackend}: translates distributed {@code REQUEST / OFFER / REPLY}
  * candidate bundles directly into a {@link SymbolicRepairPlan} and evaluates them via {@link
  * SelectiveSymbolicSimulator} on the unmodified baseline snapshot {@code C0}.
  *
- * <p>In pure {@link SimulationMode#SELECTIVE_SYMBOLIC} mode, satisfied single-step and
- * disjoint-batch solutions require <b>zero</b> concrete Batfish re-simulations while yielding
- * wider relative symbolic {@code A_R => G_R} {@link org.batfish.starloom.model.DeviceContract}s.
- * When constructed with {@code verifyWithConcreteWitness = true} ({@link
+ * <p>In pure {@link SimulationMode#SELECTIVE_SYMBOLIC} mode, both single-step repairs and depth
+ * {@code >= 2} cascading multi-fault expansions run purely on symbolic state ({@link
+ * SymbolicSnapshotOverlay}) with <b>zero</b> concrete Batfish IBDP re-simulations, yielding wider
+ * relative symbolic {@code A_R => G_R} {@link org.batfish.starloom.model.DeviceContract}s. When
+ * constructed with {@code verifyWithConcreteWitness = true} ({@link
  * SimulationMode#SYMBOLIC_THEN_CONCRETE}), feasible symbolic solutions undergo one concrete Batfish
  * witness check while retaining the wider symbolic contracts.
  */
@@ -98,7 +100,7 @@ public final class SelectiveSymbolicBackend implements SimulationBackend {
 
     SymbolicSimulationResult symResult =
         SelectiveSymbolicSimulator.simulate(
-            baseSnapshot, baseInspector, plan, allIntents, initiallyViolatedIntents);
+            baseSnapshot, baseInspector, plan, allIntents, initiallyViolatedIntents, true);
 
     boolean symSatisfied =
         symResult.isFeasible()
@@ -211,8 +213,26 @@ public final class SelectiveSymbolicBackend implements SimulationBackend {
           evaluation.getConcreteLocalization(),
           false);
     }
-    // Depth >= 2 cascading multi-fault expansion: lazily materialize intermediate snapshot so
-    // ReactiveDeviceHandler can observe newly exposed downstream triggers after depth-1 edits.
+    // Pure-symbolic depth >= 2 expansion: build a zero-IBDP overlay snapshot directly from the
+    // converged SymbolicSimulationResult so ReactiveDeviceHandler observes newly exposed downstream
+    // triggers without running concrete Batfish IBDP.
+    if (intentEvaluator == IntentEvaluator.DEFAULT && evaluation.getSymbolicResult() != null) {
+      SimulationSnapshot symSnap;
+      try {
+        symSnap =
+            SymbolicSnapshotOverlay.build(
+                baseSnapshot, normalizedEdits, evaluation.getSymbolicResult());
+      } catch (IllegalArgumentException | IllegalStateException e) {
+        return null;
+      }
+      PolicySliceInspector symInspector = new PolicySliceInspector(symSnap);
+      LocalizationResult symLoc =
+          TriggerLocalizer.localizeFromSymbolicResult(
+              symInspector, allIntents, evaluation.getSymbolicResult());
+      return new ExpansionState(symSnap, symInspector, symLoc, false);
+    }
+
+    // Fallback for custom black-box IntentEvaluators (which inspect concrete snapshots directly).
     SortedMap<String, Configuration> mutated;
     try {
       mutated =
