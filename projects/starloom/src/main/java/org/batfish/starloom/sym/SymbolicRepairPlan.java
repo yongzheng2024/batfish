@@ -24,9 +24,12 @@ import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.IpProtocol;
+import org.batfish.datamodel.IpWildcard;
 import org.batfish.datamodel.LineAction;
 import org.batfish.datamodel.Prefix;
+import org.batfish.datamodel.RouteFilterLine;
 import org.batfish.datamodel.RoutingProtocol;
+import org.batfish.datamodel.SubRange;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
 import org.batfish.datamodel.ospf.OspfMetricType;
 import org.batfish.starloom.model.NetworkIntent;
@@ -467,6 +470,17 @@ public final class SymbolicRepairPlan {
     }
   }
 
+  /** Ordered community-list entry preserving explicit {@code PERMIT}/{@code DENY} action. */
+  public static final class SymbolicCommunityLine {
+    @Nonnull public final LineAction action;
+    @Nonnull public final StandardCommunity community;
+
+    public SymbolicCommunityLine(LineAction action, StandardCommunity community) {
+      this.action = requireNonNull(action, "action");
+      this.community = requireNonNull(community, "community");
+    }
+  }
+
   /** Selection directive on {@code (device, vrf, prefix)}. */
   public static final class NodeSelectionDirective {
     @Nonnull public final SelectionMode mode;
@@ -474,6 +488,7 @@ public final class SymbolicRepairPlan {
     @Nonnull public final ImmutableSortedSet<String> forbiddenPeers;
     @Nullable public final RoutingProtocol requiredProtocol;
     @Nonnull public final ImmutableList<SymbolicConstraint> attributeConstraints;
+    public final boolean ribAbsenceRequired;
 
     public NodeSelectionDirective(
         SelectionMode mode,
@@ -481,11 +496,28 @@ public final class SymbolicRepairPlan {
         Collection<String> forbiddenPeers,
         @Nullable RoutingProtocol requiredProtocol,
         Collection<SymbolicConstraint> attributeConstraints) {
+      this(
+          mode,
+          preferredPeers,
+          forbiddenPeers,
+          requiredProtocol,
+          attributeConstraints,
+          mode == SelectionMode.REQUIRE_ABSENT);
+    }
+
+    public NodeSelectionDirective(
+        SelectionMode mode,
+        Collection<String> preferredPeers,
+        Collection<String> forbiddenPeers,
+        @Nullable RoutingProtocol requiredProtocol,
+        Collection<SymbolicConstraint> attributeConstraints,
+        boolean ribAbsenceRequired) {
       this.mode = requireNonNull(mode, "mode");
       this.preferredPeers = ImmutableSortedSet.copyOf(preferredPeers);
       this.forbiddenPeers = ImmutableSortedSet.copyOf(forbiddenPeers);
       this.requiredProtocol = requiredProtocol;
       this.attributeConstraints = ImmutableList.copyOf(attributeConstraints);
+      this.ribAbsenceRequired = ribAbsenceRequired;
     }
   }
 
@@ -503,10 +535,10 @@ public final class SymbolicRepairPlan {
   @Nonnull private final Map<String, Set<Integer>> _flippedClauses;
   @Nonnull private final Map<String, Map<Integer, Map<String, String>>> _reboundObjects;
   @Nonnull private final Map<String, Map<Integer, Map<String, String>>> _clauseAttrOverrides;
-  @Nonnull private final Map<String, Set<Prefix>> _addedPrefixListEntries;
-  @Nonnull private final Map<String, Set<Prefix>> _syntheticPrefixLists;
-  @Nonnull private final Map<String, Set<StandardCommunity>> _addedCommunityListEntries;
-  @Nonnull private final Map<String, Set<StandardCommunity>> _syntheticCommunityLists;
+  @Nonnull private final Map<String, List<RouteFilterLine>> _addedPrefixListLines;
+  @Nonnull private final Map<String, List<RouteFilterLine>> _syntheticPrefixListLines;
+  @Nonnull private final Map<String, List<SymbolicCommunityLine>> _addedCommunityListLines;
+  @Nonnull private final Map<String, List<SymbolicCommunityLine>> _syntheticCommunityListLines;
   @Nonnull private final Map<String, Set<Prefix>> _prependedPermitPrefixes;
   @Nonnull private final Map<String, List<SyntheticClause>> _syntheticRouteMaps;
   @Nonnull private final Map<String, List<SyntheticClause>> _insertedClauses;
@@ -530,10 +562,10 @@ public final class SymbolicRepairPlan {
     _flippedClauses = deepCopyIntSets(b._flippedClauses);
     _reboundObjects = deepCopyNestedStringMaps(b._reboundObjects);
     _clauseAttrOverrides = deepCopyNestedStringMaps(b._clauseAttrOverrides);
-    _addedPrefixListEntries = deepCopyPrefixSets(b._addedPrefixListEntries);
-    _syntheticPrefixLists = deepCopyPrefixSets(b._syntheticPrefixLists);
-    _addedCommunityListEntries = deepCopyCommSets(b._addedCommunityListEntries);
-    _syntheticCommunityLists = deepCopyCommSets(b._syntheticCommunityLists);
+    _addedPrefixListLines = deepCopyPrefixLineLists(b._addedPrefixListLines);
+    _syntheticPrefixListLines = deepCopyPrefixLineLists(b._syntheticPrefixListLines);
+    _addedCommunityListLines = deepCopyCommLineLists(b._addedCommunityListLines);
+    _syntheticCommunityListLines = deepCopyCommLineLists(b._syntheticCommunityListLines);
     _prependedPermitPrefixes = deepCopyPrefixSets(b._prependedPermitPrefixes);
     _syntheticRouteMaps = deepCopyClauseLists(b._syntheticRouteMaps);
     _insertedClauses = deepCopyClauseLists(b._insertedClauses);
@@ -541,6 +573,24 @@ public final class SymbolicRepairPlan {
     _aclLineEdits = deepCopyAclEditLists(b._aclLineEdits);
     _ifaceAclBindings = ImmutableSortedMap.copyOf(b._ifaceAclBindings);
     _flowSpecs = ImmutableSortedMap.copyOf(b._flowSpecs);
+  }
+
+  private static Map<String, List<RouteFilterLine>> deepCopyPrefixLineLists(
+      Map<String, List<RouteFilterLine>> src) {
+    Map<String, List<RouteFilterLine>> out = new TreeMap<>();
+    for (Map.Entry<String, List<RouteFilterLine>> e : src.entrySet()) {
+      out.put(e.getKey(), ImmutableList.copyOf(e.getValue()));
+    }
+    return Collections.unmodifiableMap(out);
+  }
+
+  private static Map<String, List<SymbolicCommunityLine>> deepCopyCommLineLists(
+      Map<String, List<SymbolicCommunityLine>> src) {
+    Map<String, List<SymbolicCommunityLine>> out = new TreeMap<>();
+    for (Map.Entry<String, List<SymbolicCommunityLine>> e : src.entrySet()) {
+      out.put(e.getKey(), ImmutableList.copyOf(e.getValue()));
+    }
+    return Collections.unmodifiableMap(out);
   }
 
   private static Map<String, List<SyntheticClause>> deepCopyClauseLists(
@@ -572,15 +622,6 @@ public final class SymbolicRepairPlan {
   private static Map<String, Set<Prefix>> deepCopyPrefixSets(Map<String, Set<Prefix>> src) {
     Map<String, Set<Prefix>> out = new TreeMap<>();
     for (Map.Entry<String, Set<Prefix>> e : src.entrySet()) {
-      out.put(e.getKey(), ImmutableSortedSet.copyOf(e.getValue()));
-    }
-    return Collections.unmodifiableMap(out);
-  }
-
-  private static Map<String, Set<StandardCommunity>> deepCopyCommSets(
-      Map<String, Set<StandardCommunity>> src) {
-    Map<String, Set<StandardCommunity>> out = new TreeMap<>();
-    for (Map.Entry<String, Set<StandardCommunity>> e : src.entrySet()) {
       out.put(e.getKey(), ImmutableSortedSet.copyOf(e.getValue()));
     }
     return Collections.unmodifiableMap(out);
@@ -700,18 +741,45 @@ public final class SymbolicRepairPlan {
         PolicySliceInspector.configKey(owner, "route_map", rmName), Collections.emptyList());
   }
 
-  public boolean hasSyntheticCommunityList(String owner, String clName) {
-    return _syntheticCommunityLists.containsKey(
-        PolicySliceInspector.configKey(owner, "community_list", clName));
-  }
-
   @Nonnull
   public Set<StandardCommunity> getExtraCommunityListEntries(String owner, String clName) {
     String k = PolicySliceInspector.configKey(owner, "community_list", clName);
     Set<StandardCommunity> out = new TreeSet<>();
-    out.addAll(_addedCommunityListEntries.getOrDefault(k, Collections.emptySet()));
-    out.addAll(_syntheticCommunityLists.getOrDefault(k, Collections.emptySet()));
+    for (SymbolicCommunityLine line :
+        _addedCommunityListLines.getOrDefault(k, Collections.emptyList())) {
+      if (line.action == LineAction.PERMIT) {
+        out.add(line.community);
+      }
+    }
+    for (SymbolicCommunityLine line :
+        _syntheticCommunityListLines.getOrDefault(k, Collections.emptyList())) {
+      if (line.action == LineAction.PERMIT) {
+        out.add(line.community);
+      }
+    }
     return out;
+  }
+
+  public boolean isCommunityAddedToCommunityList(
+      String owner, String clName, StandardCommunity comm) {
+    String k = PolicySliceInspector.configKey(owner, "community_list", clName);
+    for (SymbolicCommunityLine line :
+        _addedCommunityListLines.getOrDefault(k, Collections.emptyList())) {
+      if (line.community.equals(comm)) {
+        return line.action == LineAction.PERMIT;
+      }
+    }
+    for (SymbolicCommunityLine line :
+        _syntheticCommunityListLines.getOrDefault(k, Collections.emptyList())) {
+      if (line.community.equals(comm)) {
+        return line.action == LineAction.PERMIT;
+      }
+    }
+    return false;
+  }
+
+  public boolean hasAnyAclLineEdits() {
+    return !_aclLineEdits.isEmpty();
   }
 
   public boolean hasAclLineEdits(String owner, String aclName) {
@@ -734,6 +802,10 @@ public final class SymbolicRepairPlan {
   @Nullable
   public String getIfaceAclBinding(String device, String iface, String direction) {
     return _ifaceAclBindings.get(ifaceAclKey(device, iface, direction));
+  }
+
+  public boolean hasFlowSpecs() {
+    return !_flowSpecs.isEmpty();
   }
 
   @Nullable
@@ -809,22 +881,48 @@ public final class SymbolicRepairPlan {
         .getOrDefault(seq, Collections.emptyMap());
   }
 
-  public boolean isPrefixAddedToPrefixList(String owner, String plName, Prefix prefix) {
+  public boolean hasPrefixListOverlay(String owner, String plName) {
     String k = PolicySliceInspector.configKey(owner, "prefix_list", plName);
-    return _addedPrefixListEntries.getOrDefault(k, Collections.emptySet()).contains(prefix)
-        || _syntheticPrefixLists.getOrDefault(k, Collections.emptySet()).contains(prefix);
+    return _addedPrefixListLines.containsKey(k) || _syntheticPrefixListLines.containsKey(k);
+  }
+
+  @Nonnull
+  public List<RouteFilterLine> getAddedPrefixListLines(String owner, String plName) {
+    String k = PolicySliceInspector.configKey(owner, "prefix_list", plName);
+    return _addedPrefixListLines.getOrDefault(k, Collections.emptyList());
+  }
+
+  @Nonnull
+  public List<RouteFilterLine> getSyntheticPrefixListLines(String owner, String plName) {
+    String k = PolicySliceInspector.configKey(owner, "prefix_list", plName);
+    return _syntheticPrefixListLines.getOrDefault(k, Collections.emptyList());
   }
 
   public boolean hasSyntheticPrefixList(String owner, String plName) {
     String k = PolicySliceInspector.configKey(owner, "prefix_list", plName);
-    return _syntheticPrefixLists.containsKey(k);
+    return _syntheticPrefixListLines.containsKey(k);
   }
 
-  public boolean isCommunityAddedToCommunityList(
-      String owner, String clName, StandardCommunity comm) {
+  public boolean hasCommunityListOverlay(String owner, String clName) {
     String k = PolicySliceInspector.configKey(owner, "community_list", clName);
-    return _addedCommunityListEntries.getOrDefault(k, Collections.emptySet()).contains(comm)
-        || _syntheticCommunityLists.getOrDefault(k, Collections.emptySet()).contains(comm);
+    return _addedCommunityListLines.containsKey(k) || _syntheticCommunityListLines.containsKey(k);
+  }
+
+  @Nonnull
+  public List<SymbolicCommunityLine> getAddedCommunityListLines(String owner, String clName) {
+    String k = PolicySliceInspector.configKey(owner, "community_list", clName);
+    return _addedCommunityListLines.getOrDefault(k, Collections.emptyList());
+  }
+
+  @Nonnull
+  public List<SymbolicCommunityLine> getSyntheticCommunityListLines(String owner, String clName) {
+    String k = PolicySliceInspector.configKey(owner, "community_list", clName);
+    return _syntheticCommunityListLines.getOrDefault(k, Collections.emptyList());
+  }
+
+  public boolean hasSyntheticCommunityList(String owner, String clName) {
+    String k = PolicySliceInspector.configKey(owner, "community_list", clName);
+    return _syntheticCommunityListLines.containsKey(k);
   }
 
   public boolean isPrefixPrependedPermit(String owner, String rmName, Prefix prefix) {
@@ -871,6 +969,7 @@ public final class SymbolicRepairPlan {
     Map<String, Set<String>> preferredByNode = new LinkedHashMap<>();
     Map<String, Set<String>> forbiddenByNode = new LinkedHashMap<>();
     Map<String, SelectionMode> modeByNode = new LinkedHashMap<>();
+    Map<String, Boolean> ribAbsenceByNode = new LinkedHashMap<>();
     Map<String, RoutingProtocol> protoByNode = new LinkedHashMap<>();
     Map<String, List<SymbolicConstraint>> attrByNode = new LinkedHashMap<>();
 
@@ -883,7 +982,14 @@ public final class SymbolicRepairPlan {
         String nk = nodeKey(intent.getDevice(), intent.getVrf(), p);
         for (SymbolicConstraint g : intent.getGoalConstraints()) {
           ingestConstraintDirective(
-              nk, g, modeByNode, preferredByNode, forbiddenByNode, protoByNode, attrByNode);
+              nk,
+              g,
+              modeByNode,
+              ribAbsenceByNode,
+              preferredByNode,
+              forbiddenByNode,
+              protoByNode,
+              attrByNode);
         }
       }
     }
@@ -901,13 +1007,26 @@ public final class SymbolicRepairPlan {
       for (String w : opt.getWrittenObjects()) {
         b.addLocalizedTarget(w);
       }
+      for (NetworkIntent residual : opt.getResidualViolations()) {
+        for (Prefix p : residual.getTarget().getMembers()) {
+          b.addTargetPrefix(p);
+          inferredPrefixes.add(p);
+        }
+      }
       for (SymbolicConstraint c : opt.getObserved()) {
         for (Prefix p : c.getLhs().getTarget().getMembers()) {
           b.addTargetPrefix(p);
           inferredPrefixes.add(p);
           String nk = nodeKey(c.getLhs().getDevice(), c.getLhs().getVrf(), p);
           ingestConstraintDirective(
-              nk, c, modeByNode, preferredByNode, forbiddenByNode, protoByNode, attrByNode);
+              nk,
+              c,
+              modeByNode,
+              ribAbsenceByNode,
+              preferredByNode,
+              forbiddenByNode,
+              protoByNode,
+              attrByNode);
         }
       }
       for (SymbolicConstraint a : opt.getAssume()) {
@@ -944,15 +1063,28 @@ public final class SymbolicRepairPlan {
               pref,
               forbiddenByNode.getOrDefault(nk, Collections.emptySet()),
               protoByNode.get(nk),
-              attrByNode.getOrDefault(nk, Collections.emptyList())));
+              attrByNode.getOrDefault(nk, Collections.emptyList()),
+              Boolean.TRUE.equals(ribAbsenceByNode.get(nk))));
     }
     return b.build();
+  }
+
+  private static RouteFilterLine buildPrefixFilterLine(
+      LineAction action, Prefix prefix, Map<String, String> params) {
+    String geStr = params.get("ge");
+    String leStr = params.get("le");
+    Integer ge = geStr != null && !geStr.trim().isEmpty() ? Integer.parseInt(geStr.trim()) : null;
+    Integer le = leStr != null && !leStr.trim().isEmpty() ? Integer.parseInt(leStr.trim()) : null;
+    int minLen = ge != null ? ge : prefix.getPrefixLength();
+    int maxLen = le != null ? le : (ge != null ? Prefix.MAX_PREFIX_LENGTH : minLen);
+    return new RouteFilterLine(action, IpWildcard.create(prefix), new SubRange(minLen, maxLen));
   }
 
   private static void ingestConstraintDirective(
       String nk,
       SymbolicConstraint g,
       Map<String, SelectionMode> modeByNode,
+      Map<String, Boolean> ribAbsenceByNode,
       Map<String, Set<String>> preferredByNode,
       Map<String, Set<String>> forbiddenByNode,
       Map<String, RoutingProtocol> protoByNode,
@@ -965,7 +1097,14 @@ public final class SymbolicRepairPlan {
       if (want) {
         modeByNode.putIfAbsent(nk, SelectionMode.REQUIRE_PRESENT);
       } else {
-        modeByNode.put(nk, SelectionMode.REQUIRE_ABSENT);
+        if (g.getLhs().getStage() == ObservationStage.BEST_ROUTE) {
+          ribAbsenceByNode.put(nk, true);
+          modeByNode.put(nk, SelectionMode.REQUIRE_ABSENT);
+        } else {
+          // Forwarding-stage isolation allows a control-plane RIB entry blocked by a data-plane
+          // ACL; keep REQUIRE_PRESENT if a control-plane goal also demands RIB presence.
+          modeByNode.putIfAbsent(nk, SelectionMode.REQUIRE_ABSENT);
+        }
       }
     } else if (field == RouteField.WAYPOINT_ALL_PATHS
         && rhs.getKind() == ConstraintValue.Kind.BOOLEAN) {
@@ -1279,10 +1418,19 @@ public final class SymbolicRepairPlan {
             String plKey =
                 PolicySliceInspector.configKey(
                     edit.getDevice(), "prefix_list", edit.getTargetObject());
+            LineAction act =
+                LineAction.valueOf(
+                    edit.getParams()
+                        .getOrDefault("action", "PERMIT")
+                        .trim()
+                        .toUpperCase(Locale.ROOT));
             String pfxs = edit.getParams().getOrDefault("prefixes", "");
+            b.ensureSyntheticPrefixList(plKey);
             for (String tok : pfxs.split(",")) {
               if (!tok.trim().isEmpty()) {
-                b.addSyntheticPrefixListEntry(plKey, Prefix.parse(tok.trim()));
+                Prefix pfx = Prefix.parse(tok.trim());
+                b.addSyntheticPrefixListLine(
+                    plKey, buildPrefixFilterLine(act, pfx, edit.getParams()));
               }
             }
             break;
@@ -1292,9 +1440,16 @@ public final class SymbolicRepairPlan {
             String plKey =
                 PolicySliceInspector.configKey(
                     edit.getDevice(), "prefix_list", edit.getTargetObject());
+            LineAction act =
+                LineAction.valueOf(
+                    edit.getParams()
+                        .getOrDefault("action", "PERMIT")
+                        .trim()
+                        .toUpperCase(Locale.ROOT));
             String pStr = edit.getParams().get("prefix");
             if (pStr != null && !pStr.trim().isEmpty()) {
-              b.addPrefixListEntry(plKey, Prefix.parse(pStr.trim()));
+              Prefix pfx = Prefix.parse(pStr.trim());
+              b.addPrefixListLine(plKey, buildPrefixFilterLine(act, pfx, edit.getParams()));
             }
             break;
           }
@@ -1303,10 +1458,18 @@ public final class SymbolicRepairPlan {
             String clKey =
                 PolicySliceInspector.configKey(
                     edit.getDevice(), "community_list", edit.getTargetObject());
+            LineAction act =
+                LineAction.valueOf(
+                    edit.getParams()
+                        .getOrDefault("action", "PERMIT")
+                        .trim()
+                        .toUpperCase(Locale.ROOT));
             String comms = edit.getParams().getOrDefault("communities", "");
+            b.ensureSyntheticCommunityList(clKey);
             for (String tok : comms.split(",")) {
               if (!tok.trim().isEmpty()) {
-                b.addSyntheticCommunityListEntry(clKey, StandardCommunity.parse(tok.trim()));
+                b.addSyntheticCommunityListLine(
+                    clKey, new SymbolicCommunityLine(act, StandardCommunity.parse(tok.trim())));
               }
             }
             break;
@@ -1316,12 +1479,19 @@ public final class SymbolicRepairPlan {
             String clKey =
                 PolicySliceInspector.configKey(
                     edit.getDevice(), "community_list", edit.getTargetObject());
+            LineAction act =
+                LineAction.valueOf(
+                    edit.getParams()
+                        .getOrDefault("action", "PERMIT")
+                        .trim()
+                        .toUpperCase(Locale.ROOT));
             String cStr =
                 edit.getParams()
                     .getOrDefault("community", edit.getParams().getOrDefault("communities", ""));
             for (String tok : cStr.split(",")) {
               if (!tok.trim().isEmpty()) {
-                b.addCommunityListEntry(clKey, StandardCommunity.parse(tok.trim()));
+                b.addCommunityListLine(
+                    clKey, new SymbolicCommunityLine(act, StandardCommunity.parse(tok.trim())));
               }
             }
             break;
@@ -1495,10 +1665,12 @@ public final class SymbolicRepairPlan {
     private final Map<String, Map<Integer, Map<String, String>>> _reboundObjects = new TreeMap<>();
     private final Map<String, Map<Integer, Map<String, String>>> _clauseAttrOverrides =
         new TreeMap<>();
-    private final Map<String, Set<Prefix>> _addedPrefixListEntries = new TreeMap<>();
-    private final Map<String, Set<Prefix>> _syntheticPrefixLists = new TreeMap<>();
-    private final Map<String, Set<StandardCommunity>> _addedCommunityListEntries = new TreeMap<>();
-    private final Map<String, Set<StandardCommunity>> _syntheticCommunityLists = new TreeMap<>();
+    private final Map<String, List<RouteFilterLine>> _addedPrefixListLines = new TreeMap<>();
+    private final Map<String, List<RouteFilterLine>> _syntheticPrefixListLines = new TreeMap<>();
+    private final Map<String, List<SymbolicCommunityLine>> _addedCommunityListLines =
+        new TreeMap<>();
+    private final Map<String, List<SymbolicCommunityLine>> _syntheticCommunityListLines =
+        new TreeMap<>();
     private final Map<String, Set<Prefix>> _prependedPermitPrefixes = new TreeMap<>();
     private final Map<String, List<SyntheticClause>> _syntheticRouteMaps = new TreeMap<>();
     private final Map<String, List<SyntheticClause>> _insertedClauses = new TreeMap<>();
@@ -1534,30 +1706,67 @@ public final class SymbolicRepairPlan {
     }
 
     public Builder addPrefixListEntry(String plKey, Prefix prefix) {
-      _addedPrefixListEntries
-          .computeIfAbsent(normalizeTarget(plKey), k -> new TreeSet<>())
-          .add(prefix);
+      return addPrefixListLine(
+          plKey,
+          new RouteFilterLine(
+              LineAction.PERMIT,
+              IpWildcard.create(prefix),
+              SubRange.singleton(prefix.getPrefixLength())));
+    }
+
+    public Builder addPrefixListLine(String plKey, RouteFilterLine line) {
+      _addedPrefixListLines
+          .computeIfAbsent(normalizeTarget(plKey), k -> new ArrayList<>())
+          .add(requireNonNull(line, "line"));
+      return this;
+    }
+
+    public Builder ensureSyntheticPrefixList(String plKey) {
+      _syntheticPrefixListLines.computeIfAbsent(normalizeTarget(plKey), k -> new ArrayList<>());
       return this;
     }
 
     public Builder addSyntheticPrefixListEntry(String plKey, Prefix prefix) {
-      _syntheticPrefixLists
-          .computeIfAbsent(normalizeTarget(plKey), k -> new TreeSet<>())
-          .add(prefix);
+      return addSyntheticPrefixListLine(
+          plKey,
+          new RouteFilterLine(
+              LineAction.PERMIT,
+              IpWildcard.create(prefix),
+              SubRange.singleton(prefix.getPrefixLength())));
+    }
+
+    public Builder addSyntheticPrefixListLine(String plKey, RouteFilterLine line) {
+      _syntheticPrefixListLines
+          .computeIfAbsent(normalizeTarget(plKey), k -> new ArrayList<>())
+          .add(requireNonNull(line, "line"));
       return this;
     }
 
     public Builder addCommunityListEntry(String clKey, StandardCommunity comm) {
-      _addedCommunityListEntries
-          .computeIfAbsent(normalizeTarget(clKey), k -> new TreeSet<>())
-          .add(comm);
+      return addCommunityListLine(clKey, new SymbolicCommunityLine(LineAction.PERMIT, comm));
+    }
+
+    public Builder addCommunityListLine(String clKey, SymbolicCommunityLine line) {
+      _addedCommunityListLines
+          .computeIfAbsent(normalizeTarget(clKey), k -> new ArrayList<>())
+          .add(requireNonNull(line, "line"));
+      return this;
+    }
+
+    public Builder ensureSyntheticCommunityList(String clKey) {
+      _syntheticCommunityListLines.computeIfAbsent(normalizeTarget(clKey), k -> new ArrayList<>());
       return this;
     }
 
     public Builder addSyntheticCommunityListEntry(String clKey, StandardCommunity comm) {
-      _syntheticCommunityLists
-          .computeIfAbsent(normalizeTarget(clKey), k -> new TreeSet<>())
-          .add(comm);
+      return addSyntheticCommunityListLine(
+          clKey, new SymbolicCommunityLine(LineAction.PERMIT, comm));
+    }
+
+    public Builder addSyntheticCommunityListLine(String clKey, SymbolicCommunityLine line) {
+      _syntheticCommunityListLines
+          .computeIfAbsent(normalizeTarget(clKey), k -> new ArrayList<>())
+          .add(requireNonNull(line, "line"));
       return this;
     }
 

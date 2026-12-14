@@ -2,6 +2,7 @@ package org.batfish.starloom.refine;
 
 import static java.util.Objects.requireNonNull;
 
+import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -128,6 +129,7 @@ public final class BidirectionalContractRefiner {
     @Nonnull public final Map<String, Set<Prefix>> underlayDepsByNode;
     @Nonnull public final Map<String, Set<StandardCommunity>> matchedCommsByEdge;
     @Nonnull public final Map<String, Set<StandardCommunity>> excludedCommsByEdge;
+    @Nonnull public final Set<String> exactCommunityGuardEdges;
     @Nonnull public final Map<String, Long> edgeAsDeltaByEdge;
     @Nonnull public final Set<String> ibgpEdgeKeys;
     @Nonnull public final Set<String> edgeOverwroteMed;
@@ -208,6 +210,56 @@ public final class BidirectionalContractRefiner {
         @Nonnull Set<String> generatedOriginators,
         @Nonnull ConstraintEvaluator baseEval,
         @Nullable ContractSeeds contractSeeds) {
+      this(
+          baseSnapshot,
+          baseInspector,
+          plan,
+          allIntents,
+          violatedIntents,
+          violatedSet,
+          targetPrefixes,
+          convergedRoutes,
+          selectedNextHops,
+          importedByNode,
+          underlayDepsByNode,
+          matchedCommsByEdge,
+          excludedCommsByEdge,
+          Collections.emptySet(),
+          edgeAsDeltaByEdge,
+          ibgpEdgeKeys,
+          edgeOverwroteMed,
+          edgeOverwroteLp,
+          bgpEdgesByVrf,
+          forwardingByVrfPrefix,
+          generatedOriginators,
+          baseEval,
+          contractSeeds);
+    }
+
+    public SymbolicSimulationTrace(
+        @Nonnull SimulationSnapshot baseSnapshot,
+        @Nonnull PolicySliceInspector baseInspector,
+        @Nonnull SymbolicRepairPlan plan,
+        @Nonnull List<NetworkIntent> allIntents,
+        @Nonnull List<NetworkIntent> violatedIntents,
+        @Nonnull Set<NetworkIntent> violatedSet,
+        @Nonnull Set<Prefix> targetPrefixes,
+        @Nonnull Map<String, SymbolicRouteState> convergedRoutes,
+        @Nonnull Map<String, SortedSet<String>> selectedNextHops,
+        @Nonnull Map<String, Map<String, SymbolicRouteState>> importedByNode,
+        @Nonnull Map<String, Set<Prefix>> underlayDepsByNode,
+        @Nonnull Map<String, Set<StandardCommunity>> matchedCommsByEdge,
+        @Nonnull Map<String, Set<StandardCommunity>> excludedCommsByEdge,
+        @Nonnull Set<String> exactCommunityGuardEdges,
+        @Nonnull Map<String, Long> edgeAsDeltaByEdge,
+        @Nonnull Set<String> ibgpEdgeKeys,
+        @Nonnull Set<String> edgeOverwroteMed,
+        @Nonnull Set<String> edgeOverwroteLp,
+        @Nonnull Map<String, List<BgpEdgeSummary>> bgpEdgesByVrf,
+        @Nonnull Map<String, Map<String, SortedSet<String>>> forwardingByVrfPrefix,
+        @Nonnull Set<String> generatedOriginators,
+        @Nonnull ConstraintEvaluator baseEval,
+        @Nullable ContractSeeds contractSeeds) {
       this.baseSnapshot = requireNonNull(baseSnapshot, "baseSnapshot");
       this.baseInspector = requireNonNull(baseInspector, "baseInspector");
       this.plan = requireNonNull(plan, "plan");
@@ -221,6 +273,8 @@ public final class BidirectionalContractRefiner {
       this.underlayDepsByNode = requireNonNull(underlayDepsByNode, "underlayDepsByNode");
       this.matchedCommsByEdge = requireNonNull(matchedCommsByEdge, "matchedCommsByEdge");
       this.excludedCommsByEdge = requireNonNull(excludedCommsByEdge, "excludedCommsByEdge");
+      this.exactCommunityGuardEdges =
+          requireNonNull(exactCommunityGuardEdges, "exactCommunityGuardEdges");
       this.edgeAsDeltaByEdge = requireNonNull(edgeAsDeltaByEdge, "edgeAsDeltaByEdge");
       this.ibgpEdgeKeys = requireNonNull(ibgpEdgeKeys, "ibgpEdgeKeys");
       this.edgeOverwroteMed = requireNonNull(edgeOverwroteMed, "edgeOverwroteMed");
@@ -305,8 +359,8 @@ public final class BidirectionalContractRefiner {
     final String vrf;
     final Prefix prefix;
     final RouteField field;
-    final long minShift;
-    final long maxShift;
+    final BigInteger minShift;
+    final BigInteger maxShift;
 
     RootChain(
         String key,
@@ -314,8 +368,8 @@ public final class BidirectionalContractRefiner {
         String vrf,
         Prefix prefix,
         RouteField field,
-        long minShift,
-        long maxShift) {
+        BigInteger minShift,
+        BigInteger maxShift) {
       this.key = key;
       this.dev = dev;
       this.vrf = vrf;
@@ -578,7 +632,15 @@ public final class BidirectionalContractRefiner {
           emitEdgeMatchedCommunitiesIfPresent(
               builders, mc, vrf, e.sender, dev, p, peerInstalled, trace.matchedCommsByEdge);
           emitEdgeExcludedCommunities(
-              builders, mc, vrf, e.sender, dev, p, peerInstalled, trace.excludedCommsByEdge);
+              builders,
+              mc,
+              vrf,
+              e.sender,
+              dev,
+              p,
+              peerInstalled,
+              trace.excludedCommsByEdge,
+              trace.exactCommunityGuardEdges);
         }
         continue;
       }
@@ -631,7 +693,15 @@ public final class BidirectionalContractRefiner {
         emitEdgeMatchedCommunitiesIfPresent(
             builders, mc, vrf, e.sender, dev, p, peerInstalled, trace.matchedCommsByEdge);
         emitEdgeExcludedCommunities(
-            builders, mc, vrf, e.sender, dev, p, peerInstalled, trace.excludedCommsByEdge);
+            builders,
+            mc,
+            vrf,
+            e.sender,
+            dev,
+            p,
+            peerInstalled,
+            trace.excludedCommsByEdge,
+            trace.exactCommunityGuardEdges);
       }
 
       for (String peer : nhs) {
@@ -658,7 +728,15 @@ public final class BidirectionalContractRefiner {
         emitEdgeMatchedCommunities(
             peerMc, mc, vrf, peer, dev, p, peerInstalled, trace.matchedCommsByEdge);
         emitEdgeExcludedCommunities(
-            builders, mc, vrf, peer, dev, p, peerInstalled, trace.excludedCommsByEdge);
+            builders,
+            mc,
+            vrf,
+            peer,
+            dev,
+            p,
+            peerInstalled,
+            trace.excludedCommsByEdge,
+            trace.exactCommunityGuardEdges);
 
         SymbolicRouteState chosenRoute = peerCands.get(peer);
         if (chosenRoute != null && chosenRoute.isBgpProtocol()) {
@@ -708,7 +786,15 @@ public final class BidirectionalContractRefiner {
       emitEdgeMatchedCommunities(
           compMc, mc, vrf, compPeer, dev, p, compInstalled, trace.matchedCommsByEdge);
       emitEdgeExcludedCommunities(
-          builders, mc, vrf, compPeer, dev, p, compInstalled, trace.excludedCommsByEdge);
+          builders,
+          mc,
+          vrf,
+          compPeer,
+          dev,
+          p,
+          compInstalled,
+          trace.excludedCommsByEdge,
+          trace.exactCommunityGuardEdges);
       if (peerInstalled == null
           || !peerInstalled.isBgpProtocol()
           || compInstalled == null
@@ -718,7 +804,10 @@ public final class BidirectionalContractRefiner {
       String compEk = SymbolicRepairPlan.edgeKey(vrf, compPeer, dev, p);
       long compDelta = trace.edgeAsDeltaByEdge.getOrDefault(compEk, 1L);
       boolean compIsIbgp = trace.ibgpEdgeKeys.contains(compEk);
-      boolean bothIbgp = peerIsIbgp && compIsIbgp;
+      boolean peerOverwroteMed = !peerIsIbgp || trace.edgeOverwroteMed.contains(peerEk);
+      boolean compOverwroteMed = !compIsIbgp || trace.edgeOverwroteMed.contains(compEk);
+      boolean peerOverwroteLp = !peerIsIbgp || trace.edgeOverwroteLp.contains(peerEk);
+      boolean compOverwroteLp = !compIsIbgp || trace.edgeOverwroteLp.contains(compEk);
       if (nhs.contains(compPeer)) {
         if (peer.compareTo(compPeer) < 0) {
           mc.assumptions.add(
@@ -730,7 +819,8 @@ public final class BidirectionalContractRefiner {
                       ObservationPoint.bestRoute(
                           vrf, peer, PrefixTarget.of(p), RouteField.AS_PATH_LEN),
                       peerDelta - compDelta)));
-          if (bothIbgp) {
+          // MED tie assumption (respecting per-edge overwrite semantics).
+          if (!peerOverwroteMed && !compOverwroteMed) {
             long peerMedDelta =
                 chosenRoute.getMed().getConstant() - peerInstalled.getMed().getConstant();
             long compMedDelta =
@@ -742,6 +832,25 @@ public final class BidirectionalContractRefiner {
                     ConstraintValue.relativeRef(
                         ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.MED),
                         peerMedDelta - compMedDelta)));
+          } else if (peerOverwroteMed && !compOverwroteMed && chosenRoute.getMed().isConcrete()) {
+            long compMedDelta =
+                compRoute.getMed().getConstant() - compInstalled.getMed().getConstant();
+            mc.assumptions.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(vrf, compPeer, PrefixTarget.of(p), RouteField.MED),
+                    ConstraintOp.EQ,
+                    ConstraintValue.ofLong(chosenRoute.getMed().getConstant() - compMedDelta)));
+          } else if (!peerOverwroteMed && compOverwroteMed && compRoute.getMed().isConcrete()) {
+            long peerMedDelta =
+                chosenRoute.getMed().getConstant() - peerInstalled.getMed().getConstant();
+            mc.assumptions.add(
+                new SymbolicConstraint(
+                    ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.MED),
+                    ConstraintOp.EQ,
+                    ConstraintValue.ofLong(compRoute.getMed().getConstant() - peerMedDelta)));
+          }
+          // LOCAL_PREF tie assumption (respecting per-edge overwrite semantics).
+          if (!peerOverwroteLp && !compOverwroteLp) {
             long peerLpDelta =
                 chosenRoute.getLocalPref().getConstant()
                     - peerInstalled.getLocalPref().getConstant();
@@ -756,36 +865,41 @@ public final class BidirectionalContractRefiner {
                         ObservationPoint.bestRoute(
                             vrf, peer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
                         peerLpDelta - compLpDelta)));
-          } else if (peerIsIbgp && !compIsIbgp && chosenRoute.getMed().isConcrete()) {
-            long peerMedDelta =
-                chosenRoute.getMed().getConstant() - peerInstalled.getMed().getConstant();
+          } else if (peerOverwroteLp
+              && !compOverwroteLp
+              && chosenRoute.getLocalPref().isConcrete()) {
+            long compLpDelta =
+                compRoute.getLocalPref().getConstant() - compInstalled.getLocalPref().getConstant();
             mc.assumptions.add(
                 new SymbolicConstraint(
-                    ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.MED),
+                    ObservationPoint.bestRoute(
+                        vrf, compPeer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
                     ConstraintOp.EQ,
-                    ConstraintValue.ofLong(compRoute.getMed().getConstant() - peerMedDelta)));
-          } else if (!peerIsIbgp && compIsIbgp && compRoute.getMed().isConcrete()) {
-            long compMedDelta =
-                compRoute.getMed().getConstant() - compInstalled.getMed().getConstant();
+                    ConstraintValue.ofLong(
+                        chosenRoute.getLocalPref().getConstant() - compLpDelta)));
+          } else if (!peerOverwroteLp
+              && compOverwroteLp
+              && compRoute.getLocalPref().isConcrete()) {
+            long peerLpDelta =
+                chosenRoute.getLocalPref().getConstant()
+                    - peerInstalled.getLocalPref().getConstant();
             mc.assumptions.add(
                 new SymbolicConstraint(
-                    ObservationPoint.bestRoute(vrf, compPeer, PrefixTarget.of(p), RouteField.MED),
+                    ObservationPoint.bestRoute(
+                        vrf, peer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
                     ConstraintOp.EQ,
-                    ConstraintValue.ofLong(chosenRoute.getMed().getConstant() - compMedDelta)));
+                    ConstraintValue.ofLong(compRoute.getLocalPref().getConstant() - peerLpDelta)));
           }
         }
         continue;
       }
       SymInt.Order lpOrd = chosenRoute.getLocalPref().compareDomain(compRoute.getLocalPref());
       if (lpOrd == SymInt.Order.DEFINITELY_GREATER || !chosenRoute.getLocalPref().isConcrete()) {
-        if (bothIbgp || !chosenRoute.getLocalPref().isConcrete()) {
+        if (!peerOverwroteLp && !compOverwroteLp) {
           long lpOffset =
-              bothIbgp
-                  ? (compRoute.getLocalPref().getConstant()
-                          - compInstalled.getLocalPref().getConstant())
-                      - (chosenRoute.getLocalPref().getConstant()
-                          - peerInstalled.getLocalPref().getConstant())
-                  : 0L;
+              (compRoute.getLocalPref().getConstant() - compInstalled.getLocalPref().getConstant())
+                  - (chosenRoute.getLocalPref().getConstant()
+                      - peerInstalled.getLocalPref().getConstant());
           mc.assumptions.add(
               new SymbolicConstraint(
                   ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
@@ -794,9 +908,37 @@ public final class BidirectionalContractRefiner {
                       ObservationPoint.bestRoute(
                           vrf, compPeer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
                       lpOffset)));
+        } else if (peerOverwroteLp
+            && !compOverwroteLp
+            && chosenRoute.getLocalPref().isConcrete()) {
+          long compLpDelta =
+              compRoute.getLocalPref().getConstant() - compInstalled.getLocalPref().getConstant();
+          mc.assumptions.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(
+                      vrf, compPeer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                  lpOrd == SymInt.Order.DEFINITELY_GREATER ? ConstraintOp.LT : ConstraintOp.LE,
+                  ConstraintValue.ofLong(chosenRoute.getLocalPref().getConstant() - compLpDelta)));
+        } else if (!peerOverwroteLp && compOverwroteLp && compRoute.getLocalPref().isConcrete()) {
+          long peerLpDelta =
+              chosenRoute.getLocalPref().getConstant() - peerInstalled.getLocalPref().getConstant();
+          mc.assumptions.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                  lpOrd == SymInt.Order.DEFINITELY_GREATER ? ConstraintOp.GT : ConstraintOp.GE,
+                  ConstraintValue.ofLong(compRoute.getLocalPref().getConstant() - peerLpDelta)));
+        } else if (!chosenRoute.getLocalPref().isConcrete()) {
+          mc.assumptions.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                  ConstraintOp.GE,
+                  ConstraintValue.relativeRef(
+                      ObservationPoint.bestRoute(
+                          vrf, compPeer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                      0L)));
         }
       } else {
-        if (bothIbgp) {
+        if (!peerOverwroteLp && !compOverwroteLp) {
           long peerLpDelta =
               chosenRoute.getLocalPref().getConstant() - peerInstalled.getLocalPref().getConstant();
           long compLpDelta =
@@ -809,6 +951,25 @@ public final class BidirectionalContractRefiner {
                       ObservationPoint.bestRoute(
                           vrf, compPeer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
                       compLpDelta - peerLpDelta)));
+        } else if (peerOverwroteLp
+            && !compOverwroteLp
+            && chosenRoute.getLocalPref().isConcrete()) {
+          long compLpDelta =
+              compRoute.getLocalPref().getConstant() - compInstalled.getLocalPref().getConstant();
+          mc.assumptions.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(
+                      vrf, compPeer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                  ConstraintOp.LE,
+                  ConstraintValue.ofLong(chosenRoute.getLocalPref().getConstant() - compLpDelta)));
+        } else if (!peerOverwroteLp && compOverwroteLp && compRoute.getLocalPref().isConcrete()) {
+          long peerLpDelta =
+              chosenRoute.getLocalPref().getConstant() - peerInstalled.getLocalPref().getConstant();
+          mc.assumptions.add(
+              new SymbolicConstraint(
+                  ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.LOCAL_PREF),
+                  ConstraintOp.GE,
+                  ConstraintValue.ofLong(compRoute.getLocalPref().getConstant() - peerLpDelta)));
         }
         long chosenAs = chosenRoute.getAsPathLen().getConstant();
         long compAs = compRoute.getAsPathLen().getConstant();
@@ -901,17 +1062,31 @@ public final class BidirectionalContractRefiner {
       String dev,
       Prefix p,
       @Nullable SymbolicRouteState peerInstalled,
-      Map<String, Set<StandardCommunity>> excludedCommsByEdge) {
+      Map<String, Set<StandardCommunity>> excludedCommsByEdge,
+      Set<String> exactCommunityGuardEdges) {
     if (peerInstalled == null || !peerInstalled.isBgpProtocol()) {
       return;
     }
+    String ek = SymbolicRepairPlan.edgeKey(vrf, peer, dev, p);
     Set<StandardCommunity> excluded =
-        excludedCommsByEdge.getOrDefault(
-            SymbolicRepairPlan.edgeKey(vrf, peer, dev, p), Collections.emptySet());
-    if (excluded.isEmpty()) {
+        excludedCommsByEdge.getOrDefault(ek, Collections.emptySet());
+    boolean requireExact = exactCommunityGuardEdges.contains(ek);
+    if (excluded.isEmpty() && !requireExact) {
       return;
     }
     MutableContract peerMc = getOrCreate(builders, peer, vrf);
+    if (requireExact && !peerInstalled.isCommunitiesSymbolic()) {
+      SymbolicConstraint exactComms =
+          new SymbolicConstraint(
+              ObservationPoint.bestRoute(vrf, peer, PrefixTarget.of(p), RouteField.COMMUNITIES),
+              ConstraintOp.EQ,
+              ConstraintValue.ofCommunitySet(peerInstalled.getConcreteCommunities()));
+      consumerMc.assumptions.add(exactComms);
+      peerMc.guarantees.add(exactComms);
+      if (!peerMc.repairPrefixes.contains(p)) {
+        peerMc.protectedPrefixes.add(p);
+      }
+    }
     for (StandardCommunity comm : excluded) {
       if (peerInstalled.getConcreteCommunities().contains(comm)
           || peerInstalled.getRequiredCommunities().contains(comm)) {
@@ -950,9 +1125,13 @@ public final class BidirectionalContractRefiner {
 
     boolean addedRootBounds = false;
     for (MutableContract mc : new ArrayList<>(builders.values())) {
+      String consumerKey = DeviceContract.contractKey(mc.device, mc.vrf);
       for (SymbolicConstraint a : new ArrayList<>(mc.assumptions)) {
         if (a.getRhs().getKind() != ConstraintValue.Kind.RELATIVE_REF
             || a.getRhs().getRefPoint() == null) {
+          continue;
+        }
+        if (DifferenceLogicProver.isRelativeAssumptionDischarged(interim, consumerKey, a)) {
           continue;
         }
         ObservationPoint lhs = a.getLhs();
@@ -987,6 +1166,12 @@ public final class BidirectionalContractRefiner {
               mc.repairPrefixes.contains(m),
               mc.repairPrefixes.contains(refP))) {
             addedRootBounds = true;
+            interim.put(
+                DeviceContract.contractKey(r1.dev, r1.vrf),
+                getOrCreate(builders, r1.dev, r1.vrf).build());
+            interim.put(
+                DeviceContract.contractKey(r2.dev, r2.vrf),
+                getOrCreate(builders, r2.dev, r2.vrf).build());
           }
         }
       }
@@ -1295,49 +1480,73 @@ public final class BidirectionalContractRefiner {
                     && !best.isBgpProtocol()
                     && g.getRhs().getKind() == ConstraintValue.Kind.LONG
                     && g.getRhs().getLongValue() != null) {
-                  long linkDelta =
-                      best.getIgpMetric().getConstant() - upBest.getIgpMetric().getConstant();
-                  SymbolicConstraint igpTransfer =
-                      new SymbolicConstraint(
-                          ObservationPoint.bestRoute(
-                              mc.vrf, mc.device, PrefixTarget.of(p), RouteField.METRIC),
-                          ConstraintOp.EQ,
-                          ConstraintValue.relativeRef(
-                              ObservationPoint.bestRoute(
-                                  mc.vrf, up, PrefixTarget.of(p), RouteField.METRIC),
-                              linkDelta));
-                  if (mc.guarantees.add(igpTransfer)) {
-                    changed = true;
-                  }
-                  if (upBest.getProtocol() == RoutingProtocol.CONNECTED
-                      || upBest.getProtocol() == RoutingProtocol.LOCAL
-                      || upBest.getProtocol() == RoutingProtocol.STATIC) {
-                    SymbolicConstraint upProto =
-                        new SymbolicConstraint(
-                            ObservationPoint.bestRoute(
-                                mc.vrf, up, PrefixTarget.of(p), RouteField.PROTOCOL),
-                            ConstraintOp.EQ,
-                            ConstraintValue.ofProtocol(upBest.getProtocol()));
-                    if (mc.assumptions.add(upProto)) {
-                      changed = true;
-                    }
-                    if (upMc.guarantees.add(upProto)) {
-                      changed = true;
-                    }
-                  } else {
-                    long req = Math.max(0L, g.getRhs().getLongValue() - linkDelta);
-                    if (numericSatisfies(upBest.getIgpMetric().getConstant(), g.getOp(), req)) {
-                      SymbolicConstraint upMet =
+                  DeltaRange deltaRange =
+                      symbolicTransferDeltaRange(
+                          best, upBest, RouteField.METRIC, trace, mc.vrf, up, mc.device, p);
+                  if (deltaRange != null) {
+                    ObservationPoint devPt =
+                        ObservationPoint.bestRoute(
+                            mc.vrf, mc.device, PrefixTarget.of(p), RouteField.METRIC);
+                    ObservationPoint upPt =
+                        ObservationPoint.bestRoute(
+                            mc.vrf, up, PrefixTarget.of(p), RouteField.METRIC);
+                    if (deltaRange.min == deltaRange.max) {
+                      if (mc.guarantees.add(
                           new SymbolicConstraint(
-                              ObservationPoint.bestRoute(
-                                  mc.vrf, up, PrefixTarget.of(p), RouteField.METRIC),
-                              g.getOp(),
-                              ConstraintValue.ofLong(req));
-                      if (mc.assumptions.add(upMet)) {
+                              devPt,
+                              ConstraintOp.EQ,
+                              ConstraintValue.relativeRef(upPt, deltaRange.min)))) {
                         changed = true;
                       }
-                      if (upMc.guarantees.add(upMet)) {
+                    } else {
+                      if (mc.guarantees.add(
+                          new SymbolicConstraint(
+                              devPt,
+                              ConstraintOp.GE,
+                              ConstraintValue.relativeRef(upPt, deltaRange.min)))) {
                         changed = true;
+                      }
+                      if (mc.guarantees.add(
+                          new SymbolicConstraint(
+                              devPt,
+                              ConstraintOp.LE,
+                              ConstraintValue.relativeRef(upPt, deltaRange.max)))) {
+                        changed = true;
+                      }
+                    }
+                    if (upBest.getProtocol() == RoutingProtocol.CONNECTED
+                        || upBest.getProtocol() == RoutingProtocol.LOCAL
+                        || upBest.getProtocol() == RoutingProtocol.STATIC) {
+                      SymbolicConstraint upProto =
+                          new SymbolicConstraint(
+                              ObservationPoint.bestRoute(
+                                  mc.vrf, up, PrefixTarget.of(p), RouteField.PROTOCOL),
+                              ConstraintOp.EQ,
+                              ConstraintValue.ofProtocol(upBest.getProtocol()));
+                      if (mc.assumptions.add(upProto)) {
+                        changed = true;
+                      }
+                      if (upMc.guarantees.add(upProto)) {
+                        changed = true;
+                      }
+                    } else {
+                      BigInteger req =
+                          requiredUpstreamBound(
+                              BigInteger.valueOf(g.getRhs().getLongValue()),
+                              g.getOp(),
+                              deltaRange);
+                      if (req != null
+                          && fitsInSignedLong(req)
+                          && symIntAlwaysSatisfies(upBest.getIgpMetric(), g.getOp(), req)) {
+                        SymbolicConstraint upMet =
+                            new SymbolicConstraint(
+                                upPt, g.getOp(), ConstraintValue.ofLong(req.longValueExact()));
+                        if (mc.assumptions.add(upMet)) {
+                          changed = true;
+                        }
+                        if (upMc.guarantees.add(upMet)) {
+                          changed = true;
+                        }
                       }
                     }
                   }
@@ -1485,8 +1694,8 @@ public final class BidirectionalContractRefiner {
     String curVrf = vrf;
     Prefix curP = p;
     RouteField curField = field;
-    long minShift = 0L;
-    long maxShift = 0L;
+    BigInteger minShift = BigInteger.ZERO;
+    BigInteger maxShift = BigInteger.ZERO;
     Set<String> seen = new HashSet<>();
     seen.add(curKey);
     while (transferParents.containsKey(curKey)) {
@@ -1494,8 +1703,8 @@ public final class BidirectionalContractRefiner {
       if (!seen.add(link.parentKey)) {
         break;
       }
-      minShift += link.minDelta;
-      maxShift += link.maxDelta;
+      minShift = minShift.add(BigInteger.valueOf(link.minDelta));
+      maxShift = maxShift.add(BigInteger.valueOf(link.maxDelta));
       curKey = link.parentKey;
       curDev = link.parentDev;
       curVrf = link.vrf;
@@ -1515,50 +1724,110 @@ public final class BidirectionalContractRefiner {
       long offset,
       boolean r1AsRepair,
       boolean r2AsRepair) {
-    long b1;
-    long b2;
+    BigInteger[] dom1 = effectiveRootBounds(builders, r1, s1);
+    BigInteger[] dom2 = effectiveRootBounds(builders, r2, s2);
+    if (dom1 == null || dom2 == null) {
+      return false;
+    }
+    BigInteger lo1 = dom1[0];
+    BigInteger hi1 = dom1[1];
+    BigInteger lo2 = dom2[0];
+    BigInteger hi2 = dom2[1];
+    BigInteger off = BigInteger.valueOf(offset);
+
+    BigInteger b1;
+    BigInteger b2;
     ConstraintOp op1;
     ConstraintOp op2;
     switch (op) {
       case EQ:
+        if (!r1.minShift.equals(r1.maxShift) || !r2.minShift.equals(r2.maxShift)) {
+          return false;
+        }
+        // Require v1 + d1 == v2 + d2 + offset  <=>  v1 - v2 == K, K = d2 + offset - d1.
+        BigInteger eqShift = r2.minShift.add(off).subtract(r1.minShift);
+        BigInteger interLo = lo1.max(lo2.add(eqShift));
+        BigInteger interHi = hi1.min(hi2.add(eqShift));
+        if (interLo.compareTo(interHi) > 0) {
+          return false;
+        }
         op1 = ConstraintOp.EQ;
         op2 = ConstraintOp.EQ;
-        b1 = s1.getConstant();
-        b2 = s2.getConstant();
+        b1 = interLo;
+        b2 = b1.subtract(eqShift);
         break;
       case LT:
       case LE:
-        op1 = ConstraintOp.LE;
-        op2 = ConstraintOp.GE;
-        if (numericSatisfies(
-            s1.getMaxValue() + r1.maxShift, op, s2.getMinValue() + r2.minShift + offset)) {
-          b1 = s1.getMaxValue();
-          b2 = s2.getMinValue();
-        } else {
-          // Widest sound separating threshold preserving witness satisfaction across shift bounds.
-          long strictGap = op == ConstraintOp.LT ? 1L : 0L;
-          b1 = s1.getConstant();
-          long minRequiredB2 = b1 + r1.maxShift - r2.minShift - offset + strictGap;
-          b2 = Math.max(s2.getMinValue(), Math.min(s2.getConstant(), minRequiredB2));
+        {
+          BigInteger[] sep =
+              computeUpperSeparation(lo1, hi1, r1.maxShift, lo2, hi2, r2.minShift, off,
+                  op == ConstraintOp.LT ? BigInteger.ONE : BigInteger.ZERO);
+          if (sep == null) {
+            return false;
+          }
+          op1 = ConstraintOp.LE;
+          op2 = ConstraintOp.GE;
+          b1 = sep[0];
+          b2 = sep[1];
+          break;
         }
-        break;
       case GT:
       case GE:
-        op1 = ConstraintOp.GE;
-        op2 = ConstraintOp.LE;
-        if (numericSatisfies(
-            s1.getMinValue() + r1.minShift, op, s2.getMaxValue() + r2.maxShift + offset)) {
-          b1 = s1.getMinValue();
-          b2 = s2.getMaxValue();
-        } else {
-          long strictGap = op == ConstraintOp.GT ? 1L : 0L;
-          b1 = s1.getConstant();
-          long maxAllowedB2 = b1 + r1.minShift - r2.maxShift - offset - strictGap;
-          b2 = Math.min(s2.getMaxValue(), Math.max(s2.getConstant(), maxAllowedB2));
+        {
+          BigInteger[] sep =
+              computeLowerSeparation(lo1, hi1, r1.minShift, lo2, hi2, r2.maxShift, off,
+                  op == ConstraintOp.GT ? BigInteger.ONE : BigInteger.ZERO);
+          if (sep == null) {
+            return false;
+          }
+          op1 = ConstraintOp.GE;
+          op2 = ConstraintOp.LE;
+          b1 = sep[0];
+          b2 = sep[1];
+          break;
         }
-        break;
+      case NE:
+        {
+          BigInteger[] ltSep =
+              computeUpperSeparation(
+                  lo1, hi1, r1.maxShift, lo2, hi2, r2.minShift, off, BigInteger.ONE);
+          BigInteger[] gtSep =
+              computeLowerSeparation(
+                  lo1, hi1, r1.minShift, lo2, hi2, r2.maxShift, off, BigInteger.ONE);
+          if (ltSep == null && gtSep == null) {
+            return false;
+          }
+          BigInteger ltArea =
+              ltSep == null
+                  ? BigInteger.valueOf(-1)
+                  : ltSep[0]
+                      .subtract(lo1)
+                      .add(BigInteger.ONE)
+                      .multiply(hi2.subtract(ltSep[1]).add(BigInteger.ONE));
+          BigInteger gtArea =
+              gtSep == null
+                  ? BigInteger.valueOf(-1)
+                  : hi1.subtract(gtSep[0])
+                      .add(BigInteger.ONE)
+                      .multiply(gtSep[1].subtract(lo2).add(BigInteger.ONE));
+          if (ltArea.compareTo(gtArea) >= 0 && ltSep != null) {
+            op1 = ConstraintOp.LE;
+            op2 = ConstraintOp.GE;
+            b1 = ltSep[0];
+            b2 = ltSep[1];
+          } else {
+            op1 = ConstraintOp.GE;
+            op2 = ConstraintOp.LE;
+            b1 = gtSep[0];
+            b2 = gtSep[1];
+          }
+          break;
+        }
       default:
         return false;
+    }
+    if (!fitsInSignedLong(b1) || !fitsInSignedLong(b2)) {
+      return false;
     }
     boolean added = false;
     MutableContract m1 = getOrCreate(builders, r1.dev, r1.vrf);
@@ -1567,7 +1836,7 @@ public final class BidirectionalContractRefiner {
         new SymbolicConstraint(
             ObservationPoint.bestRoute(r1.vrf, r1.dev, PrefixTarget.of(r1.prefix), r1.field),
             op1,
-            ConstraintValue.ofLong(b1)))) {
+            ConstraintValue.ofLong(b1.longValueExact())))) {
       added = true;
     }
     if (m1.guarantees.add(
@@ -1585,7 +1854,7 @@ public final class BidirectionalContractRefiner {
         new SymbolicConstraint(
             ObservationPoint.bestRoute(r2.vrf, r2.dev, PrefixTarget.of(r2.prefix), r2.field),
             op2,
-            ConstraintValue.ofLong(b2)))) {
+            ConstraintValue.ofLong(b2.longValueExact())))) {
       added = true;
     }
     if (m2.guarantees.add(
@@ -1597,6 +1866,155 @@ public final class BidirectionalContractRefiner {
       added = true;
     }
     return added;
+  }
+
+  /**
+   * Computes {@code (b1, b2)} in {@code [lo1, hi1] x [lo2, hi2]} maximizing surviving witness area
+   * such that {@code b1 + r1MaxShift <= b2 + r2MinShift + off - strictGap}.
+   */
+  @Nullable
+  private static BigInteger[] computeUpperSeparation(
+      BigInteger lo1,
+      BigInteger hi1,
+      BigInteger r1MaxShift,
+      BigInteger lo2,
+      BigInteger hi2,
+      BigInteger r2MinShift,
+      BigInteger off,
+      BigInteger strictGap) {
+    // Need b1 - b2 <= c where c = r2MinShift + off - r1MaxShift - strictGap.
+    BigInteger c = r2MinShift.add(off).subtract(r1MaxShift).subtract(strictGap);
+    if (lo1.compareTo(hi2.add(c)) > 0) {
+      return null;
+    }
+    if (hi1.compareTo(lo2.add(c)) <= 0) {
+      return new BigInteger[] {hi1, lo2};
+    }
+    BigInteger minB2 = lo2.max(lo1.subtract(c));
+    BigInteger maxB2 = hi2.min(hi1.subtract(c));
+    BigInteger targetB2 = hi2.add(lo1).subtract(c).divide(BigInteger.valueOf(2));
+    BigInteger b2 = targetB2.max(minB2).min(maxB2);
+    BigInteger b1 = hi1.min(b2.add(c));
+    return new BigInteger[] {b1, b2};
+  }
+
+  /**
+   * Computes {@code (b1, b2)} in {@code [lo1, hi1] x [lo2, hi2]} maximizing surviving witness area
+   * such that {@code b1 + r1MinShift >= b2 + r2MaxShift + off + strictGap}.
+   */
+  @Nullable
+  private static BigInteger[] computeLowerSeparation(
+      BigInteger lo1,
+      BigInteger hi1,
+      BigInteger r1MinShift,
+      BigInteger lo2,
+      BigInteger hi2,
+      BigInteger r2MaxShift,
+      BigInteger off,
+      BigInteger strictGap) {
+    // Need b1 - b2 >= d where d = r2MaxShift + off + strictGap - r1MinShift.
+    BigInteger d = r2MaxShift.add(off).add(strictGap).subtract(r1MinShift);
+    if (hi1.compareTo(lo2.add(d)) < 0) {
+      return null;
+    }
+    if (lo1.compareTo(hi2.add(d)) >= 0) {
+      return new BigInteger[] {lo1, hi2};
+    }
+    BigInteger minB2 = lo2.max(lo1.subtract(d));
+    BigInteger maxB2 = hi2.min(hi1.subtract(d));
+    BigInteger targetB2 = lo2.add(hi1).subtract(d).divide(BigInteger.valueOf(2));
+    BigInteger b2 = targetB2.max(minB2).min(maxB2);
+    BigInteger b1 = lo1.max(b2.add(d));
+    return new BigInteger[] {b1, b2};
+  }
+
+  @Nullable
+  private static BigInteger[] effectiveRootBounds(
+      Map<String, MutableContract> builders, RootChain root, SymInt sym) {
+    BigInteger lo = BigInteger.valueOf(sym.getMinValue());
+    BigInteger hi = BigInteger.valueOf(sym.getMaxValue());
+    MutableContract mc = builders.get(DeviceContract.contractKey(root.dev, root.vrf));
+    if (mc != null) {
+      for (SymbolicConstraint g : mc.guarantees) {
+        ObservationPoint lhs = g.getLhs();
+        if (lhs.getStage() != ObservationStage.BEST_ROUTE
+            || lhs.getField() != root.field
+            || !lhs.getDevice().equals(root.dev)
+            || !lhs.getVrf().equals(root.vrf)
+            || !lhs.getTarget().contains(root.prefix)
+            || g.getRhs().getKind() != ConstraintValue.Kind.LONG
+            || g.getRhs().getLongValue() == null) {
+          continue;
+        }
+        BigInteger val = BigInteger.valueOf(g.getRhs().getLongValue());
+        switch (g.getOp()) {
+          case EQ:
+            lo = lo.max(val);
+            hi = hi.min(val);
+            break;
+          case LE:
+            hi = hi.min(val);
+            break;
+          case LT:
+            hi = hi.min(val.subtract(BigInteger.ONE));
+            break;
+          case GE:
+            lo = lo.max(val);
+            break;
+          case GT:
+            lo = lo.max(val.add(BigInteger.ONE));
+            break;
+          default:
+            break;
+        }
+      }
+    }
+    return lo.compareTo(hi) <= 0 ? new BigInteger[] {lo, hi} : null;
+  }
+
+  @Nullable
+  private static BigInteger requiredUpstreamBound(
+      BigInteger childTarget, ConstraintOp op, DeltaRange deltaRange) {
+    switch (op) {
+      case LE:
+      case LT:
+        return childTarget.subtract(BigInteger.valueOf(deltaRange.max));
+      case GE:
+      case GT:
+        return childTarget.subtract(BigInteger.valueOf(deltaRange.min));
+      case EQ:
+        return deltaRange.min == deltaRange.max
+            ? childTarget.subtract(BigInteger.valueOf(deltaRange.min))
+            : null;
+      default:
+        return null;
+    }
+  }
+
+  private static boolean symIntAlwaysSatisfies(SymInt sym, ConstraintOp op, BigInteger target) {
+    BigInteger lo = BigInteger.valueOf(sym.getMinValue());
+    BigInteger hi = BigInteger.valueOf(sym.getMaxValue());
+    switch (op) {
+      case EQ:
+        return lo.equals(hi) && lo.equals(target);
+      case LE:
+        return hi.compareTo(target) <= 0;
+      case LT:
+        return hi.compareTo(target) < 0;
+      case GE:
+        return lo.compareTo(target) >= 0;
+      case GT:
+        return lo.compareTo(target) > 0;
+      case NE:
+        return hi.compareTo(target) < 0 || lo.compareTo(target) > 0;
+      default:
+        return false;
+    }
+  }
+
+  private static boolean fitsInSignedLong(BigInteger value) {
+    return value.compareTo(BigInteger.valueOf(Long.MIN_VALUE)) >= 0
+        && value.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) <= 0;
   }
 
   private static void injectTier2FixedPropagationGuardrails(
@@ -1719,7 +2137,15 @@ public final class BidirectionalContractRefiner {
           emitEdgeMatchedCommunitiesIfPresent(
               builders, mc, vrf, e.sender, dev, p, peerBest, trace.matchedCommsByEdge);
           emitEdgeExcludedCommunities(
-              builders, mc, vrf, e.sender, dev, p, peerBest, trace.excludedCommsByEdge);
+              builders,
+              mc,
+              vrf,
+              e.sender,
+              dev,
+              p,
+              peerBest,
+              trace.excludedCommsByEdge,
+              trace.exactCommunityGuardEdges);
         }
         for (String peer : chosenPeers) {
           if (isDownstreamInForwarding(peer, dev, fwd)) {
@@ -1744,7 +2170,15 @@ public final class BidirectionalContractRefiner {
           emitEdgeMatchedCommunities(
               peerMc, mc, vrf, peer, dev, p, peerBest, trace.matchedCommsByEdge);
           emitEdgeExcludedCommunities(
-              builders, mc, vrf, peer, dev, p, peerBest, trace.excludedCommsByEdge);
+              builders,
+              mc,
+              vrf,
+              peer,
+              dev,
+              p,
+              peerBest,
+              trace.excludedCommsByEdge,
+              trace.exactCommunityGuardEdges);
           String pk = peer + "|" + vrf + "|" + p;
           if (t2Seen.add(pk)) {
             t2Queue.add(new String[] {peer, vrf, p.toString()});

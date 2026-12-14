@@ -6,8 +6,10 @@ import static java.util.Objects.requireNonNull;
 import com.google.common.collect.ImmutableSortedMap;
 import java.math.BigInteger;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import javax.annotation.Nonnull;
@@ -254,23 +256,34 @@ public final class SymInt {
   public boolean canBeLessThan(SymInt other) {
     requireNonNull(other, "other");
     DiffAnalysis d = analyzeDiff(other);
-    return hasIntegerWitnessInRange(d.constant, d.gcd, d.min, d.max.min(BigInteger.valueOf(-1L)));
+    BigInteger hi = d.max.min(BigInteger.valueOf(-1L));
+    if (!hasIntegerWitnessInRange(d.constant, d.gcd, d.min, hi)) {
+      return false;
+    }
+    return hasExactBoundedWitnessInRange(d, d.min, hi);
   }
 
   /** Returns {@code true} if {@code this > other} is satisfiable over their integer domains. */
   public boolean canBeGreaterThan(SymInt other) {
     requireNonNull(other, "other");
     DiffAnalysis d = analyzeDiff(other);
-    return hasIntegerWitnessInRange(d.constant, d.gcd, d.min.max(BigInteger.ONE), d.max);
+    BigInteger lo = d.min.max(BigInteger.ONE);
+    if (!hasIntegerWitnessInRange(d.constant, d.gcd, lo, d.max)) {
+      return false;
+    }
+    return hasExactBoundedWitnessInRange(d, lo, d.max);
   }
 
   /** Returns {@code true} if {@code this == other} is satisfiable over their integer domains. */
   public boolean canEqual(SymInt other) {
     requireNonNull(other, "other");
     DiffAnalysis d = analyzeDiff(other);
-    return hasIntegerWitnessInRange(d.constant, d.gcd, BigInteger.ZERO, BigInteger.ZERO)
-        && d.min.compareTo(BigInteger.ZERO) <= 0
-        && d.max.compareTo(BigInteger.ZERO) >= 0;
+    if (!hasIntegerWitnessInRange(d.constant, d.gcd, BigInteger.ZERO, BigInteger.ZERO)
+        || d.min.compareTo(BigInteger.ZERO) > 0
+        || d.max.compareTo(BigInteger.ZERO) < 0) {
+      return false;
+    }
+    return hasExactBoundedWitnessInRange(d, BigInteger.ZERO, BigInteger.ZERO);
   }
 
   /**
@@ -284,17 +297,32 @@ public final class SymInt {
     return new long[] {saturate(d.min), saturate(d.max)};
   }
 
+  private static final int MAX_EXACT_DP_STATES = 4096;
+
   private static final class DiffAnalysis {
     final BigInteger constant;
     final BigInteger gcd;
     final BigInteger min;
     final BigInteger max;
+    final Map<String, BigInteger> terms;
+    final Map<String, VarBounds> bounds;
+    final boolean allBounded;
 
-    DiffAnalysis(BigInteger constant, BigInteger gcd, BigInteger min, BigInteger max) {
+    DiffAnalysis(
+        BigInteger constant,
+        BigInteger gcd,
+        BigInteger min,
+        BigInteger max,
+        Map<String, BigInteger> terms,
+        Map<String, VarBounds> bounds,
+        boolean allBounded) {
       this.constant = constant;
       this.gcd = gcd;
       this.min = min;
       this.max = max;
+      this.terms = terms;
+      this.bounds = bounds;
+      this.allBounded = allBounded;
     }
   }
 
@@ -319,7 +347,14 @@ public final class SymInt {
       gcd = gcd.gcd(coeff.abs());
     }
     if (diffTerms.isEmpty()) {
-      return new DiffAnalysis(diffConst, BigInteger.ZERO, diffConst, diffConst);
+      return new DiffAnalysis(
+          diffConst,
+          BigInteger.ZERO,
+          diffConst,
+          diffConst,
+          Collections.emptyMap(),
+          Collections.emptyMap(),
+          true);
     }
     Map<String, VarBounds> bounds = mergeVarBounds(_varBounds, other._varBounds);
     BigInteger intervalMin =
@@ -344,7 +379,54 @@ public final class SymInt {
     }
     BigInteger lo = allBounded ? termMin.max(intervalMin) : intervalMin;
     BigInteger hi = allBounded ? termMax.min(intervalMax) : intervalMax;
-    return new DiffAnalysis(diffConst, gcd, lo, hi);
+    return new DiffAnalysis(diffConst, gcd, lo, hi, diffTerms, bounds, allBounded);
+  }
+
+  /**
+   * Performs exact bounded integer reachability DP for multi-variable bounded affine expressions
+   * (e.g., {@code 2x + 3y = 1} with {@code x, y in {0, 1}}) when the reachable state space stays
+   * within {@link #MAX_EXACT_DP_STATES}.
+   */
+  private static boolean hasExactBoundedWitnessInRange(
+      DiffAnalysis d, BigInteger lo, BigInteger hi) {
+    if (lo.compareTo(hi) > 0) {
+      return false;
+    }
+    if (!d.allBounded || d.terms.size() <= 1) {
+      return true;
+    }
+    Set<BigInteger> reachable = new HashSet<>();
+    reachable.add(d.constant);
+    for (Map.Entry<String, BigInteger> e : d.terms.entrySet()) {
+      VarBounds vb = d.bounds.get(e.getKey());
+      if (vb == null) {
+        return true;
+      }
+      long span = vb.max - vb.min;
+      if (span < 0L || span > MAX_EXACT_DP_STATES) {
+        return true;
+      }
+      BigInteger coeff = e.getValue();
+      Set<BigInteger> next = new HashSet<>();
+      for (BigInteger cur : reachable) {
+        for (long v = vb.min; v <= vb.max; v++) {
+          next.add(cur.add(coeff.multiply(BigInteger.valueOf(v))));
+          if (next.size() > MAX_EXACT_DP_STATES) {
+            return true;
+          }
+          if (v == vb.max) {
+            break;
+          }
+        }
+      }
+      reachable = next;
+    }
+    for (BigInteger val : reachable) {
+      if (val.compareTo(lo) >= 0 && val.compareTo(hi) <= 0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static boolean hasIntegerWitnessInRange(

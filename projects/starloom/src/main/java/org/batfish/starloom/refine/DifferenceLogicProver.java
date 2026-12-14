@@ -89,19 +89,11 @@ public final class DifferenceLogicProver {
       return errors;
     }
 
-    Map<String, Set<String>> reverseDeps = buildReverseContractDeps(contracts);
+    Map<String, Set<String>> predGraph = buildPrefixPredecessorGraph(contracts);
+    Map<String, Set<String>> succGraph = invertGraph(predGraph);
+    Map<String, DifferenceGraph> consumerDiffCache = new LinkedHashMap<>();
     for (DeviceContract c : contracts.values()) {
       if (c.getAssumptions().isEmpty()) {
-        continue;
-      }
-      // Derive difference bounds strictly from non-descendant contracts (excluding c and any
-      // contract transitively depending on c) so circular self-justification is impossible.
-      Set<String> excluded = collectSelfAndDescendants(c.getContractKey(), reverseDeps);
-      DifferenceGraph diff = buildDifferenceGraph(contracts, excluded);
-      if (diff.hasNegativeCycle) {
-        errors.add(
-            "Inconsistent upstream numeric guarantees (negative difference cycle) for "
-                + c.getContractKey());
         continue;
       }
       for (SymbolicConstraint a : c.getAssumptions()) {
@@ -114,7 +106,8 @@ public final class DifferenceLogicProver {
             if (nbr == null || nbr.getGuarantees().isEmpty()) {
               errors.add(
                   "Missing compositional provider contract " + nbrKey + " for " + a.canonicalKey());
-            } else if (!guaranteesEntailUnary(nbr, a, diff)) {
+            } else if (!guaranteesEntailUnary(
+                c, nbr, a, contracts, predGraph, succGraph, consumerDiffCache)) {
               errors.add(
                   "Provider "
                       + nbrKey
@@ -155,7 +148,9 @@ public final class DifferenceLogicProver {
           continue;
         }
 
-        if (diffGraphEntailsRelativeRef(lhs, a.getOp(), ref, a.getRhs(), diff)) {
+        if (diffGraphEntailsRelativeRef(
+            c, lhs, a.getOp(), ref, a.getRhs(), contracts, predGraph, succGraph,
+            consumerDiffCache)) {
           continue;
         }
 
@@ -190,6 +185,41 @@ public final class DifferenceLogicProver {
   }
 
   /**
+   * Returns {@code true} iff the single {@code RELATIVE_REF} assumption {@code assumption} on
+   * {@code consumerContractKey} is already logically entailed by strictly upstream guarantees in
+   * {@code contracts} (and {@code contracts} has no global numeric inconsistency).
+   */
+  public static boolean isRelativeAssumptionDischarged(
+      @Nonnull Map<String, DeviceContract> contracts,
+      @Nonnull String consumerContractKey,
+      @Nonnull SymbolicConstraint assumption) {
+    if (assumption.getRhs().getKind() != ConstraintValue.Kind.RELATIVE_REF
+        || assumption.getRhs().getRefPoint() == null) {
+      return false;
+    }
+    DeviceContract consumer = contracts.get(consumerContractKey);
+    if (consumer == null) {
+      return false;
+    }
+    DifferenceGraph globalDiff = buildDifferenceGraph(contracts, Collections.emptySet());
+    if (globalDiff.hasNegativeCycle) {
+      return false;
+    }
+    Map<String, Set<String>> predGraph = buildPrefixPredecessorGraph(contracts);
+    Map<String, Set<String>> succGraph = invertGraph(predGraph);
+    return diffGraphEntailsRelativeRef(
+        consumer,
+        assumption.getLhs(),
+        assumption.getOp(),
+        assumption.getRhs().getRefPoint(),
+        assumption.getRhs(),
+        contracts,
+        predGraph,
+        succGraph,
+        new LinkedHashMap<>());
+  }
+
+  /**
    * Verifies via Kahn topological sort that the synthesized {@code (device, vrf, prefix)}
    * Assume-Guarantee dependency graph is strictly acyclic across assumptions and cross-prefix
    * {@code RELATIVE_REF} transfer guarantees (catching self-loops, same-device cross-VRF cycles,
@@ -213,10 +243,9 @@ public final class DifferenceLogicProver {
           if (a.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF) {
             ObservationPoint ref = a.getRhs().getRefPoint();
             if (ref != null) {
-              for (Prefix rp : ref.getTarget().getMembers()) {
-                String refProviderNode = depNode(ref.getDevice(), ref.getVrf(), rp);
-                addDepEdge(refProviderNode, consumerNode, adj, inDegree);
-              }
+              Prefix rp = ref.getTarget().contains(p) ? p : ref.getTarget().getRepresentative();
+              String refProviderNode = depNode(ref.getDevice(), ref.getVrf(), rp);
+              addDepEdge(refProviderNode, consumerNode, adj, inDegree);
             }
           }
         }
@@ -228,10 +257,9 @@ public final class DifferenceLogicProver {
           if (ref != null) {
             for (Prefix p : g.getLhs().getTarget().getMembers()) {
               String targetNode = depNode(g.getLhs().getDevice(), g.getLhs().getVrf(), p);
-              for (Prefix rp : ref.getTarget().getMembers()) {
-                String refNode = depNode(ref.getDevice(), ref.getVrf(), rp);
-                addDepEdge(refNode, targetNode, adj, inDegree);
-              }
+              Prefix rp = ref.getTarget().contains(p) ? p : ref.getTarget().getRepresentative();
+              String refNode = depNode(ref.getDevice(), ref.getVrf(), rp);
+              addDepEdge(refNode, targetNode, adj, inDegree);
             }
           }
         }
@@ -307,6 +335,8 @@ public final class DifferenceLogicProver {
     final Map<String, Integer> nodeIndex = new LinkedHashMap<>();
     final Set<String> explicitlyConstrained = new HashSet<>();
     final List<Object[]> rawEdges = new ArrayList<>();
+    final List<Object[]> rawDisequalities = new ArrayList<>();
+    final Map<String, Set<BigInteger>> canonicalDisequalities = new LinkedHashMap<>();
     @Nullable BigInteger[][] dist;
     boolean hasNegativeCycle;
 
@@ -322,6 +352,12 @@ public final class DifferenceLogicProver {
       int u = indexOf(from);
       int v = indexOf(to);
       rawEdges.add(new Object[] {u, v, weight});
+    }
+
+    void addDisequality(String from, String to, BigInteger forbiddenDelta) {
+      int u = indexOf(from);
+      int v = indexOf(to);
+      rawDisequalities.add(new Object[] {u, v, forbiddenDelta});
     }
 
     void addUnary(String key, ConstraintOp op, BigInteger val) {
@@ -342,6 +378,9 @@ public final class DifferenceLogicProver {
           break;
         case GT:
           addUpperDiff(key, ZERO_NODE, val.add(BigInteger.ONE).negate());
+          break;
+        case NE:
+          addDisequality(ZERO_NODE, key, val);
           break;
         default:
           break;
@@ -366,6 +405,9 @@ public final class DifferenceLogicProver {
           break;
         case GT:
           addUpperDiff(lhsKey, refKey, delta.add(BigInteger.ONE).negate());
+          break;
+        case NE:
+          addDisequality(refKey, lhsKey, delta);
           break;
         default:
           break;
@@ -408,10 +450,72 @@ public final class DifferenceLogicProver {
       for (int i = 0; i < n; i++) {
         if (d[i][i] != null && d[i][i].signum() < 0) {
           neg = true;
+          break;
+        }
+      }
+      canonicalDisequalities.clear();
+      if (!rawDisequalities.isEmpty()) {
+        for (Object[] deq : rawDisequalities) {
+          int u = (Integer) deq[0];
+          int v = (Integer) deq[1];
+          BigInteger forbidden = (BigInteger) deq[2];
+          if (u == v) {
+            if (forbidden.signum() == 0) {
+              neg = true;
+            }
+            continue;
+          }
+          int a = Math.min(u, v);
+          int b = Math.max(u, v);
+          BigInteger norm = (u < v) ? forbidden : forbidden.negate();
+          canonicalDisequalities.computeIfAbsent(a + ":" + b, k -> new HashSet<>()).add(norm);
+        }
+        if (!neg) {
+          for (Map.Entry<String, Set<BigInteger>> e : canonicalDisequalities.entrySet()) {
+            String[] parts = e.getKey().split(":");
+            int a = Integer.parseInt(parts[0]);
+            int b = Integer.parseInt(parts[1]);
+            BigInteger hi = d[a][b];
+            BigInteger negLo = d[b][a];
+            if (hi == null || negLo == null) {
+              continue;
+            }
+            BigInteger lo = negLo.negate();
+            if (lo.compareTo(hi) > 0) {
+              neg = true;
+              break;
+            }
+            BigInteger width = hi.subtract(lo).add(BigInteger.ONE);
+            Set<BigInteger> excl = e.getValue();
+            if (width.compareTo(BigInteger.valueOf(excl.size())) <= 0) {
+              boolean allExcluded = true;
+              for (BigInteger v = lo; v.compareTo(hi) <= 0; v = v.add(BigInteger.ONE)) {
+                if (!excl.contains(v)) {
+                  allExcluded = false;
+                  break;
+                }
+              }
+              if (allExcluded) {
+                neg = true;
+                break;
+              }
+            }
+          }
         }
       }
       this.dist = d;
       this.hasNegativeCycle = neg;
+    }
+
+    boolean hasExplicitDisequality(int u, int v, BigInteger delta) {
+      if (u == v) {
+        return delta.signum() != 0;
+      }
+      int a = Math.min(u, v);
+      int b = Math.max(u, v);
+      BigInteger norm = (u < v) ? delta : delta.negate();
+      Set<BigInteger> excl = canonicalDisequalities.get(a + ":" + b);
+      return excl != null && excl.contains(norm);
     }
 
     boolean entailsUnary(String key, ConstraintOp op, BigInteger target) {
@@ -440,7 +544,8 @@ public final class DifferenceLogicProver {
               && negLo.compareTo(target.negate()) <= 0;
         case NE:
           return (hi != null && hi.compareTo(target) < 0)
-              || (negLo != null && negLo.compareTo(target.negate()) < 0);
+              || (negLo != null && negLo.compareTo(target.negate()) < 0)
+              || hasExplicitDisequality(0, idx, target);
         default:
           return false;
       }
@@ -479,52 +584,99 @@ public final class DifferenceLogicProver {
               && maxRefMinusLhs.compareTo(delta.negate()) <= 0;
         case NE:
           return (maxLhsMinusRef != null && maxLhsMinusRef.compareTo(delta) < 0)
-              || (maxRefMinusLhs != null && maxRefMinusLhs.compareTo(delta.negate()) < 0);
+              || (maxRefMinusLhs != null && maxRefMinusLhs.compareTo(delta.negate()) < 0)
+              || hasExplicitDisequality(i2, i1, delta);
         default:
           return false;
       }
     }
   }
 
-  private static Map<String, Set<String>> buildReverseContractDeps(
+  private static Map<String, Set<String>> buildPrefixPredecessorGraph(
       Map<String, DeviceContract> contracts) {
-    Map<String, Set<String>> rev = new LinkedHashMap<>();
+    Map<String, Set<String>> preds = new LinkedHashMap<>();
     for (DeviceContract c : contracts.values()) {
-      String cKey = c.getContractKey();
       for (SymbolicConstraint a : c.getAssumptions()) {
         ObservationPoint lhs = a.getLhs();
-        if (!lhs.getDevice().equals(c.getDevice()) || !lhs.getVrf().equals(c.getVrf())) {
-          String uKey = DeviceContract.contractKey(lhs.getDevice(), lhs.getVrf());
-          rev.computeIfAbsent(uKey, k -> new HashSet<>()).add(cKey);
+        for (Prefix p : lhs.getTarget().getMembers()) {
+          String consumerNode = depNode(c.getDevice(), c.getVrf(), p);
+          String lhsNode = depNode(lhs.getDevice(), lhs.getVrf(), p);
+          if (!lhsNode.equals(consumerNode)) {
+            preds.computeIfAbsent(consumerNode, k -> new HashSet<>()).add(lhsNode);
+          }
+          if (a.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF
+              && a.getRhs().getRefPoint() != null) {
+            ObservationPoint ref = a.getRhs().getRefPoint();
+            Prefix rp = ref.getTarget().contains(p) ? p : ref.getTarget().getRepresentative();
+            String refNode = depNode(ref.getDevice(), ref.getVrf(), rp);
+            if (!refNode.equals(consumerNode)) {
+              preds.computeIfAbsent(consumerNode, k -> new HashSet<>()).add(refNode);
+            }
+          }
         }
-        if (a.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF
-            && a.getRhs().getRefPoint() != null) {
-          ObservationPoint ref = a.getRhs().getRefPoint();
-          if (!ref.getDevice().equals(c.getDevice()) || !ref.getVrf().equals(c.getVrf())) {
-            String uKey = DeviceContract.contractKey(ref.getDevice(), ref.getVrf());
-            rev.computeIfAbsent(uKey, k -> new HashSet<>()).add(cKey);
+      }
+      for (SymbolicConstraint g : c.getGuarantees()) {
+        if (g.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF
+            && g.getRhs().getRefPoint() != null) {
+          ObservationPoint lhs = g.getLhs();
+          ObservationPoint ref = g.getRhs().getRefPoint();
+          for (Prefix p : lhs.getTarget().getMembers()) {
+            String targetNode = depNode(lhs.getDevice(), lhs.getVrf(), p);
+            Prefix rp = ref.getTarget().contains(p) ? p : ref.getTarget().getRepresentative();
+            String refNode = depNode(ref.getDevice(), ref.getVrf(), rp);
+            if (!refNode.equals(targetNode)) {
+              preds.computeIfAbsent(targetNode, k -> new HashSet<>()).add(refNode);
+            }
           }
         }
       }
     }
-    return rev;
+    return preds;
   }
 
-  private static Set<String> collectSelfAndDescendants(
-      String startKey, Map<String, Set<String>> reverseDeps) {
-    Set<String> excluded = new HashSet<>();
+  private static Map<String, Set<String>> invertGraph(Map<String, Set<String>> preds) {
+    Map<String, Set<String>> succs = new LinkedHashMap<>();
+    for (Map.Entry<String, Set<String>> e : preds.entrySet()) {
+      String to = e.getKey();
+      for (String from : e.getValue()) {
+        succs.computeIfAbsent(from, k -> new HashSet<>()).add(to);
+      }
+    }
+    return succs;
+  }
+
+  private static Set<String> collectReachable(String startNode, Map<String, Set<String>> graph) {
+    Set<String> visited = new HashSet<>();
     Deque<String> queue = new ArrayDeque<>();
-    excluded.add(startKey);
-    queue.add(startKey);
+    visited.add(startNode);
+    queue.add(startNode);
     while (!queue.isEmpty()) {
       String cur = queue.poll();
-      for (String dep : reverseDeps.getOrDefault(cur, Collections.emptySet())) {
-        if (excluded.add(dep)) {
-          queue.add(dep);
+      for (String next : graph.getOrDefault(cur, Collections.emptySet())) {
+        if (visited.add(next)) {
+          queue.add(next);
         }
       }
     }
-    return excluded;
+    return visited;
+  }
+
+  private static DifferenceGraph getConsumerPrefixDiffGraph(
+      String consumerNode,
+      Map<String, DeviceContract> contracts,
+      Map<String, Set<String>> predGraph,
+      Map<String, Set<String>> succGraph,
+      Map<String, DifferenceGraph> cache) {
+    DifferenceGraph existing = cache.get(consumerNode);
+    if (existing != null) {
+      return existing;
+    }
+    Set<String> allowed = collectReachable(consumerNode, predGraph);
+    Set<String> descendants = collectReachable(consumerNode, succGraph);
+    allowed.removeAll(descendants);
+    DifferenceGraph built = buildDifferenceGraphForNodes(contracts, allowed);
+    cache.put(consumerNode, built);
+    return built;
   }
 
   private static DifferenceGraph buildDifferenceGraph(
@@ -534,43 +686,72 @@ public final class DifferenceLogicProver {
       if (excludedContractKeys.contains(c.getContractKey())) {
         continue;
       }
-      for (SymbolicConstraint g : c.getGuarantees()) {
-        ObservationPoint lhs = g.getLhs();
-        if (lhs.getStage() != ObservationStage.BEST_ROUTE
-            || !isNumericRouteField(lhs.getField())) {
-          continue;
-        }
-        ConstraintValue rhs = g.getRhs();
-        if (rhs.getKind() == ConstraintValue.Kind.LONG && rhs.getLongValue() != null) {
-          BigInteger val = BigInteger.valueOf(rhs.getLongValue());
-          for (Prefix m : lhs.getTarget().getMembers()) {
-            String key = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
-            graph.addUnary(key, g.getOp(), val);
-          }
-        } else if (rhs.getKind() == ConstraintValue.Kind.RELATIVE_REF
-            && rhs.getRefPoint() != null) {
-          ObservationPoint ref = rhs.getRefPoint();
-          BigInteger delta = BigInteger.valueOf(rhs.getOffset());
-          for (Prefix m : lhs.getTarget().getMembers()) {
-            Prefix refPrefix =
-                ref.getTarget().contains(m) ? m : ref.getTarget().getRepresentative();
-            String lhsKey = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
-            String refKey =
-                numericPointKey(ref.getDevice(), ref.getVrf(), refPrefix, ref.getField());
-            graph.addRelative(lhsKey, g.getOp(), refKey, delta);
-          }
-        }
-      }
+      addContractNumericGuarantees(c, null, graph);
     }
     graph.close();
     return graph;
   }
 
-  private static boolean guaranteesEntailUnary(
-      DeviceContract nbr, SymbolicConstraint a, DifferenceGraph diff) {
-    if (nbr.getGuarantees().contains(a)) {
-      return true;
+  private static DifferenceGraph buildDifferenceGraphForNodes(
+      Map<String, DeviceContract> contracts, Set<String> allowedPrefixNodes) {
+    DifferenceGraph graph = new DifferenceGraph();
+    for (DeviceContract c : contracts.values()) {
+      addContractNumericGuarantees(c, allowedPrefixNodes, graph);
     }
+    graph.close();
+    return graph;
+  }
+
+  private static void addContractNumericGuarantees(
+      DeviceContract c, @Nullable Set<String> allowedPrefixNodes, DifferenceGraph graph) {
+    for (SymbolicConstraint g : c.getGuarantees()) {
+      ObservationPoint lhs = g.getLhs();
+      if (lhs.getStage() != ObservationStage.BEST_ROUTE
+          || !isNumericRouteField(lhs.getField())) {
+        continue;
+      }
+      ConstraintValue rhs = g.getRhs();
+      if (rhs.getKind() == ConstraintValue.Kind.LONG && rhs.getLongValue() != null) {
+        BigInteger val = BigInteger.valueOf(rhs.getLongValue());
+        for (Prefix m : lhs.getTarget().getMembers()) {
+          String lhsNode = depNode(lhs.getDevice(), lhs.getVrf(), m);
+          if (allowedPrefixNodes != null && !allowedPrefixNodes.contains(lhsNode)) {
+            continue;
+          }
+          String key = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
+          graph.addUnary(key, g.getOp(), val);
+        }
+      } else if (rhs.getKind() == ConstraintValue.Kind.RELATIVE_REF
+          && rhs.getRefPoint() != null) {
+        ObservationPoint ref = rhs.getRefPoint();
+        BigInteger delta = BigInteger.valueOf(rhs.getOffset());
+        for (Prefix m : lhs.getTarget().getMembers()) {
+          Prefix refPrefix =
+              ref.getTarget().contains(m) ? m : ref.getTarget().getRepresentative();
+          String lhsNode = depNode(lhs.getDevice(), lhs.getVrf(), m);
+          String refNode = depNode(ref.getDevice(), ref.getVrf(), refPrefix);
+          if (allowedPrefixNodes != null
+              && (!allowedPrefixNodes.contains(lhsNode)
+                  || !allowedPrefixNodes.contains(refNode))) {
+            continue;
+          }
+          String lhsKey = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
+          String refKey =
+              numericPointKey(ref.getDevice(), ref.getVrf(), refPrefix, ref.getField());
+          graph.addRelative(lhsKey, g.getOp(), refKey, delta);
+        }
+      }
+    }
+  }
+
+  private static boolean guaranteesEntailUnary(
+      DeviceContract consumer,
+      DeviceContract nbr,
+      SymbolicConstraint a,
+      Map<String, DeviceContract> contracts,
+      Map<String, Set<String>> predGraph,
+      Map<String, Set<String>> succGraph,
+      Map<String, DifferenceGraph> consumerDiffCache) {
     ObservationPoint lhs = a.getLhs();
     if (lhs.getStage() == ObservationStage.BEST_ROUTE
         && isNumericRouteField(lhs.getField())
@@ -578,11 +759,21 @@ public final class DifferenceLogicProver {
         && a.getRhs().getLongValue() != null) {
       BigInteger target = BigInteger.valueOf(a.getRhs().getLongValue());
       for (Prefix m : lhs.getTarget().getMembers()) {
+        String consumerNode = depNode(consumer.getDevice(), consumer.getVrf(), m);
+        DifferenceGraph diff =
+            getConsumerPrefixDiffGraph(
+                consumerNode, contracts, predGraph, succGraph, consumerDiffCache);
+        if (diff.hasNegativeCycle) {
+          return false;
+        }
         String key = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
         if (!diff.entailsUnary(key, a.getOp(), target)) {
           return false;
         }
       }
+      return true;
+    }
+    if (nbr.getGuarantees().contains(a)) {
       return true;
     }
     if (lhs.getStage() == ObservationStage.BEST_ROUTE
@@ -593,13 +784,24 @@ public final class DifferenceLogicProver {
   }
 
   private static boolean diffGraphEntailsRelativeRef(
+      DeviceContract consumer,
       ObservationPoint lhs,
       ConstraintOp op,
       ObservationPoint ref,
       ConstraintValue rhsVal,
-      DifferenceGraph diff) {
+      Map<String, DeviceContract> contracts,
+      Map<String, Set<String>> predGraph,
+      Map<String, Set<String>> succGraph,
+      Map<String, DifferenceGraph> consumerDiffCache) {
     BigInteger delta = BigInteger.valueOf(rhsVal.getOffset());
     for (Prefix m : lhs.getTarget().getMembers()) {
+      String consumerNode = depNode(consumer.getDevice(), consumer.getVrf(), m);
+      DifferenceGraph diff =
+          getConsumerPrefixDiffGraph(
+              consumerNode, contracts, predGraph, succGraph, consumerDiffCache);
+      if (diff.hasNegativeCycle) {
+        return false;
+      }
       Prefix refPrefix = ref.getTarget().contains(m) ? m : ref.getTarget().getRepresentative();
       String k1 = numericPointKey(lhs.getDevice(), lhs.getVrf(), m, lhs.getField());
       String k2 = numericPointKey(ref.getDevice(), ref.getVrf(), refPrefix, ref.getField());
@@ -633,7 +835,12 @@ public final class DifferenceLogicProver {
       DeviceContract nbr, SymbolicConstraint a) {
     ObservationPoint lhs = a.getLhs();
     for (Prefix m : lhs.getTarget().getMembers()) {
-      boolean entailed = false;
+      Set<StandardCommunity> mustHave = new HashSet<>();
+      Set<StandardCommunity> mustNotHave = new HashSet<>();
+      Set<StandardCommunity> exactSet = null;
+      Set<Set<StandardCommunity>> forbiddenExactSets = new HashSet<>();
+      boolean inconsistent = false;
+
       for (SymbolicConstraint g : nbr.getGuarantees()) {
         if (g.getLhs().getStage() != ObservationStage.BEST_ROUTE
             || g.getLhs().getField() != RouteField.COMMUNITIES
@@ -642,26 +849,88 @@ public final class DifferenceLogicProver {
             || !g.getLhs().getTarget().contains(m)) {
           continue;
         }
-        if (a.getOp() == ConstraintOp.CONTAINS && a.getRhs().getCommunityValue() != null) {
-          StandardCommunity want = a.getRhs().getCommunityValue();
-          if ((g.getOp() == ConstraintOp.CONTAINS && want.equals(g.getRhs().getCommunityValue()))
-              || ((g.getOp() == ConstraintOp.CONTAINS_ALL || g.getOp() == ConstraintOp.EQ)
-                  && g.getRhs().getCommunitySet().contains(want))) {
-            entailed = true;
+        switch (g.getOp()) {
+          case CONTAINS:
+            if (g.getRhs().getCommunityValue() != null) {
+              mustHave.add(g.getRhs().getCommunityValue());
+            }
             break;
-          }
-        } else if (a.getOp() == ConstraintOp.NOT_CONTAINS
-            && a.getRhs().getCommunityValue() != null) {
-          StandardCommunity forbid = a.getRhs().getCommunityValue();
-          if ((g.getOp() == ConstraintOp.NOT_CONTAINS
-                  && forbid.equals(g.getRhs().getCommunityValue()))
-              || (g.getOp() == ConstraintOp.DISJOINT_FROM
-                  && g.getRhs().getCommunitySet().contains(forbid))
-              || (g.getOp() == ConstraintOp.EQ && !g.getRhs().getCommunitySet().contains(forbid))) {
-            entailed = true;
+          case NOT_CONTAINS:
+            if (g.getRhs().getCommunityValue() != null) {
+              mustNotHave.add(g.getRhs().getCommunityValue());
+            }
             break;
-          }
+          case CONTAINS_ALL:
+            mustHave.addAll(g.getRhs().getCommunitySet());
+            break;
+          case DISJOINT_FROM:
+            mustNotHave.addAll(g.getRhs().getCommunitySet());
+            break;
+          case EQ:
+            Set<StandardCommunity> eqSet = g.getRhs().getCommunitySet();
+            if (exactSet != null && !exactSet.equals(eqSet)) {
+              inconsistent = true;
+            } else {
+              exactSet = eqSet;
+              mustHave.addAll(eqSet);
+            }
+            break;
+          case NE:
+            forbiddenExactSets.add(g.getRhs().getCommunitySet());
+            break;
+          default:
+            break;
         }
+      }
+      if (inconsistent
+          || !Collections.disjoint(mustHave, mustNotHave)
+          || (exactSet != null
+              && (!exactSet.containsAll(mustHave)
+                  || !Collections.disjoint(exactSet, mustNotHave)
+                  || forbiddenExactSets.contains(exactSet)))) {
+        return false;
+      }
+
+      boolean entailed = false;
+      switch (a.getOp()) {
+        case CONTAINS:
+          entailed =
+              a.getRhs().getCommunityValue() != null
+                  && mustHave.contains(a.getRhs().getCommunityValue());
+          break;
+        case NOT_CONTAINS:
+          StandardCommunity forbid = a.getRhs().getCommunityValue();
+          entailed =
+              forbid != null
+                  && (mustNotHave.contains(forbid)
+                      || (exactSet != null && !exactSet.contains(forbid)));
+          break;
+        case CONTAINS_ALL:
+          entailed = mustHave.containsAll(a.getRhs().getCommunitySet());
+          break;
+        case DISJOINT_FROM:
+          entailed = true;
+          for (StandardCommunity c : a.getRhs().getCommunitySet()) {
+            if (!mustNotHave.contains(c) && (exactSet == null || exactSet.contains(c))) {
+              entailed = false;
+              break;
+            }
+          }
+          break;
+        case EQ:
+          entailed = exactSet != null && exactSet.equals(a.getRhs().getCommunitySet());
+          break;
+        case NE:
+          Set<StandardCommunity> neSet = a.getRhs().getCommunitySet();
+          entailed =
+              forbiddenExactSets.contains(neSet)
+                  || (exactSet != null && !exactSet.equals(neSet))
+                  || !neSet.containsAll(mustHave)
+                  || !Collections.disjoint(mustNotHave, neSet);
+          break;
+        default:
+          entailed = false;
+          break;
       }
       if (!entailed) {
         return false;

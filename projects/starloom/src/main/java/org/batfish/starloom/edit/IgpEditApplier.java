@@ -2,6 +2,7 @@ package org.batfish.starloom.edit;
 
 import static com.google.common.base.Preconditions.checkArgument;
 
+import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
 import java.util.SortedMap;
@@ -51,7 +52,7 @@ public final class IgpEditApplier implements EditApplier {
         applySetOspfCost(iface, Integer.parseInt(p.get("cost")));
         break;
       case SET_OSPF_PASSIVE:
-        applySetOspfPassive(configs, iface, parseStrictBoolean(p.get("passive"), "passive"));
+        applySetOspfPassive(iface, parseStrictBoolean(p.get("passive"), "passive"));
         break;
       case SET_ISIS_METRIC:
         applySetIsisMetric(iface, p.getOrDefault("level", "both"), Long.parseLong(p.get("metric")));
@@ -85,8 +86,7 @@ public final class IgpEditApplier implements EditApplier {
     cur.setCost(cost);
   }
 
-  private static void applySetOspfPassive(
-      SortedMap<String, Configuration> configs, Interface iface, boolean passive) {
+  private static void applySetOspfPassive(Interface iface, boolean passive) {
     OspfInterfaceSettings cur = iface.getOspfSettings();
     checkArgument(
         cur != null,
@@ -108,7 +108,9 @@ public final class IgpEditApplier implements EditApplier {
             .setProcess(cur.getProcess())
             .build();
     iface.setOspfSettings(updated);
-    OspfTopologyUtils.initNeighborConfigs(NetworkConfigurations.of(configs));
+    Configuration owner = iface.getOwner();
+    OspfTopologyUtils.initNeighborConfigs(
+        NetworkConfigurations.of(Collections.singletonMap(owner.getHostname(), owner)));
   }
 
   private static void applySetIsisMetric(Interface iface, String level, long metric) {

@@ -301,10 +301,8 @@ public final class TriggerLocalizer {
         for (Prefix member : intent.getTarget().getMembers()) {
           if (repairPrefixes.add(member)) {
             for (BatfishSimulationAdapter.ForwardingRow row :
-                inspector.getAclBlockedRows(device, member)) {
-              if (vrf.equals(row.getVrf())) {
-                aclBlocked.add(row);
-              }
+                inspector.getAclBlockedRows(vrf, device, member)) {
+              aclBlocked.add(row);
             }
           }
         }

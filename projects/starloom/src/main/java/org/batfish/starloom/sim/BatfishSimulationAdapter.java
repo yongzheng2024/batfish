@@ -20,10 +20,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -35,23 +35,39 @@ import org.batfish.common.NetworkSnapshot;
 import org.batfish.common.topology.IpOwners;
 import org.batfish.config.Settings;
 import org.batfish.datamodel.AbstractRoute;
+import org.batfish.datamodel.AclIpSpace;
+import org.batfish.datamodel.AclIpSpaceLine;
+import org.batfish.datamodel.AclLine;
 import org.batfish.datamodel.AnnotatedRoute;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.DataPlane;
+import org.batfish.datamodel.ExprAclLine;
 import org.batfish.datamodel.Flow;
 import org.batfish.datamodel.ForwardingAnalysis;
 import org.batfish.datamodel.GenericRib;
+import org.batfish.datamodel.HeaderSpace;
 import org.batfish.datamodel.Interface;
 import org.batfish.datamodel.Ip;
 import org.batfish.datamodel.IpAccessList;
+import org.batfish.datamodel.IpIpSpace;
 import org.batfish.datamodel.IpSpace;
 import org.batfish.datamodel.IpSpaceMetadata;
+import org.batfish.datamodel.IpSpaceReference;
+import org.batfish.datamodel.IpWildcard;
+import org.batfish.datamodel.IpWildcardIpSpace;
+import org.batfish.datamodel.IpWildcardSetIpSpace;
 import org.batfish.datamodel.LineAction;
 import org.batfish.datamodel.Prefix;
+import org.batfish.datamodel.PrefixIpSpace;
 import org.batfish.datamodel.Route;
 import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.Topology;
+import org.batfish.datamodel.acl.AclLineMatchExpr;
+import org.batfish.datamodel.acl.AndMatchExpr;
+import org.batfish.datamodel.acl.MatchHeaderSpace;
+import org.batfish.datamodel.acl.NotMatchExpr;
+import org.batfish.datamodel.acl.OrMatchExpr;
 import org.batfish.datamodel.bgp.BgpTopology;
 import org.batfish.datamodel.collections.NodeInterfacePair;
 import org.batfish.datamodel.route.nh.NextHopDiscard;
@@ -500,7 +516,7 @@ public final class BatfishSimulationAdapter {
                     .computeIfAbsent(edge.getTail(), k -> new LinkedHashSet<>())
                     .add(edge.getNode2()));
 
-    List<ForwardingRow> rows = collectCornettoRows(configs, idp, l3);
+    List<ForwardingRow> rows = collectCornettoRows(configs, idp, l3, ipOwners);
     Map<String, Map<Prefix, ForwardingGraph>> graphsByVrf =
         buildCornettoForwardingGraphsByVrf(rows, configs, l3, l3NeighborsByIface, ipOwners);
 
@@ -601,7 +617,10 @@ public final class BatfishSimulationAdapter {
   }
 
   private static List<ForwardingRow> collectCornettoRows(
-      SortedMap<String, Configuration> configs, IncrementalDataPlane dp, Topology l3) {
+      SortedMap<String, Configuration> configs,
+      IncrementalDataPlane dp,
+      Topology l3,
+      Map<Ip, Set<String>> ipOwners) {
     ForwardingAnalysis fa = dp.getForwardingAnalysis();
     List<ForwardingRow> rows = new ArrayList<>();
 
@@ -618,15 +637,18 @@ public final class BatfishSimulationAdapter {
         List<AbstractRoute> sortedRoutes =
             rib.getRoutes().stream().sorted(CORNETTO_ROUTE_ORDER).collect(Collectors.toList());
         for (AbstractRoute route : sortedRoutes) {
-          String iface = resolveInterface(route, rib);
+          ResolvedEgress egress = resolveEgress(route, rib);
+          String iface = egress.iface;
+          Ip resolvedNhIp = egress.nextHopIp;
           List<Ip> samples = sampleDestinations(route.getNetwork());
-          String action = filterAction(config, iface, route.getNextHopIp(), samples, configs, l3);
+          String action =
+              filterAction(
+                  config, iface, resolvedNhIp, route.getNetwork(), samples, configs, l3, ipOwners);
           if (action == null) {
             action = routeAction(node, vrf, route, iface, samples, fa, config.getIpSpaces());
           }
           rows.add(
-              new ForwardingRow(
-                  node, vrf, route.getNetwork(), action, iface, route.getNextHopIp()));
+              new ForwardingRow(node, vrf, route.getNetwork(), action, iface, resolvedNhIp));
         }
       }
     }
@@ -796,10 +818,26 @@ public final class BatfishSimulationAdapter {
   }
 
   @Nullable
-  private static String resolveInterface(
+  private static final class ResolvedEgress {
+    @Nullable final String iface;
+    @Nullable final Ip nextHopIp;
+
+    ResolvedEgress(@Nullable String iface, @Nullable Ip nextHopIp) {
+      this.iface = iface;
+      this.nextHopIp = nextHopIp;
+    }
+  }
+
+  /**
+   * Resolves both the physical egress interface and immediate physical next-hop IP for a
+   * (potentially recursive) route, so forwarding graphs always point to the actual transit router
+   * rather than jumping to a remote third-party recursive next hop.
+   */
+  private static ResolvedEgress resolveEgress(
       AbstractRoute route, GenericRib<AnnotatedRoute<AbstractRoute>> rib) {
     String iface = nullableNextHopInterface(route);
     Ip address = route.getNextHopIp();
+    Ip resolvedNh = address;
     Set<Ip> seen = new HashSet<>();
     while (iface == null
         && address != null
@@ -811,20 +849,28 @@ public final class BatfishSimulationAdapter {
               .map(AnnotatedRoute::getRoute)
               .sorted(CORNETTO_ROUTE_ORDER)
               .collect(Collectors.toList());
-      iface =
+      AbstractRoute resolved =
           matches.stream()
-              .map(BatfishSimulationAdapter::nullableNextHopInterface)
-              .filter(Objects::nonNull)
+              .filter(r -> nullableNextHopInterface(r) != null)
               .findFirst()
               .orElse(null);
+      if (resolved != null) {
+        iface = nullableNextHopInterface(resolved);
+        Ip stepNh = resolved.getNextHopIp();
+        resolvedNh = (stepNh != null && !Ip.AUTO.equals(stepNh)) ? stepNh : address;
+        break;
+      }
       address =
           matches.stream()
               .map(AbstractRoute::getNextHopIp)
               .filter(ip -> ip != null && !Ip.AUTO.equals(ip))
               .findFirst()
               .orElse(null);
+      if (address != null) {
+        resolvedNh = address;
+      }
     }
-    return iface;
+    return new ResolvedEgress(iface, resolvedNh);
   }
 
   private static List<Ip> sampleDestinations(Prefix prefix) {
@@ -834,6 +880,135 @@ public final class BatfishSimulationAdapter {
         .distinct()
         .mapToObj(Ip::create)
         .collect(Collectors.toList());
+  }
+
+  /**
+   * Computes a sound set of destination probe IPs covering every destination-IP equivalence class
+   * induced by {@code acl}'s lines intersected with {@code prefix}, plus all active router-owned
+   * IPs inside {@code prefix} and prefix boundary points.
+   */
+  @Nonnull
+  public static List<Ip> collectPrefixAclProbes(
+      @Nonnull Prefix prefix,
+      @Nullable IpAccessList acl,
+      @Nonnull Map<String, IpSpace> ipSpaces,
+      @Nonnull Map<Ip, Set<String>> ipOwners) {
+    long lo = prefix.getStartIp().asLong();
+    long hi = prefix.getEndIp().asLong();
+    Set<Long> points = new TreeSet<>();
+    for (Ip base : sampleDestinations(prefix)) {
+      points.add(base.asLong());
+    }
+    for (Ip owned : ipOwners.keySet()) {
+      long v = owned.asLong();
+      if (v >= lo && v <= hi) {
+        points.add(v);
+      }
+    }
+    if (acl != null) {
+      Set<String> seenSpaces = new HashSet<>();
+      for (AclLine line : acl.getLines()) {
+        if (line instanceof ExprAclLine) {
+          collectMatchExprDstPoints(
+              ((ExprAclLine) line).getMatchCondition(), lo, hi, ipSpaces, seenSpaces, points);
+        }
+      }
+    }
+    List<Ip> result = new ArrayList<>(points.size());
+    for (Long v : points) {
+      result.add(Ip.create(v));
+    }
+    return result;
+  }
+
+  private static void collectMatchExprDstPoints(
+      @Nullable AclLineMatchExpr expr,
+      long lo,
+      long hi,
+      Map<String, IpSpace> ipSpaces,
+      Set<String> seenSpaces,
+      Set<Long> out) {
+    if (expr == null) {
+      return;
+    }
+    if (expr instanceof MatchHeaderSpace) {
+      HeaderSpace hs = ((MatchHeaderSpace) expr).getHeaderspace();
+      collectIpSpacePoints(hs.getDstIps(), lo, hi, ipSpaces, seenSpaces, out);
+      collectIpSpacePoints(hs.getNotDstIps(), lo, hi, ipSpaces, seenSpaces, out);
+    } else if (expr instanceof AndMatchExpr) {
+      for (AclLineMatchExpr c : ((AndMatchExpr) expr).getConjuncts()) {
+        collectMatchExprDstPoints(c, lo, hi, ipSpaces, seenSpaces, out);
+      }
+    } else if (expr instanceof OrMatchExpr) {
+      for (AclLineMatchExpr d : ((OrMatchExpr) expr).getDisjuncts()) {
+        collectMatchExprDstPoints(d, lo, hi, ipSpaces, seenSpaces, out);
+      }
+    } else if (expr instanceof NotMatchExpr) {
+      collectMatchExprDstPoints(
+          ((NotMatchExpr) expr).getOperand(), lo, hi, ipSpaces, seenSpaces, out);
+    }
+  }
+
+  private static void collectIpSpacePoints(
+      @Nullable IpSpace space,
+      long lo,
+      long hi,
+      Map<String, IpSpace> ipSpaces,
+      Set<String> seenSpaces,
+      Set<Long> out) {
+    if (space == null) {
+      return;
+    }
+    if (space instanceof IpIpSpace) {
+      long ipVal = ((IpIpSpace) space).getIp().asLong();
+      addIntervalBoundaries(ipVal, ipVal, lo, hi, out);
+    } else if (space instanceof PrefixIpSpace) {
+      Prefix p = ((PrefixIpSpace) space).getPrefix();
+      addIntervalBoundaries(p.getStartIp().asLong(), p.getEndIp().asLong(), lo, hi, out);
+    } else if (space instanceof IpWildcardIpSpace) {
+      IpWildcard wc = ((IpWildcardIpSpace) space).getIpWildcard();
+      if (wc.isPrefix()) {
+        Prefix p = wc.toPrefix();
+        addIntervalBoundaries(p.getStartIp().asLong(), p.getEndIp().asLong(), lo, hi, out);
+      } else {
+        long base = wc.getIp().asLong() & ~wc.getWildcardMask();
+        addIntervalBoundaries(base, base | wc.getWildcardMask(), lo, hi, out);
+      }
+    } else if (space instanceof IpWildcardSetIpSpace) {
+      IpWildcardSetIpSpace set = (IpWildcardSetIpSpace) space;
+      for (IpWildcard wc : set.getWhitelist()) {
+        collectIpSpacePoints(wc.toIpSpace(), lo, hi, ipSpaces, seenSpaces, out);
+      }
+      for (IpWildcard wc : set.getBlacklist()) {
+        collectIpSpacePoints(wc.toIpSpace(), lo, hi, ipSpaces, seenSpaces, out);
+      }
+    } else if (space instanceof AclIpSpace) {
+      for (AclIpSpaceLine line : ((AclIpSpace) space).getLines()) {
+        collectIpSpacePoints(line.getIpSpace(), lo, hi, ipSpaces, seenSpaces, out);
+      }
+    } else if (space instanceof IpSpaceReference) {
+      String name = ((IpSpaceReference) space).getName();
+      if (seenSpaces.add(name)) {
+        collectIpSpacePoints(ipSpaces.get(name), lo, hi, ipSpaces, seenSpaces, out);
+      }
+    }
+  }
+
+  private static void addIntervalBoundaries(
+      long sLo, long sHi, long pLo, long pHi, Set<Long> out) {
+    long cLo = Math.max(sLo, pLo);
+    long cHi = Math.min(sHi, pHi);
+    if (cLo > cHi) {
+      return;
+    }
+    out.add(cLo);
+    out.add(cHi);
+    if (cLo > pLo) {
+      out.add(cLo - 1L);
+    }
+    if (cHi < pHi) {
+      out.add(cHi + 1L);
+    }
   }
 
   private static boolean containsAny(
@@ -928,12 +1103,21 @@ public final class BatfishSimulationAdapter {
   }
 
   private static boolean deniesAll(
-      Interface port, @Nullable IpAccessList acl, Ip source, List<Ip> samples) {
+      Interface port,
+      @Nullable IpAccessList acl,
+      Ip source,
+      Prefix prefix,
+      List<Ip> fallbackSamples,
+      Map<Ip, Set<String>> ipOwners) {
     if (acl == null) {
       return false;
     }
     Configuration config = port.getOwner();
-    for (Ip dst : samples) {
+    List<Ip> probes = collectPrefixAclProbes(prefix, acl, config.getIpSpaces(), ipOwners);
+    if (probes.isEmpty()) {
+      probes = fallbackSamples;
+    }
+    for (Ip dst : probes) {
       Flow flow =
           Flow.builder()
               .setIngressNode(config.getHostname())
@@ -955,9 +1139,11 @@ public final class BatfishSimulationAdapter {
       Configuration config,
       @Nullable String iface,
       @Nullable Ip nextHopIp,
+      Prefix prefix,
       List<Ip> samples,
       Map<String, Configuration> configs,
-      Topology l3) {
+      Topology l3,
+      Map<Ip, Set<String>> ipOwners) {
     if (iface == null) {
       return null;
     }
@@ -966,7 +1152,7 @@ public final class BatfishSimulationAdapter {
       return null;
     }
     Ip source = output.getConcreteAddress() == null ? Ip.ZERO : output.getConcreteAddress().getIp();
-    if (deniesAll(output, output.getOutgoingFilter(), source, samples)) {
+    if (deniesAll(output, output.getOutgoingFilter(), source, prefix, samples, ipOwners)) {
       return "forwarded_blocked_outgoing_filter";
     }
     Set<NodeInterfacePair> allPeers =
@@ -986,7 +1172,8 @@ public final class BatfishSimulationAdapter {
     for (NodeInterfacePair peer : selectedPeers) {
       Configuration remote = configs.get(peer.getHostname());
       Interface input = remote == null ? null : remote.getAllInterfaces().get(peer.getInterface());
-      if (input == null || !deniesAll(input, input.getIncomingFilter(), source, samples)) {
+      if (input == null
+          || !deniesAll(input, input.getIncomingFilter(), source, prefix, samples, ipOwners)) {
         return null;
       }
     }

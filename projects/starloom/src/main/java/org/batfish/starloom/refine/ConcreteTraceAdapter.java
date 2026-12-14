@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeMap;
@@ -172,6 +173,7 @@ public final class ConcreteTraceAdapter {
     Map<String, Map<String, SymbolicRouteState>> importedByNode = new LinkedHashMap<>();
     Map<String, Set<StandardCommunity>> matchedCommsByEdge = new LinkedHashMap<>();
     Map<String, Set<StandardCommunity>> excludedCommsByEdge = new LinkedHashMap<>();
+    Set<String> exactCommunityGuardEdges = new HashSet<>();
     Map<String, Long> edgeAsDeltaByEdge = new LinkedHashMap<>();
     Set<String> ibgpEdgeKeys = new HashSet<>();
     Set<String> edgeOverwroteMed = new HashSet<>();
@@ -190,16 +192,23 @@ public final class ConcreteTraceAdapter {
         for (String dev : snap.getConfigurations().keySet()) {
           String nk = SymbolicRepairPlan.nodeKey(dev, vrf, p);
           AbstractRoute best = eval.findOverallBestRoute(dev, vrf, p);
-          SortedSet<String> nhs = new TreeSet<>();
+          SortedSet<String> fwdNhs = new TreeSet<>();
           if (fg != null) {
             for (String target : fg.getForwardedTargets(dev)) {
               if (!target.equals(dev) && snap.getConfigurations().containsKey(target)) {
-                nhs.add(target);
+                fwdNhs.add(target);
               }
             }
           }
-          adj.put(dev, nhs);
+          adj.put(dev, fwdNhs);
           if (best != null) {
+            SortedSet<String> nhs = new TreeSet<>();
+            if (best instanceof Bgpv4Route) {
+              nhs.addAll(findSelectedBgpAdvertisers(dev, vrf, p, (Bgpv4Route) best, snap));
+            }
+            if (nhs.isEmpty()) {
+              nhs.addAll(fwdNhs);
+            }
             if (nhs.isEmpty()
                 && best.getProtocol() != RoutingProtocol.CONNECTED
                 && best.getProtocol() != RoutingProtocol.LOCAL
@@ -253,6 +262,7 @@ public final class ConcreteTraceAdapter {
                 expCv,
                 matchedCommsByEdge,
                 excludedCommsByEdge,
+                exactCommunityGuardEdges,
                 ek);
           }
 
@@ -288,6 +298,7 @@ public final class ConcreteTraceAdapter {
         Collections.emptyMap(),
         matchedCommsByEdge,
         excludedCommsByEdge,
+        exactCommunityGuardEdges,
         edgeAsDeltaByEdge,
         ibgpEdgeKeys,
         edgeOverwroteMed,
@@ -375,6 +386,7 @@ public final class ConcreteTraceAdapter {
       @Nullable ClauseView expCv,
       Map<String, Set<StandardCommunity>> matchedCommsByEdge,
       Map<String, Set<StandardCommunity>> excludedCommsByEdge,
+      Set<String> exactCommunityGuardEdges,
       String ek) {
     Set<StandardCommunity> peerComms = senderBest.getStandardCommunities();
     Configuration senderCfg = snap.getConfigurations().get(e.sender);
@@ -393,6 +405,10 @@ public final class ConcreteTraceAdapter {
               senderCfg, expTrace, inComms);
       if (!neg.isEmpty()) {
         excludedCommsByEdge.computeIfAbsent(ek, k -> new TreeSet<>()).addAll(neg);
+      }
+      if (CommunityPathConditionExtractor.hasUnenumerableBypassedCommunityGuard(
+          senderCfg, expTrace)) {
+        exactCommunityGuardEdges.add(ek);
       }
     }
     if (impTrace != null && receiverCfg != null) {
@@ -413,7 +429,37 @@ public final class ConcreteTraceAdapter {
         }
         excludedCommsByEdge.computeIfAbsent(ek, k -> new TreeSet<>()).add(excluded);
       }
+      if (CommunityPathConditionExtractor.hasUnenumerableBypassedCommunityGuard(
+          receiverCfg, impTrace)) {
+        exactCommunityGuardEdges.add(ek);
+      }
     }
+  }
+
+  private static SortedSet<String> findSelectedBgpAdvertisers(
+      String device, String vrf, Prefix prefix, Bgpv4Route best, SimulationSnapshot snap) {
+    SortedSet<String> advertisers = new TreeSet<>();
+    Map<Ip, Set<String>> ipOwners = snap.getIpOwners();
+    for (Bgpv4Route r : snap.getBgpRoutes(device, vrf)) {
+      if (!prefix.equals(r.getNetwork())) {
+        continue;
+      }
+      if (r.getLocalPreference() != best.getLocalPreference()
+          || r.getAsPath().length() != best.getAsPath().length()
+          || !Objects.equals(r.getMetric(), best.getMetric())) {
+        continue;
+      }
+      Ip recvIp = r.getReceivedFromIp();
+      if (recvIp == null || Ip.ZERO.equals(recvIp) || Ip.AUTO.equals(recvIp)) {
+        continue;
+      }
+      for (String owner : ipOwners.getOrDefault(recvIp, Collections.emptySet())) {
+        if (!owner.equals(device) && snap.getConfigurations().containsKey(owner)) {
+          advertisers.add(owner);
+        }
+      }
+    }
+    return advertisers;
   }
 
   @Nullable

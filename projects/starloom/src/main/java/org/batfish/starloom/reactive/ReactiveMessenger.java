@@ -205,7 +205,7 @@ public final class ReactiveMessenger {
   private final int _maxHopDepth;
   private final int _maxMessages;
   @Nonnull private final QueryHandler _handler;
-  @Nonnull private final Map<String, ReactiveReply> _cache;
+  @Nonnull private final Map<String, SharedReplyCache.Entry> _cache;
   @Nullable private final SharedReplyCache _sharedCache;
   @Nonnull private final Set<String> _activeCallStack;
   @Nonnull private final Set<String> _activeDevicePrefixStack;
@@ -217,6 +217,7 @@ public final class ReactiveMessenger {
   private int _depthCutoffs;
   private int _budgetCutoffs;
   private int _querySeq;
+  private int _maxObservedHopDepth;
 
   public ReactiveMessenger(
       @Nonnull String branchId, int maxHopDepth, int maxMessages, @Nonnull QueryHandler handler) {
@@ -288,6 +289,11 @@ public final class ReactiveMessenger {
     return _cycleCount > 0 || _depthCutoffs > 0 || _budgetCutoffs > 0;
   }
 
+  /** Returns the deepest hop depth observed across all dispatched queries and reused subtrees. */
+  public int getMaxObservedHopDepth() {
+    return _maxObservedHopDepth;
+  }
+
   /** Dispatches a {@link ReactiveQuery} with fencing, caching, cycle, and budget enforcement. */
   @Nonnull
   public ReactiveReply dispatch(@Nonnull ReactiveQuery query) {
@@ -315,22 +321,29 @@ public final class ReactiveMessenger {
       return ReactiveReply.unknown(query, FailureReason.CYCLE);
     }
 
-    // 3. Idempotent deduplication cache hit (only non-transient, cutoff-free replies are stored).
-    ReactiveReply cached = _cache.get(cacheKey);
-    if (cached != null) {
+    // 3. Idempotent deduplication cache hit (only non-transient, cutoff-free replies are stored,
+    // and both local and shared hits enforce hop-depth, active-frame, and caller cycle guards).
+    SharedReplyCache.Entry localCached = _cache.get(cacheKey);
+    if (localCached != null && canReuseCacheEntry(query, localCached, vrf, scopePrefixes)) {
       _cacheHits++;
-      return cached.reboundTo(query);
+      int reachedDepth = query.getHopDepth() + localCached.maxRelativeDepth;
+      if (reachedDepth > _maxObservedHopDepth) {
+        _maxObservedHopDepth = reachedDepth;
+      }
+      propagateSubtreeStatsToAncestors(reachedDepth, localCached.touchedDevicePrefixes);
+      return localCached.reply.reboundTo(query);
     }
 
     String sharedKey = _sharedCache == null ? null : query.sharedCacheKey();
     if (_sharedCache != null && sharedKey != null) {
       SharedReplyCache.Entry shared = _sharedCache.get(sharedKey);
-      if (shared != null
-          && query.getHopDepth() + shared.maxRelativeDepth <= _maxHopDepth
-          && isDisjointFromActiveFrames(shared.touchedDevicePrefixes)) {
+      if (shared != null && canReuseCacheEntry(query, shared, vrf, scopePrefixes)) {
         _cacheHits++;
-        propagateSubtreeStatsToAncestors(
-            query.getHopDepth() + shared.maxRelativeDepth, shared.touchedDevicePrefixes);
+        int reachedDepth = query.getHopDepth() + shared.maxRelativeDepth;
+        if (reachedDepth > _maxObservedHopDepth) {
+          _maxObservedHopDepth = reachedDepth;
+        }
+        propagateSubtreeStatsToAncestors(reachedDepth, shared.touchedDevicePrefixes);
         return shared.reply.reboundTo(query);
       }
     }
@@ -348,6 +361,9 @@ public final class ReactiveMessenger {
     }
 
     _totalDispatched++;
+    if (query.getHopDepth() > _maxObservedHopDepth) {
+      _maxObservedHopDepth = query.getHopDepth();
+    }
     _activeCallStack.add(cacheKey);
     List<String> pushedDevicePrefixes = pushActiveDevicePrefixes(query, vrf, scopePrefixes);
     FrameState currentFrame = new FrameState(query.getHopDepth());
@@ -366,6 +382,9 @@ public final class ReactiveMessenger {
     }
 
     // Propagate subtree depth & visited device-prefixes to active parent frames.
+    if (currentFrame.maxDescendantHopDepth > _maxObservedHopDepth) {
+      _maxObservedHopDepth = currentFrame.maxDescendantHopDepth;
+    }
     propagateSubtreeStatsToAncestors(
         currentFrame.maxDescendantHopDepth, currentFrame.touchedDevicePrefixes);
 
@@ -383,16 +402,34 @@ public final class ReactiveMessenger {
     if (replyIsTransient || currentFrame.tainted) {
       taintActiveAncestors();
     } else if (reply.isCacheable()) {
-      _cache.put(cacheKey, reply);
+      int relDepth = Math.max(0, currentFrame.maxDescendantHopDepth - currentFrame.entryHopDepth);
+      SharedReplyCache.Entry entry =
+          new SharedReplyCache.Entry(
+              reply, relDepth, new HashSet<>(currentFrame.touchedDevicePrefixes));
+      _cache.put(cacheKey, entry);
       if (_sharedCache != null && sharedKey != null) {
-        int relDepth = Math.max(0, currentFrame.maxDescendantHopDepth - currentFrame.entryHopDepth);
-        _sharedCache.put(
-            sharedKey,
-            new SharedReplyCache.Entry(
-                reply, relDepth, new HashSet<>(currentFrame.touchedDevicePrefixes)));
+        _sharedCache.put(sharedKey, entry);
       }
     }
     return reply;
+  }
+
+  private boolean canReuseCacheEntry(
+      ReactiveQuery query, SharedReplyCache.Entry entry, String vrf, Set<Prefix> scopePrefixes) {
+    if (query.getHopDepth() + entry.maxRelativeDepth > _maxHopDepth) {
+      return false;
+    }
+    if (!isDisjointFromActiveFrames(entry.touchedDevicePrefixes)) {
+      return false;
+    }
+    if (query.getMode() == QueryMode.REQUEST) {
+      for (Prefix p : scopePrefixes) {
+        if (entry.touchedDevicePrefixes.contains(devicePrefixKey(query.getFrom(), vrf, p))) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   private void taintActiveAncestors() {

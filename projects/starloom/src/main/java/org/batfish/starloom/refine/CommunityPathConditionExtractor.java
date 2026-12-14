@@ -72,13 +72,161 @@ public final class CommunityPathConditionExtractor {
       if (cl == null) {
         continue;
       }
-      for (StandardCommunity comm : inputComms) {
-        if (cl.matchCommunities(null, Collections.singleton(comm))) {
-          out.add(comm);
+      Set<Community> candidateSet = new HashSet<>(inputComms);
+      for (CommunityListLine line : cl.getLines()) {
+        if (line.getMatchCondition().matchCommunities(null, candidateSet)) {
+          if (line.getAction() == LineAction.PERMIT) {
+            extractPositiveLineWitnesses(line.getMatchCondition(), inputComms, out);
+          }
+          break;
         }
       }
     }
     return out;
+  }
+
+  /**
+   * Adds the {@link StandardCommunity} members from {@code inputComms} that witness {@code expr}
+   * matching the full set {@code inputComms} (including every required member of a {@link
+   * LiteralCommunityConjunction}).
+   */
+  public static void extractPositiveLineWitnesses(
+      @Nonnull CommunitySetExpr expr,
+      @Nonnull Set<StandardCommunity> inputComms,
+      @Nonnull Set<StandardCommunity> out) {
+    if (expr instanceof LiteralCommunity) {
+      Community c = ((LiteralCommunity) expr).getCommunity();
+      if (c instanceof StandardCommunity && inputComms.contains(c)) {
+        out.add((StandardCommunity) c);
+      }
+    } else if (expr instanceof LiteralCommunityConjunction) {
+      for (Community c : ((LiteralCommunityConjunction) expr).getRequiredCommunities()) {
+        if (c instanceof StandardCommunity && inputComms.contains(c)) {
+          out.add((StandardCommunity) c);
+        }
+      }
+    } else if (expr instanceof LiteralCommunitySet) {
+      for (Community c : ((LiteralCommunitySet) expr).getCommunities()) {
+        if (c instanceof StandardCommunity && inputComms.contains(c)) {
+          out.add((StandardCommunity) c);
+        }
+      }
+    } else {
+      boolean anySingle = false;
+      for (StandardCommunity comm : inputComms) {
+        if (expr.matchCommunity(null, comm)) {
+          out.add(comm);
+          anySingle = true;
+        }
+      }
+      if (!anySingle) {
+        out.addAll(inputComms);
+      }
+    }
+  }
+
+  /**
+   * Returns {@code true} iff {@code cl} contains a reachable {@code PERMIT} line whose match
+   * condition cannot be enumerated as a finite set of excluded {@link StandardCommunity} literals
+   * (e.g., an open-ended {@link RegexCommunitySet} such as {@code ^101:.*$}).
+   */
+  public static boolean hasUnenumerablePermittingLine(@Nullable CommunityList cl) {
+    if (cl == null) {
+      return false;
+    }
+    for (CommunityListLine line : cl.getLines()) {
+      CommunitySetExpr expr = line.getMatchCondition();
+      if (line.getAction() == LineAction.DENY) {
+        if (expr instanceof RegexCommunitySet) {
+          String r = ((RegexCommunitySet) expr).getRegex().trim();
+          if (".*".equals(r) || "^.*$".equals(r)) {
+            return false;
+          }
+        }
+      } else if (!(expr instanceof LiteralCommunity
+          || expr instanceof LiteralCommunitySet
+          || expr instanceof LiteralCommunityConjunction)) {
+        if (expr instanceof RegexCommunitySet) {
+          if (!isExactStandardCommunityRegex(((RegexCommunitySet) expr).getRegex())) {
+            return true;
+          }
+        } else {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean isExactStandardCommunityRegex(String rawRegex) {
+    Matcher m = EXACT_STD_COMM_REGEX.matcher(rawRegex.trim());
+    if (!m.matches()) {
+      return false;
+    }
+    try {
+      int hi = Integer.parseInt(m.group(1));
+      int lo = Integer.parseInt(m.group(2));
+      return hi >= 0 && hi <= 65535 && lo >= 0 && lo <= 65535;
+    } catch (NumberFormatException ignored) {
+      return false;
+    }
+  }
+
+  /**
+   * Returns {@code true} iff any bypassed community-list guard on {@code trace} (before {@code
+   * trace.matchedSeq}, excluding statically dead prefix clauses and semantically equivalent permit
+   * clauses) contains an unenumerable regex/expression that requires pinning the provider's exact
+   * community set for soundness.
+   */
+  public static boolean hasUnenumerableBypassedCommunityGuard(
+      @Nonnull Configuration ownerCfg, @Nonnull ClauseTrace trace) {
+    if (trace.policyName == null || trace.checkedCommunityLists.isEmpty()) {
+      return false;
+    }
+    RoutingPolicy pol = ownerCfg.getRoutingPolicies().get(trace.policyName);
+    if (pol == null) {
+      return false;
+    }
+    Map<Integer, ClauseView> clauseBySeq = new TreeMap<>();
+    for (ClauseView cv : PolicyEditApplier.extractClauses(pol)) {
+      clauseBySeq.put(cv.seq, cv);
+    }
+    ClauseView matchedCv = trace.matchedSeq == null ? null : clauseBySeq.get(trace.matchedSeq);
+    Set<Integer> prefixCheckedSeqs = new HashSet<>();
+    Set<Integer> prefixMatchedSeqs = new HashSet<>();
+    for (CheckedPrefixList cpl : trace.checkedPrefixLists) {
+      prefixCheckedSeqs.add(cpl.seq);
+      if (cpl.matched) {
+        prefixMatchedSeqs.add(cpl.seq);
+      }
+    }
+    for (CheckedCommunityList ccl : trace.checkedCommunityLists) {
+      if (ccl.matched) {
+        continue;
+      }
+      if (trace.matchedSeq != null && ccl.seq >= trace.matchedSeq) {
+        continue;
+      }
+      ClauseView cv = clauseBySeq.get(ccl.seq);
+      if (cv != null
+          && prefixCheckedSeqs.contains(ccl.seq)
+          && !prefixMatchedSeqs.contains(ccl.seq)
+          && !(cv.ifStmt.getGuard() instanceof Disjunction)) {
+        continue;
+      }
+      if (matchedCv != null
+          && trace.accepted
+          && cv != null
+          && cv.action == LineAction.PERMIT
+          && hasSameRouteMutations(cv, matchedCv)) {
+        continue;
+      }
+      CommunityList cl = ownerCfg.getCommunityLists().get(ccl.name);
+      if (hasUnenumerablePermittingLine(cl)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -182,10 +330,12 @@ public final class CommunityPathConditionExtractor {
       clauseBySeq.put(cv.seq, cv);
     }
     ClauseView matchedCv = trace.matchedSeq == null ? null : clauseBySeq.get(trace.matchedSeq);
-    Set<Integer> prefixFailedSeqs = new HashSet<>();
+    Set<Integer> prefixCheckedSeqs = new HashSet<>();
+    Set<Integer> prefixMatchedSeqs = new HashSet<>();
     for (CheckedPrefixList cpl : trace.checkedPrefixLists) {
-      if (!cpl.matched) {
-        prefixFailedSeqs.add(cpl.seq);
+      prefixCheckedSeqs.add(cpl.seq);
+      if (cpl.matched) {
+        prefixMatchedSeqs.add(cpl.seq);
       }
     }
     for (CheckedCommunityList ccl : trace.checkedCommunityLists) {
@@ -197,7 +347,8 @@ public final class CommunityPathConditionExtractor {
       }
       ClauseView cv = clauseBySeq.get(ccl.seq);
       if (cv != null
-          && prefixFailedSeqs.contains(ccl.seq)
+          && prefixCheckedSeqs.contains(ccl.seq)
+          && !prefixMatchedSeqs.contains(ccl.seq)
           && !(cv.ifStmt.getGuard() instanceof Disjunction)) {
         // Statically dead for this fixed prefix: no negative community constraint needed.
         continue;

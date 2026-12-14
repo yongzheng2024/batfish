@@ -25,7 +25,6 @@ import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
 import org.batfish.starloom.edit.PolicyEditApplier.ClauseView;
-import org.batfish.starloom.model.BehavioralAction;
 import org.batfish.starloom.model.PrefixTarget;
 import org.batfish.starloom.model.ReactiveMessage.MessageScope;
 import org.batfish.starloom.model.ReactiveMessage.Option;
@@ -854,8 +853,6 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
     List<NumericSolution> solutions =
         ReactiveAnalysisSupport.solveNumericPreferences(
             candidates, goalKind, targetPeers, exactVal);
-    Set<String> seenBehavioralSignatures =
-        ctx.isAbstractBehavioral() ? new LinkedHashSet<>() : null;
     for (NumericSolution sol : solutions) {
       if (sol.getChangedKnobs() == 0) {
         continue;
@@ -1039,10 +1036,6 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       }
 
       if (!valid || edits.isEmpty()) {
-        continue;
-      }
-      if (seenBehavioralSignatures != null
-          && !seenBehavioralSignatures.add(BehavioralAction.signatureForBundle(edits))) {
         continue;
       }
 

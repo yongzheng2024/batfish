@@ -84,25 +84,27 @@ public final class SymbolicSnapshotOverlay {
             baseSnapshot.getConfigurations(), baseSnapshot.getLayer3Topology(), normalizedEdits);
 
     Set<Prefix> simulatedTargets = symResult.getSimulatedTargetPrefixes();
+    Set<Prefix> refreshedUnderlays = symResult.getRefreshedUnderlayPrefixes();
     Set<Prefix> overlaidMainPrefixes = new TreeSet<>(simulatedTargets);
-    overlaidMainPrefixes.addAll(symResult.getSimulatedUnderlayPrefixes());
+    overlaidMainPrefixes.addAll(refreshedUnderlays);
 
     BgpTopology bgpTopo = buildOverlayBgpTopology(baseSnapshot, configs, symResult);
     Map<String, List<AbstractRoute>> mainRibOverlay =
-        buildMainRibOverlay(symResult.getConvergedRoutes(), overlaidMainPrefixes);
+        buildMainRibOverlay(
+            baseSnapshot, symResult, simulatedTargets, refreshedUnderlays, overlaidMainPrefixes);
     Map<String, Set<Bgpv4Route>> bgpRouteOverlay =
-        buildBgpRouteOverlay(symResult.getBgpBestRoutes(), simulatedTargets);
+        buildBgpRouteOverlay(symResult, simulatedTargets);
 
     List<ForwardingRow> forwardingRows = new ArrayList<>();
     for (ForwardingRow baseRow : baseSnapshot.getForwardingRows()) {
-      if (!simulatedTargets.contains(baseRow.getPrefix())) {
+      if (!overlaidMainPrefixes.contains(baseRow.getPrefix())) {
         forwardingRows.add(baseRow);
       }
     }
 
     Map<String, Map<Prefix, ForwardingGraph>> forwardingGraphsByVrf =
         buildOverlayForwardingGraphs(
-            baseSnapshot, configs, symResult, simulatedTargets, forwardingRows);
+            baseSnapshot, configs, symResult, overlaidMainPrefixes, forwardingRows);
 
     return baseSnapshot.withSymbolicOverlay(
         configs,
@@ -125,17 +127,22 @@ public final class SymbolicSnapshotOverlay {
         ValueGraphBuilder.directed().allowsSelfLoops(false).build();
     Set<String> presentKeys = new LinkedHashSet<>();
 
+    Set<String> establishedKeys = symResult.getEstablishedBgpEdgeKeys();
     for (BgpPeerConfigId node : baseGraph.nodes()) {
       merged.addNode(node);
     }
     for (EndpointPair<BgpPeerConfigId> edge : baseGraph.edges()) {
       BgpPeerConfigId src = edge.source();
       BgpPeerConfigId dst = edge.target();
+      String key = src.getVrfName() + "|" + src.getHostname() + "|" + dst.getHostname();
+      if (src.getVrfName().equals(dst.getVrfName()) && !establishedKeys.contains(key)) {
+        continue;
+      }
       BgpSessionProperties props = baseGraph.edgeValueOrDefault(src, dst, null);
       if (props != null) {
         merged.putEdgeValue(src, dst, props);
         if (src.getVrfName().equals(dst.getVrfName())) {
-          presentKeys.add(src.getVrfName() + "|" + src.getHostname() + "|" + dst.getHostname());
+          presentKeys.add(key);
         }
       }
     }
@@ -213,45 +220,93 @@ public final class SymbolicSnapshotOverlay {
   }
 
   private static Map<String, List<AbstractRoute>> buildMainRibOverlay(
-      Map<String, SymbolicRouteState> convergedRoutes, Set<Prefix> overlaidPrefixes) {
+      SimulationSnapshot baseSnapshot,
+      SymbolicSimulationResult symResult,
+      Set<Prefix> simulatedTargets,
+      Set<Prefix> refreshedUnderlays,
+      Set<Prefix> overlaidPrefixes) {
     Map<String, List<AbstractRoute>> byDevVrf = new LinkedHashMap<>();
-    for (Map.Entry<String, SymbolicRouteState> entry : convergedRoutes.entrySet()) {
-      SymbolicRouteState state = entry.getValue();
-      if (!state.isReachableCandidate() || !overlaidPrefixes.contains(state.getPrefix())) {
-        continue;
-      }
+    Map<String, List<SymbolicRouteState>> source =
+        !symResult.getOverlayMainRoutes().isEmpty()
+            ? symResult.getOverlayMainRoutes()
+            : wrapSingleRoutes(symResult.getConvergedRoutes());
+    Set<String> populatedNodeKeys = new LinkedHashSet<>();
+    for (Map.Entry<String, List<SymbolicRouteState>> entry : source.entrySet()) {
       String[] parts = entry.getKey().split("\\|", 3);
       if (parts.length != 3) {
         continue;
       }
       String dev = parts[0];
       String vrf = parts[1];
-      AbstractRoute route = toWitnessAbstractRoute(state, dev);
-      byDevVrf.computeIfAbsent(dev + "|" + vrf, k -> new ArrayList<>()).add(route);
+      for (SymbolicRouteState state : entry.getValue()) {
+        if (!state.isReachableCandidate() || !overlaidPrefixes.contains(state.getPrefix())) {
+          continue;
+        }
+        AbstractRoute route = toWitnessAbstractRoute(state, dev);
+        byDevVrf.computeIfAbsent(dev + "|" + vrf, k -> new ArrayList<>()).add(route);
+        populatedNodeKeys.add(entry.getKey());
+      }
+    }
+    // For non-target refreshed underlay prefixes, preserve untouched base BGP routes on devices
+    // that have no underlay route (or only a higher-AD underlay route) so BGP siblings survive.
+    if (!refreshedUnderlays.isEmpty()) {
+      for (Configuration cfg : baseSnapshot.getConfigurations().values()) {
+        String dev = cfg.getHostname();
+        for (String vrf : cfg.getVrfs().keySet()) {
+          for (AbstractRoute baseRoute : baseSnapshot.getMainRibRoutes(dev, vrf)) {
+            Prefix p = baseRoute.getNetwork();
+            if (!refreshedUnderlays.contains(p) || simulatedTargets.contains(p)) {
+              continue;
+            }
+            if (baseRoute.getProtocol() != RoutingProtocol.BGP
+                && baseRoute.getProtocol() != RoutingProtocol.IBGP) {
+              continue;
+            }
+            String nk = SymbolicRepairPlan.nodeKey(dev, vrf, p);
+            if (!populatedNodeKeys.contains(nk)) {
+              byDevVrf.computeIfAbsent(dev + "|" + vrf, k -> new ArrayList<>()).add(baseRoute);
+            }
+          }
+        }
+      }
     }
     return byDevVrf;
   }
 
   private static Map<String, Set<Bgpv4Route>> buildBgpRouteOverlay(
-      Map<String, SymbolicRouteState> bgpBestRoutes, Set<Prefix> simulatedTargets) {
+      SymbolicSimulationResult symResult, Set<Prefix> simulatedTargets) {
     Map<String, Set<Bgpv4Route>> byDevVrf = new LinkedHashMap<>();
-    for (Map.Entry<String, SymbolicRouteState> entry : bgpBestRoutes.entrySet()) {
-      SymbolicRouteState state = entry.getValue();
-      if (!state.isReachableCandidate()
-          || !state.isBgpProtocol()
-          || !simulatedTargets.contains(state.getPrefix())) {
-        continue;
-      }
+    Map<String, List<SymbolicRouteState>> source =
+        !symResult.getOverlayBgpRoutes().isEmpty()
+            ? symResult.getOverlayBgpRoutes()
+            : wrapSingleRoutes(symResult.getBgpBestRoutes());
+    for (Map.Entry<String, List<SymbolicRouteState>> entry : source.entrySet()) {
       String[] parts = entry.getKey().split("\\|", 3);
       if (parts.length != 3) {
         continue;
       }
       String dev = parts[0];
       String vrf = parts[1];
-      Bgpv4Route bgpRoute = toWitnessBgpRoute(state);
-      byDevVrf.computeIfAbsent(dev + "|" + vrf, k -> new LinkedHashSet<>()).add(bgpRoute);
+      for (SymbolicRouteState state : entry.getValue()) {
+        if (!state.isReachableCandidate()
+            || !state.isBgpProtocol()
+            || !simulatedTargets.contains(state.getPrefix())) {
+          continue;
+        }
+        Bgpv4Route bgpRoute = toWitnessBgpRoute(state);
+        byDevVrf.computeIfAbsent(dev + "|" + vrf, k -> new LinkedHashSet<>()).add(bgpRoute);
+      }
     }
     return byDevVrf;
+  }
+
+  private static Map<String, List<SymbolicRouteState>> wrapSingleRoutes(
+      Map<String, SymbolicRouteState> single) {
+    Map<String, List<SymbolicRouteState>> out = new LinkedHashMap<>();
+    for (Map.Entry<String, SymbolicRouteState> e : single.entrySet()) {
+      out.put(e.getKey(), Collections.singletonList(e.getValue()));
+    }
+    return out;
   }
 
   private static Map<String, Map<Prefix, ForwardingGraph>> buildOverlayForwardingGraphs(
@@ -388,45 +443,69 @@ public final class SymbolicSnapshotOverlay {
             .build();
       case OSPF:
       case OSPF_IA:
-        return OspfIntraAreaRoute.builder()
-            .setNetwork(p)
-            .setNextHop(NextHopDiscard.instance())
-            .setArea(0L)
-            .setMetric(witnessLong(state.getIgpMetric(), 1L))
-            .build();
+        {
+          OspfIntraAreaRoute.Builder ob =
+              OspfIntraAreaRoute.builder()
+                  .setNetwork(p)
+                  .setAdmin((int) witnessLong(state.getAdminDistance(), 110L))
+                  .setArea(0L)
+                  .setMetric(witnessLong(state.getIgpMetric(), 1L));
+          if (!Ip.ZERO.equals(nhIp) && !Ip.AUTO.equals(nhIp)) {
+            ob.setNextHopIp(nhIp);
+          } else {
+            ob.setNextHop(NextHopDiscard.instance());
+          }
+          return ob.build();
+        }
       case OSPF_E1:
       case OSPF_E2:
-        return OspfExternalRoute.builder()
-            .setNetwork(p)
-            .setNextHop(NextHopDiscard.instance())
-            .setArea(0L)
-            .setAdvertiser(dev)
-            .setCostToAdvertiser(witnessLong(state.getIgpMetric(), 1L))
-            .setLsaMetric(witnessLong(state.getOspfExternalMetric(), 20L))
-            .setMetric(witnessLong(state.getOspfExternalMetric(), 20L))
-            .setOspfMetricType(
-                state.getProtocol() == RoutingProtocol.OSPF_E1
-                    ? OspfMetricType.E1
-                    : OspfMetricType.E2)
-            .build();
+        {
+          OspfExternalRoute.Builder eb =
+              OspfExternalRoute.builder()
+                  .setNetwork(p)
+                  .setAdmin((int) witnessLong(state.getAdminDistance(), 110L))
+                  .setArea(0L)
+                  .setAdvertiser(dev)
+                  .setCostToAdvertiser(witnessLong(state.getIgpMetric(), 1L))
+                  .setLsaMetric(witnessLong(state.getOspfExternalMetric(), 20L))
+                  .setMetric(witnessLong(state.getOspfExternalMetric(), 20L))
+                  .setOspfMetricType(
+                      state.getProtocol() == RoutingProtocol.OSPF_E1
+                          ? OspfMetricType.E1
+                          : OspfMetricType.E2);
+          if (!Ip.ZERO.equals(nhIp) && !Ip.AUTO.equals(nhIp)) {
+            eb.setNextHopIp(nhIp);
+          } else {
+            eb.setNextHop(NextHopDiscard.instance());
+          }
+          return eb.build();
+        }
       case ISIS_L1:
       case ISIS_L2:
       case ISIS_EL1:
       case ISIS_EL2:
-        IsisLevel level =
-            state.getProtocol() == RoutingProtocol.ISIS_L1
-                    || state.getProtocol() == RoutingProtocol.ISIS_EL1
-                ? IsisLevel.LEVEL_1
-                : IsisLevel.LEVEL_2;
-        return IsisRoute.builder()
-            .setNetwork(p)
-            .setNextHop(NextHopDiscard.instance())
-            .setArea("49.0001")
-            .setSystemId("0000.0000.0001")
-            .setLevel(level)
-            .setProtocol(state.getProtocol())
-            .setMetric(witnessLong(state.getIgpMetric(), 10L))
-            .build();
+        {
+          IsisLevel level =
+              state.getProtocol() == RoutingProtocol.ISIS_L1
+                      || state.getProtocol() == RoutingProtocol.ISIS_EL1
+                  ? IsisLevel.LEVEL_1
+                  : IsisLevel.LEVEL_2;
+          IsisRoute.Builder ib =
+              IsisRoute.builder()
+                  .setNetwork(p)
+                  .setAdmin((int) witnessLong(state.getAdminDistance(), 115L))
+                  .setArea("49.0001")
+                  .setSystemId("0000.0000.0001")
+                  .setLevel(level)
+                  .setProtocol(state.getProtocol())
+                  .setMetric(witnessLong(state.getIgpMetric(), 10L));
+          if (!Ip.ZERO.equals(nhIp) && !Ip.AUTO.equals(nhIp)) {
+            ib.setNextHopIp(nhIp);
+          } else {
+            ib.setNextHop(NextHopDiscard.instance());
+          }
+          return ib.build();
+        }
       default:
         return toWitnessBgpRoute(state);
     }
@@ -443,10 +522,15 @@ public final class SymbolicSnapshotOverlay {
 
     AsPath asPath = buildWitnessAsPath(state);
     RoutingProtocol proto = state.isBgpProtocol() ? state.getProtocol() : RoutingProtocol.BGP;
+    int admin =
+        (int)
+            witnessLong(
+                state.getAdminDistance(), SymbolicRouteState.defaultAdminDistance(proto));
     return Bgpv4Route.testBuilder()
         .setNetwork(state.getPrefix())
         .setProtocol(proto)
         .setSrcProtocol(proto)
+        .setAdmin(admin)
         .setOriginType(state.getOriginType() == null ? OriginType.IGP : state.getOriginType())
         .setOriginatorIp(originatorIp)
         .setReceivedFromIp(receivedFromIp)
@@ -461,7 +545,7 @@ public final class SymbolicSnapshotOverlay {
 
   private static AsPath buildWitnessAsPath(SymbolicRouteState state) {
     AsPath base = state.toBatfishAsPath();
-    int targetLen = (int) Math.min(64L, witnessLong(state.getAsPathLen(), base.length()));
+    int targetLen = (int) Math.min(100_000L, witnessLong(state.getAsPathLen(), base.length()));
     if (base.length() >= targetLen) {
       return base;
     }

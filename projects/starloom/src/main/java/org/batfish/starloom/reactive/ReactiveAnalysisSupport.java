@@ -808,16 +808,49 @@ public final class ReactiveAnalysisSupport {
       return false;
     }
 
-    // 2. For every NE constraint (x_lhs - x_rhs != offset), reject if x_lhs - x_rhs is transitively
-    // pinned to offset (i.e., upper bound == offset and lower bound == offset).
+    // 2. Group NE constraints by canonical difference pair (a, b) representing (x_b - x_a != val),
+    // and reject whenever the closed integer interval [lo, hi] for (x_b - x_a) is entirely covered
+    // by excluded offsets (including forced equality lo == hi == val).
+    Map<String, Set<BigInteger>> excludedByPair = new LinkedHashMap<>();
     for (Disequality ne : disequalities) {
-      BigInteger upper = shortestPath(n, edges, ne.rhsId, ne.lhsId);
-      if (upper == null || upper.compareTo(ne.offset) != 0) {
+      int a = ne.rhsId;
+      int b = ne.lhsId;
+      BigInteger val = ne.offset;
+      if (b < a) {
+        int tmp = a;
+        a = b;
+        b = tmp;
+        val = val.negate();
+      }
+      excludedByPair.computeIfAbsent(a + "|" + b, k -> new LinkedHashSet<>()).add(val);
+    }
+    for (Map.Entry<String, Set<BigInteger>> entry : excludedByPair.entrySet()) {
+      String[] parts = entry.getKey().split("\\|", 2);
+      int a = Integer.parseInt(parts[0]);
+      int b = Integer.parseInt(parts[1]);
+      BigInteger upper = shortestPath(n, edges, a, b);
+      if (upper == null) {
         continue;
       }
-      BigInteger revUpper = shortestPath(n, edges, ne.lhsId, ne.rhsId);
-      if (revUpper != null && revUpper.compareTo(ne.offset.negate()) == 0) {
-        return false;
+      BigInteger revUpper = shortestPath(n, edges, b, a);
+      if (revUpper == null) {
+        continue;
+      }
+      BigInteger lo = revUpper.negate();
+      BigInteger hi = upper;
+      Set<BigInteger> excl = entry.getValue();
+      BigInteger span = hi.subtract(lo);
+      if (span.signum() >= 0 && span.compareTo(BigInteger.valueOf(excl.size())) < 0) {
+        boolean allExcluded = true;
+        for (BigInteger cur = lo; cur.compareTo(hi) <= 0; cur = cur.add(BigInteger.ONE)) {
+          if (!excl.contains(cur)) {
+            allExcluded = false;
+            break;
+          }
+        }
+        if (allExcluded) {
+          return false;
+        }
       }
     }
     return true;

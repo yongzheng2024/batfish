@@ -37,12 +37,18 @@ import org.batfish.datamodel.Route;
 import org.batfish.datamodel.RouteFilterList;
 import org.batfish.datamodel.RoutingProtocol;
 import org.batfish.datamodel.Vrf;
+import org.batfish.datamodel.bgp.community.Community;
 import org.batfish.datamodel.collections.NodeInterfacePair;
 import org.batfish.datamodel.routing_policy.Environment;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
+import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
+import org.batfish.datamodel.routing_policy.expr.Conjunction;
+import org.batfish.datamodel.routing_policy.expr.Disjunction;
 import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.NamedCommunitySet;
+import org.batfish.datamodel.routing_policy.expr.Not;
 import org.batfish.datamodel.routing_policy.expr.SelfNextHop;
+import org.batfish.datamodel.routing_policy.expr.WithEnvironmentExpr;
 import org.batfish.datamodel.routing_policy.statement.If;
 import org.batfish.datamodel.routing_policy.statement.SetNextHop;
 import org.batfish.datamodel.routing_policy.statement.Statement;
@@ -716,16 +722,14 @@ public final class PolicySliceInspector {
         boolean ok = rfl != null && rfl.permits(inputRoute.getNetwork());
         checkedPls.add(new CheckedPrefixList(cv.seq, plName, ok));
       }
+      Set<Community> inputCommunities = inputRoute.getCommunities().getCommunities();
       for (String clName : cv.communityLists) {
         CommunityList cl = owner.getCommunityLists().get(clName);
-        boolean ok =
-            cl != null
-                && new MatchCommunitySet(new NamedCommunitySet(clName))
-                    .evaluate(guardEnv)
-                    .getBooleanValue();
+        boolean ok = cl != null && cl.matchCommunities(guardEnv, inputCommunities);
         checkedCls.add(new CheckedCommunityList(cv.seq, clName, ok));
       }
-      boolean matched = cv.ifStmt.getGuard().evaluate(guardEnv).getBooleanValue();
+      boolean matched =
+          evalGuardWithFullCommunitySets(cv.ifStmt.getGuard(), guardEnv, owner, inputCommunities);
 
       if (matched) {
         if (cv.action == LineAction.DENY) {
@@ -786,6 +790,47 @@ public final class PolicySliceInspector {
         "implicit_deny",
         checkedPls,
         checkedCls);
+  }
+
+  private static boolean evalGuardWithFullCommunitySets(
+      BooleanExpr expr,
+      Environment guardEnv,
+      Configuration owner,
+      Set<Community> inputCommunities) {
+    if (expr instanceof Conjunction) {
+      for (BooleanExpr c : ((Conjunction) expr).getConjuncts()) {
+        if (!evalGuardWithFullCommunitySets(c, guardEnv, owner, inputCommunities)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (expr instanceof Disjunction) {
+      for (BooleanExpr d : ((Disjunction) expr).getDisjuncts()) {
+        if (evalGuardWithFullCommunitySets(d, guardEnv, owner, inputCommunities)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (expr instanceof Not) {
+      return !evalGuardWithFullCommunitySets(
+          ((Not) expr).getExpr(), guardEnv, owner, inputCommunities);
+    }
+    if (expr instanceof WithEnvironmentExpr) {
+      return evalGuardWithFullCommunitySets(
+          ((WithEnvironmentExpr) expr).getExpr(), guardEnv, owner, inputCommunities);
+    }
+    if (expr instanceof MatchCommunitySet) {
+      MatchCommunitySet mcs = (MatchCommunitySet) expr;
+      if (mcs.getExpr() instanceof NamedCommunitySet) {
+        String name = ((NamedCommunitySet) mcs.getExpr()).getName();
+        CommunityList cl = owner.getCommunityLists().get(name);
+        return cl != null && cl.matchCommunities(guardEnv, inputCommunities);
+      }
+      return mcs.getExpr().matchCommunities(guardEnv, inputCommunities);
+    }
+    return expr.evaluate(guardEnv).getBooleanValue();
   }
 
   public static boolean containsAsn(AsPath asPath, long asn) {

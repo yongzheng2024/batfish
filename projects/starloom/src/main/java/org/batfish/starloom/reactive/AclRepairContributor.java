@@ -73,7 +73,7 @@ public final class AclRepairContributor implements ReactiveRepairContributor {
       SymbolicConstraint goal,
       ReactiveContext ctx,
       Map<String, Option> outOptions) {
-    for (ForwardingRow row : ctx.getInspector().getAclBlockedRows(device, prefix)) {
+    for (ForwardingRow row : ctx.getInspector().getAclBlockedRows(vrf, device, prefix)) {
       if (!vrf.equals(row.getVrf())) {
         continue;
       }

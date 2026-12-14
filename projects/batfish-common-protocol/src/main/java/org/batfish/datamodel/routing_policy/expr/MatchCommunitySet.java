@@ -60,7 +60,7 @@ public final class MatchCommunitySet extends BooleanExpr {
     }
     return inputCommunities == null
         ? new Result(false)
-        : new Result(_expr.matchAnyCommunity(environment, inputCommunities));
+        : new Result(_expr.matchCommunities(environment, inputCommunities));
   }
 
   @JsonProperty(PROP_EXPR)

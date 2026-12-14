@@ -48,12 +48,32 @@ public final class ReactiveContext {
     ABSTRACT_BEHAVIORAL
   }
 
+  /** Cached untainted root-level options for one specialized goal along with required hop depth. */
+  public static final class RootGoalCacheEntry {
+    @Nonnull private final ImmutableList<Option> _options;
+    private final int _requiredHopDepth;
+
+    RootGoalCacheEntry(List<Option> options, int requiredHopDepth) {
+      _options = ImmutableList.copyOf(options);
+      _requiredHopDepth = requiredHopDepth;
+    }
+
+    @Nonnull
+    public List<Option> getOptions() {
+      return _options;
+    }
+
+    public int getRequiredHopDepth() {
+      return _requiredHopDepth;
+    }
+  }
+
   @Nonnull private final SimulationSnapshot _snapshot;
   @Nonnull private final PolicySliceInspector _inspector;
   @Nonnull private final ConstraintEvaluator _evaluator;
   @Nonnull private final ImmutableList<NetworkIntent> _intactIntents;
   @Nonnull private final ReactiveMode _mode;
-  @Nonnull private final Map<String, List<Option>> _rootGoalOptionCache;
+  @Nonnull private final Map<String, RootGoalCacheEntry> _rootGoalOptionCache;
   private int _trialSeq;
 
   public ReactiveContext(
@@ -77,12 +97,13 @@ public final class ReactiveContext {
   }
 
   @Nullable
-  public List<Option> getRootGoalOptions(@Nonnull String key) {
+  public RootGoalCacheEntry getRootGoalEntry(@Nonnull String key) {
     return _rootGoalOptionCache.get(key);
   }
 
-  public void putRootGoalOptions(@Nonnull String key, @Nonnull List<Option> options) {
-    _rootGoalOptionCache.put(key, ImmutableList.copyOf(options));
+  public void putRootGoalEntry(
+      @Nonnull String key, @Nonnull List<Option> options, int requiredHopDepth) {
+    _rootGoalOptionCache.put(key, new RootGoalCacheEntry(options, requiredHopDepth));
   }
 
   @Nonnull
@@ -121,18 +142,41 @@ public final class ReactiveContext {
   }
 
   /**
-   * Registers an option deduplicated by its normalized edits (and symbolic assumptions in {@link
-   * ReactiveMode#CONCRETE_CLI} mode; in {@link ReactiveMode#ABSTRACT_BEHAVIORAL} mode Pillar 3
-   * derives sound symbolic assumptions, so duplicate assumptions on the same edit bundle are
-   * collapsed immediately).
+   * Registers an option deduplicated by its normalized edits and symbolic assumptions. In {@link
+   * ReactiveMode#ABSTRACT_BEHAVIORAL} mode, maintains an assumption antichain per edit bundle: an
+   * incoming option is dropped only when an already-recorded option for the exact same bundle has
+   * equal or strictly weaker (subset) assumptions, while incompatible/alternative proofs survive
+   * for conjunctive composition.
    */
   public void recordOption(@Nonnull Map<String, Option> outOptions, @Nonnull Option option) {
     String bundleKey = StarLoomEdit.bundleKey(option.getEdits());
-    String key =
-        _mode == ReactiveMode.ABSTRACT_BEHAVIORAL
-            ? bundleKey
-            : bundleKey + "||" + option.getAssume();
-    outOptions.putIfAbsent(key, option);
+    String exactKey = bundleKey + "||" + option.getAssume();
+    if (_mode != ReactiveMode.ABSTRACT_BEHAVIORAL) {
+      outOptions.putIfAbsent(exactKey, option);
+      return;
+    }
+    if (outOptions.containsKey(exactKey)) {
+      return;
+    }
+    String prefix = bundleKey + "||";
+    List<String> subsumedKeys = new ArrayList<>();
+    for (Map.Entry<String, Option> entry : outOptions.entrySet()) {
+      if (!entry.getKey().startsWith(prefix)) {
+        continue;
+      }
+      Option existing = entry.getValue();
+      if (option.getAssume().containsAll(existing.getAssume())) {
+        // Existing option has equal or strictly weaker assumptions on the identical edit bundle.
+        return;
+      }
+      if (existing.getAssume().containsAll(option.getAssume())) {
+        subsumedKeys.add(entry.getKey());
+      }
+    }
+    for (String k : subsumedKeys) {
+      outOptions.remove(k);
+    }
+    outOptions.put(exactKey, option);
   }
 
   public boolean hasBgpProcess(@Nonnull String device, @Nonnull String vrf) {

@@ -230,9 +230,13 @@ final class PolicyObjectRepairHelper {
     boolean sharedAcrossPeers = isSharedAcrossPolicyBindings(rmObj, ctx);
     if (!protectsIsolation) {
       boolean abstractMode = ctx.isAbstractBehavioral();
-      boolean subsequentPermits =
+      ClauseView subsequentPermit =
           abstractMode
-              && hasSubsequentPermittingClause(ownerCfg, clauses, denySeq, inputRoute, direction);
+              ? findSubsequentPermittingClause(ownerCfg, clauses, denySeq, inputRoute, direction)
+              : null;
+      boolean subsequentPermits = subsequentPermit != null;
+      boolean subsequentPreservesAttributes =
+          subsequentPermit != null && !clauseMutatesAttributes(subsequentPermit);
       if (!abstractMode || subsequentPermits) {
         StarLoomEdit del =
             new StarLoomEdit(
@@ -253,7 +257,7 @@ final class PolicyObjectRepairHelper {
                 ImmutableList.of()));
       }
 
-      if (!abstractMode || !subsequentPermits) {
+      if (!abstractMode || !subsequentPreservesAttributes) {
         StarLoomEdit flip =
             new StarLoomEdit(
                 StarLoomEdit.Kind.FLIP_RM_CLAUSE,
@@ -420,9 +424,11 @@ final class PolicyObjectRepairHelper {
       Map<String, Option> outOptions) {
     String plObj = ReactiveContext.objectId(owner, "prefix_list", plName);
     SharedObjectVerdict verdict = checkPrefixListEditability(owner, plName, prefix, true, ctx);
+    RouteFilterList currentPl = ownerCfg.getRouteFilterLists().get(plName);
     boolean shadowedByEarlierSamePl = isPrefixListUsedByEarlierClause(clauses, seq, plName);
+    boolean appendPermitsPrefix = effectivePermitsAfterAppend(currentPl, prefix);
 
-    if (verdict.isEditableInPlace() && !shadowedByEarlierSamePl) {
+    if (verdict.isEditableInPlace() && !shadowedByEarlierSamePl && appendPermitsPrefix) {
       StarLoomEdit addEntry =
           new StarLoomEdit(
               StarLoomEdit.Kind.ADD_PREFIX_LIST_ENTRY,
@@ -440,12 +446,10 @@ final class PolicyObjectRepairHelper {
               ImmutableList.of(rmObj, plObj),
               ImmutableList.of(plObj),
               ImmutableList.of()));
-      if (ctx.isAbstractBehavioral()) {
+      if (ctx.isAbstractBehavioral() && !isSharedAcrossPolicyBindings(plObj, ctx)) {
         return;
       }
     }
-
-    RouteFilterList currentPl = ownerCfg.getRouteFilterLists().get(plName);
     Set<Prefix> preservedPrefixes =
         collectPreservedPrefixes(
             owner, peer, direction, rmName, seq, plName, currentPl, shadowedByEarlierSamePl, ctx);
@@ -1677,13 +1681,13 @@ final class PolicyObjectRepairHelper {
     return findClause(clauses, seq) != null;
   }
 
-  @Nullable
   /**
-   * Returns {@code true} iff removing {@code denySeq} lets {@code inputRoute} fall through to a
-   * subsequent {@code PERMIT} clause in {@code clauses} rather than hitting another deny or
-   * implicit deny.
+   * Returns the first subsequent clause matching {@code inputRoute} after {@code denySeq} iff that
+   * clause has action {@code PERMIT}; otherwise returns {@code null} (meaning deleting {@code
+   * denySeq} still denies {@code inputRoute}).
    */
-  private static boolean hasSubsequentPermittingClause(
+  @Nullable
+  private static ClauseView findSubsequentPermittingClause(
       Configuration ownerCfg,
       List<ClauseView> clauses,
       int denySeq,
@@ -1706,10 +1710,44 @@ final class PolicyObjectRepairHelper {
               .setDirection(envDir)
               .build();
       if (cv.ifStmt.getGuard().evaluate(env).getBooleanValue()) {
-        return cv.action == LineAction.PERMIT;
+        return cv.action == LineAction.PERMIT ? cv : null;
       }
     }
-    return false;
+    return null;
+  }
+
+  /**
+   * Returns {@code true} iff {@code cv} modifies BGP route attributes (LP, MED, AS-path prepend, or
+   * communities), making fall-through deletion behaviorally distinct from a bare permit flip.
+   */
+  private static boolean clauseMutatesAttributes(ClauseView cv) {
+    return !cv.prependAsns.isEmpty()
+        || cv.localPref != null
+        || cv.med != null
+        || !cv.setCommunities.isEmpty()
+        || !cv.addCommunities.isEmpty()
+        || !cv.deleteCommunities.isEmpty()
+        || !cv.deleteCommunityLists.isEmpty()
+        || cv.deleteAllCommunities;
+  }
+
+  /**
+   * Returns {@code true} iff appending a {@code PERMIT prefix} entry to {@code currentPl} will
+   * actually permit {@code prefix} under first-match semantics (i.e., no earlier {@code DENY} line
+   * already shadows {@code prefix}).
+   */
+  private static boolean effectivePermitsAfterAppend(
+      @Nullable RouteFilterList currentPl, Prefix prefix) {
+    if (currentPl == null) {
+      return true;
+    }
+    for (RouteFilterLine line : currentPl.getLines()) {
+      if (line.getIpWildcard().toPrefix().containsPrefix(prefix)
+          && line.getLengthRange().includes(prefix.getPrefixLength())) {
+        return line.getAction() == LineAction.PERMIT;
+      }
+    }
+    return true;
   }
 
   private static ClauseView findClause(List<ClauseView> clauses, int seq) {

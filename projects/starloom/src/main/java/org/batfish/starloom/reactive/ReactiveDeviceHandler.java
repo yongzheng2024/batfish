@@ -155,14 +155,26 @@ public final class ReactiveDeviceHandler implements ReactiveMessenger.QueryHandl
         }
         String rootGoalKey =
             cacheRootGoal ? device + "|" + memberGoal.canonicalKey() : null;
+        ReactiveContext.RootGoalCacheEntry cachedEntry =
+            rootGoalKey == null ? null : _ctx.getRootGoalEntry(rootGoalKey);
         List<Option> memberOptions =
-            rootGoalKey == null ? null : _ctx.getRootGoalOptions(rootGoalKey);
+            cachedEntry != null && cachedEntry.getRequiredHopDepth() <= messenger.getMaxHopDepth()
+                ? cachedEntry.getOptions()
+                : null;
         if (memberOptions == null) {
-          int prevCutoffs = messenger.getDepthCutoffs() + messenger.getBudgetCutoffs();
+          int prevCutoffs =
+              messenger.getDepthCutoffs()
+                  + messenger.getBudgetCutoffs()
+                  + messenger.getCycleCount();
+          int prevMaxDepth = messenger.getMaxObservedHopDepth();
           memberOptions = collectDiverseOptions(query, memberGoal, member, messenger);
-          if (rootGoalKey != null
-              && messenger.getDepthCutoffs() + messenger.getBudgetCutoffs() == prevCutoffs) {
-            _ctx.putRootGoalOptions(rootGoalKey, memberOptions);
+          int curCutoffs =
+              messenger.getDepthCutoffs()
+                  + messenger.getBudgetCutoffs()
+                  + messenger.getCycleCount();
+          if (rootGoalKey != null && curCutoffs == prevCutoffs) {
+            int requiredDepth = Math.max(prevMaxDepth, messenger.getMaxObservedHopDepth());
+            _ctx.putRootGoalEntry(rootGoalKey, memberOptions, requiredDepth);
           }
         }
         if (memberOptions.isEmpty()) {
