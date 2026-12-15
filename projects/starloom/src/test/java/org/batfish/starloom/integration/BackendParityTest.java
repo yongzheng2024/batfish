@@ -1,5 +1,6 @@
-package org.batfish.starloom.reactive;
+package org.batfish.starloom.integration;
 
+import static org.batfish.starloom.fixtures.IosFixtures.routers;
 import static org.batfish.starloom.reactive.SimulationBackend.SimulationMode.CONCRETE;
 import static org.batfish.starloom.reactive.SimulationBackend.SimulationMode.SELECTIVE_SYMBOLIC;
 import static org.batfish.starloom.reactive.SimulationBackend.SimulationMode.SYMBOLIC_THEN_CONCRETE;
@@ -13,9 +14,6 @@ import static org.junit.Assert.assertTrue;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -36,26 +34,30 @@ import org.batfish.starloom.model.SymbolicConstraint.ConstraintOp;
 import org.batfish.starloom.model.SymbolicConstraint.ConstraintValue;
 import org.batfish.starloom.model.SymbolicConstraint.ObservationPoint;
 import org.batfish.starloom.model.SymbolicConstraint.RouteField;
+import org.batfish.starloom.reactive.ConstraintEvaluator;
+import org.batfish.starloom.reactive.ContractSynthesizer;
+import org.batfish.starloom.reactive.ReactiveContext;
+import org.batfish.starloom.reactive.ReactiveRepairContributor;
+import org.batfish.starloom.reactive.SimulationBackend;
 import org.batfish.starloom.reactive.SimulationBackend.EvaluationOutcome;
 import org.batfish.starloom.reactive.SimulationBackend.ExpansionState;
 import org.batfish.starloom.reactive.SimulationBackend.SimulationMode;
+import org.batfish.starloom.reactive.StarLoomEngine;
 import org.batfish.starloom.reactive.StarLoomEngine.EngineConfig;
 import org.batfish.starloom.reactive.StarLoomEngine.RepairSolution;
 import org.batfish.starloom.reactive.StarLoomEngine.SearchMode;
 import org.batfish.starloom.reactive.StarLoomEngine.StarLoomResult;
 import org.batfish.starloom.reactive.StarLoomEngine.TerminationReason;
+import org.batfish.starloom.reactive.StaticRouteRepairContributor;
 import org.batfish.starloom.reactive.TriggerLocalizer.IntentEvaluator;
-import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.PolicySliceInspector;
 import org.batfish.starloom.sym.SymbolicRepairPlan;
 import org.batfish.starloom.sym.SymbolicRouteState;
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 
-/** Cross-checks normalized reactive repairs and search accounting against Batfish witnesses. */
-public final class DualBackendSeamAuditTest {
+/** Edit validation, search budgets and concrete evidence across simulation modes. */
+public final class BackendParityTest {
   private static final String VRF = Configuration.DEFAULT_VRF_NAME;
   private static final Prefix P = Prefix.parse("192.0.2.0/24");
   private static final String PORT = "GigabitEthernet0/0";
@@ -66,21 +68,9 @@ public final class DualBackendSeamAuditTest {
   private static final NetworkIntent PRESENT = presence(VRF, true);
   private static final NetworkIntent ABSENT = presence(VRF, false);
 
-  @Rule public TemporaryFolder _folder = new TemporaryFolder();
-
-  private SimulationSnapshot simulate(String... routers) throws IOException {
-    Path dir = _folder.newFolder().toPath();
-    for (int i = 0; i < routers.length; i++) {
-      String host = "r" + (i + 1);
-      String text = "hostname " + host + "\n!\n" + routers[i] + "\n!\n";
-      Files.write(dir.resolve(host + ".cfg"), text.getBytes(StandardCharsets.UTF_8));
-    }
-    return BatfishSimulationAdapter.simulateFromConfigsDir(dir);
-  }
-
   private SimulationSnapshot peers(String inbound, String outbound, String receiverAcl)
       throws IOException {
-    return simulate(
+    return routers(
         LAN
             + receiverAcl
             + "route-map INBOUND deny 10\n!\n"
@@ -220,7 +210,7 @@ public final class DualBackendSeamAuditTest {
 
   private SimulationSnapshot floatingStatic() throws IOException {
     SimulationSnapshot base =
-        simulate(
+        routers(
             LAN
                 + "ip route 192.0.2.0 255.255.255.0 10.0.0.2 10\n"
                 + "ip route 192.0.2.0 255.255.255.0 10.0.0.3 200\n");
@@ -334,7 +324,7 @@ public final class DualBackendSeamAuditTest {
   @Test
   public void testOspfCostBoundsAndStrictPassiveParsing() throws IOException {
     SimulationSnapshot base =
-        simulate(LAN + "router ospf 1\n router-id 1.1.1.1\n network 10.0.0.0 0.0.0.255 area 0\n");
+        routers(LAN + "router ospf 1\n router-id 1.1.1.1\n network 10.0.0.0 0.0.0.255 area 0\n");
     // Confirm that the interface is editable at both legal endpoints.
     for (String cost : ImmutableList.of("1", "65535")) {
       StarLoomEdit legal = edit(Kind.SET_OSPF_COST, "r1", PORT, "cost", cost);
@@ -385,7 +375,7 @@ public final class DualBackendSeamAuditTest {
 
   @Test
   public void testInapplicableSiblingCannotSpendTheOnlySimulation() throws IOException {
-    SimulationSnapshot base = simulate(LAN);
+    SimulationSnapshot base = routers(LAN);
     StarLoomEdit invalid = edit(Kind.FLIP_ACL_LINE, "r1", "MISSING", "index", "0");
     StarLoomEdit valid = viaPeer(4, 120);
     List<String> lost = new ArrayList<>();
@@ -411,7 +401,7 @@ public final class DualBackendSeamAuditTest {
 
   @Test
   public void testMalformedLengthCannotAbortDispatchBeforeSiblingEvaluation() throws IOException {
-    SimulationSnapshot base = simulate(LAN);
+    SimulationSnapshot base = routers(LAN);
     StarLoomEdit malformed =
         edit(Kind.ADD_PREFIX_LIST_ENTRY, "r1", "DEST", "prefix", P.toString(), "ge", "oops");
     StarLoomEdit valid = viaPeer(4, 20);
@@ -473,7 +463,7 @@ public final class DualBackendSeamAuditTest {
 
   @Test
   public void testAdminSelectsNewStaticOverFloatingRoute() throws IOException {
-    SimulationSnapshot base = simulate(LAN + "ip route 192.0.2.0 255.255.255.0 10.0.0.3 200\n");
+    SimulationSnapshot base = routers(LAN + "ip route 192.0.2.0 255.255.255.0 10.0.0.3 200\n");
     assertTrue(new ConstraintEvaluator(base).evaluateIntent(distance(200)));
     SymbolicRouteState winner = checkSingleRepair(base, distance(137), viaPeer(4, 137));
     assertEquals(RoutingProtocol.STATIC, winner.getProtocol());
@@ -626,7 +616,7 @@ public final class DualBackendSeamAuditTest {
 
   @Test
   public void testCustomEvaluatorVetoAndAlreadySatisfiedReplayAcrossModes() throws IOException {
-    SimulationSnapshot base = simulate(LAN);
+    SimulationSnapshot base = routers(LAN);
     NetworkIntent preferred = distance(137);
     IntentEvaluator requireDistance =
         (intent, snapshot, evaluator) ->
@@ -658,7 +648,7 @@ public final class DualBackendSeamAuditTest {
   @Test
   public void testImplicitStaticVrfCannotFollowBlueIntent() throws IOException {
     SimulationSnapshot base =
-        simulate(
+        routers(
             "ip vrf BLUE\n rd 65001:1\n!\n"
                 + LAN
                 + "interface Loopback9\n"
@@ -690,7 +680,7 @@ public final class DualBackendSeamAuditTest {
 
   @Test
   public void testUnresolvableStaticNextHopCannotPopulateTheRib() throws IOException {
-    SimulationSnapshot base = simulate(LAN);
+    SimulationSnapshot base = routers(LAN);
     StarLoomEdit unresolved =
         edit(
             Kind.ADD_STATIC_ROUTE,

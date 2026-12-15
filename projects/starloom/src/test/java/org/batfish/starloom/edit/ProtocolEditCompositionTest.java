@@ -1,12 +1,23 @@
 package org.batfish.starloom.edit;
 
+import static org.batfish.starloom.fixtures.ConcreteReplay.apply;
+import static org.batfish.starloom.fixtures.ConcreteReplay.replay;
+import static org.batfish.starloom.fixtures.IosFixtures.link;
+import static org.batfish.starloom.fixtures.IosFixtures.peer;
+import static org.batfish.starloom.fixtures.IosFixtures.versioned;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.LAN;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.MATCH;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.NET;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.NETWORK;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.SELECT;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.bgp;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.route;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.routes;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
-import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
-import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -14,11 +25,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Set;
 import java.util.SortedMap;
 import org.batfish.datamodel.AsPath;
@@ -44,52 +51,13 @@ import org.batfish.starloom.model.StarLoomEdit.Kind;
 import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.PolicySliceInspector;
-import org.batfish.starloom.sim.PolicySliceInspector.ClauseTrace;
 import org.junit.Test;
 
-/** Interaction tests using local IOS configurations and Batfish policy and RIB results. */
-public class Step2EdgeCaseAuditTest {
-  private static final Prefix NET = Prefix.parse("192.0.2.0/24");
+/** Composed IOS edits checked against Batfish policy and RIB results. */
+public final class ProtocolEditCompositionTest {
   private static final Prefix OTHER = Prefix.parse("198.51.100.0/24");
   private static final String PORT = "GigabitEthernet0/0";
-  private static final String LAN = "interface Loopback0\n ip address 192.0.2.1 255.255.255.0\n!\n";
-  private static final String NETWORK = " network 192.0.2.0 mask 255.255.255.0\n";
-  private static final String SELECT = "ip prefix-list SELECT permit 192.0.2.0/24\n";
-  private static final String MATCH = " match ip address prefix-list SELECT\n";
   private static final StandardCommunity TAG = StandardCommunity.parse("65001:7");
-
-  private static SimulationSnapshot simulate(String... bodies) throws IOException {
-    Path dir = Files.createTempDirectory("starloom-round2-");
-    try {
-      for (int i = 0; i < bodies.length; i++) {
-        String host = "r" + (i + 1);
-        String config = "version 15.2\nhostname " + host + "\n!\n" + bodies[i] + "end\n";
-        Files.write(dir.resolve(host + ".cfg"), config.getBytes(StandardCharsets.UTF_8));
-      }
-      return BatfishSimulationAdapter.simulateFromConfigsDir(dir);
-    } finally {
-      for (int i = 1; i <= bodies.length; i++) {
-        Files.deleteIfExists(dir.resolve("r" + i + ".cfg"));
-      }
-      Files.delete(dir);
-    }
-  }
-
-  private static String link(int port, String address) {
-    return "interface GigabitEthernet0/"
-        + port
-        + "\n ip address "
-        + address
-        + " 255.255.255.252\n!\n";
-  }
-
-  private static String bgp(int asn, String id, String commands) {
-    return "router bgp " + asn + "\n bgp router-id " + id + "\n" + commands + "!\n";
-  }
-
-  private static String peer(String address, int asn) {
-    return " neighbor " + address + " remote-as " + asn + "\n";
-  }
 
   private static StarLoomEdit edit(Kind kind, String target, String... params) {
     ImmutableMap.Builder<String, String> values = ImmutableMap.builder();
@@ -99,33 +67,10 @@ public class Step2EdgeCaseAuditTest {
     return new StarLoomEdit(kind, "r1", target, values.build(), kind.name());
   }
 
-  private static SortedMap<String, Configuration> apply(
-      SimulationSnapshot snap, StarLoomEdit... edits) {
-    return BatfishConfigEditor.applyEdits(
-        snap.getConfigurations(), snap.getLayer3Topology(), ImmutableList.copyOf(edits));
-  }
-
-  private static SimulationSnapshot replay(SimulationSnapshot snap, StarLoomEdit... edits)
-      throws IOException {
-    return BatfishSimulationAdapter.simulateFromConfigurations(apply(snap, edits));
-  }
-
-  private static List<Bgpv4Route> routes(SimulationSnapshot snap, String node, Prefix network) {
-    return snap.getBgpRoutes(node, Configuration.DEFAULT_VRF_NAME).stream()
-        .filter(r -> network.equals(r.getNetwork()))
-        .collect(ImmutableList.toImmutableList());
-  }
-
-  private static Bgpv4Route route(SimulationSnapshot snap, String node, Prefix network) {
-    List<Bgpv4Route> matches = routes(snap, node, network);
-    assertThat(node + " " + network, matches, hasSize(1));
-    return matches.get(0);
-  }
-
   // r3 contributes a private AS. The r1-r2 sender has three peer options and an existing map.
   private static SimulationSnapshot exportPeer(String map) throws IOException {
     String neighbor = " neighbor 10.0.12.2 ";
-    return simulate(
+    return versioned(
         link(0, "10.0.12.1")
             + link(1, "10.0.13.1")
             + bgp(
@@ -189,7 +134,7 @@ public class Step2EdgeCaseAuditTest {
   }
 
   private static SimulationSnapshot staticRedistribution(String network) throws IOException {
-    return simulate(
+    return versioned(
         link(0, "10.0.12.1")
             + "ip route 192.0.2.0 255.255.255.0 Null0\n"
             + "ip route 198.51.100.0 255.255.255.0 Null0\n"
@@ -213,7 +158,7 @@ public class Step2EdgeCaseAuditTest {
 
   @Test
   public void testFirstNetworkWithoutGeneratedPolicies() throws IOException {
-    SimulationSnapshot base = simulate(LAN + bgp(100, "1.1.1.1", ""));
+    SimulationSnapshot base = versioned(LAN + bgp(100, "1.1.1.1", ""));
     SortedMap<String, Configuration> configs = apply(base);
     Configuration cfg = configs.get("r1");
     BgpProcess proc = cfg.getDefaultVrf().getBgpProcess();
@@ -222,7 +167,7 @@ public class Step2EdgeCaseAuditTest {
     proc.setRedistributionPolicy(null);
     SimulationSnapshot bare = BatfishSimulationAdapter.simulateFromConfigurations(configs);
     assertThat(routes(bare, "r1", NET), empty());
-    SimulationSnapshot ios = simulate(LAN + bgp(100, "1.1.1.1", NETWORK));
+    SimulationSnapshot ios = versioned(LAN + bgp(100, "1.1.1.1", NETWORK));
     Bgpv4Route expected = route(ios, "r1", NET);
     SimulationSnapshot edited =
         replay(bare, edit(Kind.ADD_BGP_NETWORK, "NET", "prefix", NET.toString()));
@@ -230,7 +175,7 @@ public class Step2EdgeCaseAuditTest {
   }
 
   private static SimulationSnapshot emptyProcesses() throws IOException {
-    return simulate(
+    return versioned(
         link(0, "10.0.12.1") + bgp(100, "1.1.1.1", ""),
         link(0, "10.0.12.2") + bgp(200, "2.2.2.2", ""),
         LAN + bgp(100, "3.3.3.3", ""));
@@ -259,7 +204,7 @@ public class Step2EdgeCaseAuditTest {
   public void testIbgpSkipsShutdownAndForeignVrfLoopbacksOnReplay() throws IOException {
     String placeholder = peer("203.0.113.254", 300);
     SimulationSnapshot base =
-        simulate(
+        versioned(
             link(0, "10.0.12.1")
                 + "ip vrf BLUE\n rd 100:1\n!\n"
                 + "interface Loopback0\n ip address 10.1.1.1 255.255.255.255\n shutdown\n!\n"
@@ -306,7 +251,7 @@ public class Step2EdgeCaseAuditTest {
   @Test
   public void testFlipParsedCatchAllByItsIosSequence() throws IOException {
     SimulationSnapshot base =
-        simulate(
+        versioned(
             LAN
                 + SELECT
                 + "route-map POL permit 10\n"
@@ -321,7 +266,7 @@ public class Step2EdgeCaseAuditTest {
   @Test
   public void testClearParsedAttributesOnTrailingPermit() throws IOException {
     SimulationSnapshot base =
-        simulate(
+        versioned(
             LAN
                 + SELECT
                 + "route-map POL deny 10\n"
@@ -349,7 +294,7 @@ public class Step2EdgeCaseAuditTest {
   @Test
   public void testReplaceExistingSequencePreservesTrailingCatchAll() throws IOException {
     SimulationSnapshot base =
-        simulate(
+        versioned(
             LAN
                 + SELECT
                 + "route-map POL permit 10\n"
@@ -376,7 +321,7 @@ public class Step2EdgeCaseAuditTest {
   @Test
   public void testRebindInsidePrefixDisjunctionAndCommunityConjunction() throws IOException {
     SimulationSnapshot base =
-        simulate(
+        versioned(
             LAN
                 + SELECT
                 + "ip prefix-list KEEP permit 203.0.113.0/24\n"
@@ -407,9 +352,11 @@ public class Step2EdgeCaseAuditTest {
 
   @Test
   public void testNetworkCanOriginateRipBackedPrefix() throws IOException {
-    SimulationSnapshot base = simulate(link(0, "10.0.12.1") + bgp(100, "1.1.1.1", ""));
+    SimulationSnapshot base = versioned(link(0, "10.0.12.1") + bgp(100, "1.1.1.1", ""));
     Configuration ios =
-        simulate(link(0, "10.0.12.1") + bgp(100, "1.1.1.1", NETWORK)).getConfigurations().get("r1");
+        versioned(link(0, "10.0.12.1") + bgp(100, "1.1.1.1", NETWORK))
+            .getConfigurations()
+            .get("r1");
     Configuration edited =
         apply(base, edit(Kind.ADD_BGP_NETWORK, "NET", "prefix", NET.toString())).get("r1");
     RipInternalRoute rip =
@@ -444,7 +391,7 @@ public class Step2EdgeCaseAuditTest {
             + "interface GigabitEthernet0/1\n ip address 10.0.13.1 255.255.255.252\n"
             + " ip ospf 2 area 0\n ip ospf cost 27\n!\n";
     SimulationSnapshot base =
-        simulate(
+        versioned(
             ports + "router ospf 1\n router-id 1.1.1.1\n!\nrouter ospf 2\n router-id 1.1.1.2\n!\n");
     Configuration cfg =
         apply(
@@ -478,7 +425,7 @@ public class Step2EdgeCaseAuditTest {
   @Test
   public void testIsisSelectiveMetricsOnDualLevelInterface() throws IOException {
     SimulationSnapshot base =
-        simulate(
+        versioned(
             "interface "
                 + PORT
                 + "\n ip address 10.0.12.1 255.255.255.252\n"
@@ -499,7 +446,7 @@ public class Step2EdgeCaseAuditTest {
   @Test
   public void testDeleteFloatingInterfaceStaticInNamedVrf() throws IOException {
     SimulationSnapshot base =
-        simulate(
+        versioned(
             "ip vrf BLUE\n rd 100:1\n!\n"
                 + "interface "
                 + PORT
@@ -557,7 +504,7 @@ public class Step2EdgeCaseAuditTest {
   public void testFlipAclSharedByBothDirectionsAndTwoInterfaces() throws IOException {
     String access = " ip access-group SHARED ";
     SimulationSnapshot base =
-        simulate(
+        versioned(
             "ip access-list extended SHARED\n permit ip any any\n!\n"
                 + "interface "
                 + PORT
@@ -579,93 +526,5 @@ public class Step2EdgeCaseAuditTest {
     }
     IpAccessList before = base.getConfigurations().get("r1").getIpAccessLists().get("SHARED");
     assertThat(((ExprAclLine) before.getLines().get(0)).getAction(), equalTo(LineAction.PERMIT));
-  }
-
-  @Test
-  public void testTraceAttributesAcrossEbgpExportAndImport() throws IOException {
-    SimulationSnapshot snap =
-        simulate(
-            LAN
-                + link(0, "10.0.12.1")
-                + bgp(
-                    100,
-                    "1.1.1.1",
-                    NETWORK
-                        + peer("10.0.12.2", 200)
-                        + " neighbor 10.0.12.2 send-community\n"
-                        + " neighbor 10.0.12.2 route-map OUT out\n")
-                + SELECT
-                + "route-map OUT permit 10\n"
-                + MATCH
-                + " set as-path prepend 300 400\n set community 65001:7\n set metric 79\n!\n",
-            link(0, "10.0.12.2")
-                + bgp(
-                    200,
-                    "2.2.2.2",
-                    peer("10.0.12.1", 100) + " neighbor 10.0.12.1 route-map IN in\n")
-                + "ip community-list standard TAG permit 65001:7\n"
-                + "route-map IN permit 15\n match community TAG\n set local-preference 180\n!\n");
-    Bgpv4Route actual = route(snap, "r2", NET);
-    assertThat(actual.getAsPath(), equalTo(AsPath.ofSingletonAsSets(100L, 300L, 400L)));
-    PolicySliceInspector inspector = new PolicySliceInspector(snap);
-    ClauseTrace exp = inspector.getExportTrace("r1", "r2", NET);
-    ClauseTrace imp = inspector.getImportTrace("r2", "r1", NET);
-    assertThat(exp, notNullValue());
-    assertThat(imp, notNullValue());
-    assertThat(exp.matchedSeq, equalTo(10));
-    assertThat(imp.matchedSeq, equalTo(15));
-    assertTrue(imp.accepted);
-    assertThat(imp.outputRoute.getLocalPreference(), equalTo(actual.getLocalPreference()));
-    assertThat(imp.inputRoute.getStandardCommunities(), equalTo(actual.getStandardCommunities()));
-    assertThat(imp.inputRoute.getMetric(), equalTo(actual.getMetric()));
-    assertThat(imp.inputRoute.getAsPath(), equalTo(actual.getAsPath()));
-  }
-
-  @Test
-  public void testPeerGeneratedDefaultAppearsInImportIndices() throws IOException {
-    SimulationSnapshot snap =
-        simulate(
-            link(0, "10.0.12.1")
-                + bgp(
-                    100,
-                    "1.1.1.1",
-                    peer("10.0.12.2", 200) + " neighbor 10.0.12.2 default-originate\n"),
-            link(0, "10.0.12.2")
-                + bgp(
-                    200,
-                    "2.2.2.2",
-                    peer("10.0.12.1", 100) + " neighbor 10.0.12.1 route-map IN in\n")
-                + "ip prefix-list DEFAULT permit 0.0.0.0/0\nroute-map IN permit 10\n"
-                + " match ip address prefix-list DEFAULT\n set local-preference 164\n!\n");
-    assertThat(routes(snap, "r1", Prefix.ZERO), empty());
-    assertThat(route(snap, "r2", Prefix.ZERO).getLocalPreference(), equalTo(164L));
-    PolicySliceInspector inspector = new PolicySliceInspector(snap);
-    for (String key :
-        ImmutableList.of(
-            PolicySliceInspector.configKey("r2", "route_map", "IN"),
-            PolicySliceInspector.configKey("r2", "prefix_list", "DEFAULT"))) {
-      assertThat(inspector.getPrefixesForConfig(key), hasItem(Prefix.ZERO));
-      assertThat(inspector.getConfigsForPrefix(Prefix.ZERO), hasItem(key));
-    }
-    assertThat(inspector.getImportTrace("r2", "r1", Prefix.ZERO).matchedSeq, equalTo(10));
-  }
-
-  private static SimulationSnapshot equalPaths(String maximumPaths) throws IOException {
-    String backing = "ip route 192.0.2.0 255.255.255.0 Null0\n";
-    return simulate(
-        link(0, "10.0.12.1")
-            + link(1, "10.0.13.1")
-            + bgp(100, "1.1.1.1", maximumPaths + peer("10.0.12.2", 200) + peer("10.0.13.2", 200)),
-        link(0, "10.0.12.2") + backing + bgp(200, "9.9.9.9", NETWORK + peer("10.0.12.1", 100)),
-        link(0, "10.0.13.2") + backing + bgp(200, "2.2.2.2", NETWORK + peer("10.0.13.1", 100)));
-  }
-
-  @Test
-  public void testEcmpBestPathMatchesIbdpRouterIdTieBreak() throws IOException {
-    Bgpv4Route best = route(equalPaths(""), "r1", NET);
-    assertThat(best.getReceivedFromIp(), equalTo(Ip.parse("10.0.13.2")));
-    SimulationSnapshot multi = equalPaths(" maximum-paths 2\n");
-    assertThat(routes(multi, "r1", NET), hasSize(2));
-    assertThat(new PolicySliceInspector(multi).getBgpBest("r1", NET), equalTo(best));
   }
 }

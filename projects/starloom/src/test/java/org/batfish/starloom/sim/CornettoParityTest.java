@@ -1,5 +1,6 @@
 package org.batfish.starloom.sim;
 
+import static org.batfish.starloom.fixtures.CornettoScenario.CORNETTO_MAIN;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.is;
 import static org.junit.Assert.assertThat;
@@ -7,7 +8,6 @@ import static org.junit.Assume.assumeTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -20,14 +20,7 @@ import org.junit.Test;
  * Verifies exact parity between {@link BatfishSimulationAdapter} / {@link ForwardingGraph} and the
  * 606 forwarding predicates across Cornetto scenarios 301 through 306.
  */
-public class CornettoParityTest {
-
-  private static final String DEFAULT_CORNETTO_DIR =
-      "/home/deza/codes/codex/netx/benchmarks/cornetto/cornetto-benchmark/main_dataset";
-
-  private static final Path CORNETTO_MAIN =
-      Paths.get(System.getenv().getOrDefault("CORNETTO_DATASET_DIR", DEFAULT_CORNETTO_DIR));
-
+public final class CornettoParityTest {
   @Test
   public void testScenario301To306ExactCornettoParity() throws Exception {
     assumeTrue("Cornetto main_dataset must exist locally", Files.isDirectory(CORNETTO_MAIN));

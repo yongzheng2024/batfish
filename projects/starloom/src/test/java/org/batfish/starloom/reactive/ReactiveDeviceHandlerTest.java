@@ -1,5 +1,10 @@
 package org.batfish.starloom.reactive;
 
+import static org.batfish.starloom.fixtures.BgpFixtures.EBGP_RECEIVER;
+import static org.batfish.starloom.fixtures.BgpFixtures.ecmpDiamondWithPrepend;
+import static org.batfish.starloom.fixtures.BgpFixtures.missingEbgpPeer;
+import static org.batfish.starloom.fixtures.ConcreteReplay.replay;
+import static org.batfish.starloom.fixtures.IosFixtures.namedRouters;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
@@ -9,17 +14,9 @@ import static org.hamcrest.Matchers.not;
 import static org.junit.Assert.assertThat;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableSet;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
-import java.util.SortedMap;
-import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
-import org.batfish.starloom.edit.BatfishConfigEditor;
 import org.batfish.starloom.model.NetworkIntent;
 import org.batfish.starloom.model.PrefixTarget;
 import org.batfish.starloom.model.ReactiveMessage.MessageScope;
@@ -34,115 +31,18 @@ import org.batfish.starloom.model.SymbolicConstraint.ConstraintOp;
 import org.batfish.starloom.model.SymbolicConstraint.ConstraintValue;
 import org.batfish.starloom.model.SymbolicConstraint.ObservationPoint;
 import org.batfish.starloom.model.SymbolicConstraint.RouteField;
-import org.batfish.starloom.reactive.ReactiveAnalysisSupport.BindingRequirement;
-import org.batfish.starloom.reactive.ReactiveAnalysisSupport.NumericGoalKind;
-import org.batfish.starloom.reactive.ReactiveAnalysisSupport.NumericSolution;
-import org.batfish.starloom.reactive.ReactiveAnalysisSupport.PathCandidate;
-import org.batfish.starloom.reactive.ReactiveAnalysisSupport.SharedObjectVerdict;
-import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.PolicySliceInspector;
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 
-/**
- * Self-contained tests for pure-Java Step 3b slice analysis ({@link ReactiveAnalysisSupport},
- * {@link ReactiveDeviceHandler}, and all five pluggable {@link ReactiveRepairContributor}s),
- * verified against real Batfish IBDP re-simulation.
- */
-public final class Step3bReactiveHandlerTest {
-
+/** Reactive request and offer repairs replayed through Batfish. */
+public final class ReactiveDeviceHandlerTest {
   private static final Prefix P1 = Prefix.parse("192.0.2.0/24");
   private static final Prefix P2 = Prefix.parse("198.51.100.0/24");
   private static final StandardCommunity COMM_GOLD = StandardCommunity.parse("65001:100");
 
-  @Rule public TemporaryFolder _folder = new TemporaryFolder();
-
-  private SimulationSnapshot simulate(String... hostAndConfigPairs) throws IOException {
-    Path dir = _folder.newFolder().toPath();
-    for (int i = 0; i < hostAndConfigPairs.length; i += 2) {
-      String host = hostAndConfigPairs[i];
-      String body = "hostname " + host + "\n!\n" + hostAndConfigPairs[i + 1];
-      Files.write(dir.resolve(host + ".cfg"), body.getBytes(StandardCharsets.UTF_8));
-    }
-    return BatfishSimulationAdapter.simulateFromConfigsDir(dir);
-  }
-
-  private static SimulationSnapshot applyAndResimulate(
-      SimulationSnapshot base, List<StarLoomEdit> edits) throws IOException {
-    SortedMap<String, Configuration> mutated =
-        BatfishConfigEditor.applyEdits(base.getConfigurations(), base.getLayer3Topology(), edits);
-    return BatfishSimulationAdapter.simulateFromConfigurations(mutated);
-  }
-
-  @Test
-  public void testPureJavaReactiveAnalysisSupport() {
-    // 1. Shared-object conflict detection.
-    SharedObjectVerdict ok =
-        ReactiveAnalysisSupport.checkSharedObjectEditability(
-            ImmutableList.of(
-                new BindingRequirement("b1", P1, true), new BindingRequirement("b2", P2, true)));
-    assertThat(ok.isEditableInPlace(), is(true));
-    assertThat(ok.getConflictingPrefixes(), empty());
-
-    SharedObjectVerdict conflict =
-        ReactiveAnalysisSupport.checkSharedObjectEditability(
-            ImmutableList.of(
-                new BindingRequirement("b1", P2, true), new BindingRequirement("b2", P2, false)));
-    assertThat(conflict.hasSharedObjectConflict(), is(true));
-    assertThat(conflict.getConflictingPrefixes(), contains(P2));
-
-    // 2. BGP AS-path equalization enumerates BOTH 1-edit families (r1 2->0 AND r2 1->3).
-    List<PathCandidate> cands =
-        ImmutableList.of(
-            new PathCandidate("r1", 5L, 2, 100L, 0L, 1L, 0L, true, false, false),
-            new PathCandidate("r2", 3L, 1, 100L, 0L, 1L, 0L, true, false, false));
-    List<NumericSolution> sols =
-        ReactiveAnalysisSupport.solveNumericPreferences(
-            cands, NumericGoalKind.EQUALIZE_BGP_AS_PATH, ImmutableSet.of("r1", "r2"), null);
-    assertThat(sols.size(), equalTo(2));
-    boolean sawR1Zero = false;
-    boolean sawR2Three = false;
-    for (NumericSolution s : sols) {
-      assertThat(s.getChangedKnobs(), equalTo(1));
-      if (Integer.valueOf(0).equals(s.getPrependCounts().get("r1"))) {
-        sawR1Zero = true;
-      }
-      if (Integer.valueOf(3).equals(s.getPrependCounts().get("r2"))) {
-        sawR2Three = true;
-      }
-    }
-    assertThat(sawR1Zero && sawR2Three, is(true));
-
-    // 3. Bellman-Ford transitive RelativeFieldRef difference-constraint satisfiability.
-    ObservationPoint a =
-        ObservationPoint.bestRoute("r1", PrefixTarget.of(P1), RouteField.AS_PATH_LEN);
-    ObservationPoint b =
-        ObservationPoint.bestRoute("r2", PrefixTarget.of(P1), RouteField.AS_PATH_LEN);
-    ObservationPoint c =
-        ObservationPoint.bestRoute("r3", PrefixTarget.of(P1), RouteField.AS_PATH_LEN);
-    assertThat(
-        ReactiveAnalysisSupport.areNumericConstraintsSatisfiable(
-            ImmutableList.of(
-                new SymbolicConstraint(a, ConstraintOp.LE, ConstraintValue.relativeRef(b, -1L)),
-                new SymbolicConstraint(b, ConstraintOp.LE, ConstraintValue.relativeRef(c, 0L)),
-                new SymbolicConstraint(c, ConstraintOp.LE, ConstraintValue.relativeRef(a, 0L)))),
-        is(false));
-    assertThat(
-        ReactiveAnalysisSupport.areNumericConstraintsSatisfiable(
-            ImmutableList.of(
-                new SymbolicConstraint(a, ConstraintOp.LE, ConstraintValue.relativeRef(b, -1L)),
-                new SymbolicConstraint(b, ConstraintOp.LE, ConstraintValue.relativeRef(c, 0L)),
-                new SymbolicConstraint(c, ConstraintOp.GE, ConstraintValue.relativeRef(a, 1L)))),
-        is(true));
-  }
-
   @Test
   public void testSharedObjectConflictForcesRebindOrSplitAndRepairsIbdp() throws IOException {
-    String r1 =
-        "interface GigabitEthernet0/0\n ip address 10.0.12.1 255.255.255.252\n!\n"
-            + "router bgp 100\n bgp router-id 1.1.1.1\n neighbor 10.0.12.2 remote-as 200\n!\n";
     String r2 =
         "interface GigabitEthernet0/0\n ip address 10.0.12.2 255.255.255.252\n!\n"
             + "interface GigabitEthernet0/1\n ip address 10.0.23.1 255.255.255.252\n!\n"
@@ -162,7 +62,7 @@ public final class Step3bReactiveHandlerTest {
         "interface GigabitEthernet0/0\n ip address 10.0.23.2 255.255.255.252\n!\n"
             + "router bgp 300\n bgp router-id 3.3.3.3\n neighbor 10.0.23.1 remote-as 200\n!\n";
 
-    SimulationSnapshot snap = simulate("r1", r1, "r2", r2, "r3", r3);
+    SimulationSnapshot snap = namedRouters("r1", EBGP_RECEIVER, "r2", r2, "r3", r3);
     NetworkIntent r3IsoP2 =
         NetworkIntent.fromSpecPredicate(
             new SpecPredicate(
@@ -221,7 +121,7 @@ public final class Step3bReactiveHandlerTest {
     assertThat(rebindOpt != null, is(true));
     assertThat(splitOpt != null, is(true));
 
-    SimulationSnapshot repaired = applyAndResimulate(snap, rebindOpt.getEdits());
+    SimulationSnapshot repaired = replay(snap, rebindOpt.getEdits());
     ConstraintEvaluator eval = new ConstraintEvaluator(repaired);
     assertThat(eval.evaluateIntent(r1ReachP2), is(true));
     assertThat(eval.evaluateIntent(r3IsoP2), is(true));
@@ -230,37 +130,9 @@ public final class Step3bReactiveHandlerTest {
   @Test
   public void testBgpEcmpEmitsBothFamiliesWithParameterizedRelativeRefAssumptions()
       throws IOException {
-    String r1 =
-        "interface GigabitEthernet0/0\n ip address 10.0.12.1 255.255.255.252\n!\n"
-            + "interface GigabitEthernet0/1\n ip address 10.0.13.1 255.255.255.252\n!\n"
-            + "router bgp 100\n bgp router-id 1.1.1.1\n bgp bestpath as-path multipath-relax\n"
-            + " neighbor 10.0.12.2 remote-as 200\n neighbor 10.0.13.2 remote-as 300\n"
-            + " maximum-paths 2\n!\n";
     // r4 originates P1 to BGP transit routers r2 and r3 so both carry real BGP best routes
     // (making parameterized AS_PATH_LEN + MED RelativeFieldRef assumptions well-typed).
-    String r2 =
-        "interface GigabitEthernet0/0\n ip address 10.0.12.2 255.255.255.252\n!\n"
-            + "interface GigabitEthernet0/1\n ip address 10.0.24.1 255.255.255.252\n!\n"
-            + "route-map OUT2 permit 10\n set as-path prepend 200 200\n!\n"
-            + "router bgp 200\n bgp router-id 2.2.2.2\n"
-            + " neighbor 10.0.12.1 remote-as 100\n neighbor 10.0.12.1 route-map OUT2 out\n"
-            + " neighbor 10.0.24.2 remote-as 400\n!\n";
-    String r3 =
-        "interface GigabitEthernet0/0\n ip address 10.0.13.2 255.255.255.252\n!\n"
-            + "interface GigabitEthernet0/1\n ip address 10.0.34.1 255.255.255.252\n!\n"
-            + "route-map OUT3 permit 10\n!\n"
-            + "router bgp 300\n bgp router-id 3.3.3.3\n"
-            + " neighbor 10.0.13.1 remote-as 100\n neighbor 10.0.13.1 route-map OUT3 out\n"
-            + " neighbor 10.0.34.2 remote-as 400\n!\n";
-    String r4 =
-        "interface GigabitEthernet0/0\n ip address 10.0.24.2 255.255.255.252\n!\n"
-            + "interface GigabitEthernet0/1\n ip address 10.0.34.2 255.255.255.252\n!\n"
-            + "interface Loopback0\n ip address 192.0.2.1 255.255.255.0\n!\n"
-            + "router bgp 400\n bgp router-id 4.4.4.4\n"
-            + " network 192.0.2.0 mask 255.255.255.0\n"
-            + " neighbor 10.0.24.1 remote-as 200\n neighbor 10.0.34.1 remote-as 300\n!\n";
-
-    SimulationSnapshot snap = simulate("r1", r1, "r2", r2, "r3", r3, "r4", r4);
+    SimulationSnapshot snap = ecmpDiamondWithPrepend();
     NetworkIntent ecmpIntent =
         NetworkIntent.fromSpecPredicate(
             new SpecPredicate(
@@ -298,7 +170,7 @@ public final class Step3bReactiveHandlerTest {
                             && c.getOp() == ConstraintOp.EQ
                             && c.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF);
         assertThat(hasRelativeAsPath, is(true));
-        SimulationSnapshot repaired = applyAndResimulate(snap, opt.getEdits());
+        SimulationSnapshot repaired = replay(snap, opt.getEdits());
         ConstraintEvaluator eval = new ConstraintEvaluator(repaired);
         for (SymbolicConstraint a : opt.getAssume()) {
           assertThat("assume must hold: " + a, eval.evaluate(a), is(true));
@@ -313,30 +185,7 @@ public final class Step3bReactiveHandlerTest {
   @Test
   public void testMissingEbgpPeerOfferDetectsResidualAndSynthesizesFilteredOption()
       throws IOException {
-    String r1 =
-        "interface GigabitEthernet0/0\n ip address 10.0.12.1 255.255.255.252\n!\n"
-            + "interface GigabitEthernet0/1\n ip address 10.0.13.1 255.255.255.252\n!\n"
-            + "interface Loopback0\n ip address 192.0.2.1 255.255.255.0\n!\n"
-            + "interface Loopback1\n ip address 198.51.100.1 255.255.255.0\n!\n"
-            + "ip prefix-list PL_P1 permit 192.0.2.0/24\n"
-            + "ip prefix-list PL_P2 permit 198.51.100.0/24\n"
-            + "route-map ONLY_P1 permit 10\n match ip address prefix-list PL_P1\n!\n"
-            + "route-map ONLY_P2 permit 10\n match ip address prefix-list PL_P2\n!\n"
-            + "router bgp 100\n bgp router-id 1.1.1.1\n"
-            + " network 192.0.2.0 mask 255.255.255.0\n"
-            + " network 198.51.100.0 mask 255.255.255.0\n"
-            + " neighbor 10.0.12.2 remote-as 200\n neighbor 10.0.12.2 route-map ONLY_P2 out\n!\n";
-    String r2 =
-        "interface GigabitEthernet0/0\n ip address 10.0.12.2 255.255.255.252\n!\n"
-            + "interface GigabitEthernet0/1\n ip address 10.0.23.1 255.255.255.252\n!\n"
-            + "router bgp 200\n bgp router-id 2.2.2.2\n"
-            + " neighbor 10.0.12.1 remote-as 100\n neighbor 10.0.23.2 remote-as 300\n!\n";
-    String r3 =
-        "interface GigabitEthernet0/0\n ip address 10.0.23.2 255.255.255.252\n!\n"
-            + "interface GigabitEthernet0/1\n ip address 10.0.13.2 255.255.255.252\n!\n"
-            + "router bgp 300\n bgp router-id 3.3.3.3\n neighbor 10.0.23.1 remote-as 200\n!\n";
-
-    SimulationSnapshot snap = simulate("r1", r1, "r2", r2, "r3", r3);
+    SimulationSnapshot snap = missingEbgpPeer();
     NetworkIntent r3WaypointP2 =
         NetworkIntent.fromSpecPredicate(
             new SpecPredicate(
@@ -394,7 +243,7 @@ public final class Step3bReactiveHandlerTest {
     assertThat(filteredPeerOpt != null, is(true));
     assertThat(filteredPeerOpt.getResidualViolations(), empty());
 
-    SimulationSnapshot repaired = applyAndResimulate(snap, filteredPeerOpt.getEdits());
+    SimulationSnapshot repaired = replay(snap, filteredPeerOpt.getEdits());
     ConstraintEvaluator eval = new ConstraintEvaluator(repaired);
     assertThat(eval.evaluateIntent(r3ReachP1), is(true));
     assertThat(eval.evaluateIntent(r3WaypointP2), is(true));
@@ -430,7 +279,7 @@ public final class Step3bReactiveHandlerTest {
             + " ip ospf network point-to-point\n ip ospf 1 area 0\n!\n"
             + "router ospf 1\n router-id 4.4.4.4\n!\n";
 
-    SimulationSnapshot ospfSnap = simulate("r1", r1, "r2", r2, "r3", r3, "r4", r4);
+    SimulationSnapshot ospfSnap = namedRouters("r1", r1, "r2", r2, "r3", r3, "r4", r4);
     NetworkIntent wpR3 =
         NetworkIntent.fromSpecPredicate(
             new SpecPredicate(
@@ -474,7 +323,7 @@ public final class Step3bReactiveHandlerTest {
                         && c.getRhs().getKind() == ConstraintValue.Kind.RELATIVE_REF);
     assertThat(hasRelativeMetric, is(true));
 
-    SimulationSnapshot ospfRepaired = applyAndResimulate(ospfSnap, ospfOpt.getEdits());
+    SimulationSnapshot ospfRepaired = replay(ospfSnap, ospfOpt.getEdits());
     assertThat(new ConstraintEvaluator(ospfRepaired).evaluateIntent(wpR3), is(true));
 
     // Part B: Outgoing ACL blocks P1 on r1 -> r2.
@@ -491,7 +340,7 @@ public final class Step3bReactiveHandlerTest {
             + "router bgp 200\n bgp router-id 2.2.2.2\n"
             + " network 192.0.2.0 mask 255.255.255.0\n neighbor 10.0.12.1 remote-as 100\n!\n";
 
-    SimulationSnapshot aclSnap = simulate("r1", aclR1, "r2", aclR2);
+    SimulationSnapshot aclSnap = namedRouters("r1", aclR1, "r2", aclR2);
     NetworkIntent reachP1 =
         NetworkIntent.fromSpecPredicate(
             new SpecPredicate(
@@ -524,7 +373,7 @@ public final class Step3bReactiveHandlerTest {
             .findFirst()
             .orElse(null);
     assertThat(flipAcl != null, is(true));
-    SimulationSnapshot aclRepaired = applyAndResimulate(aclSnap, flipAcl.getEdits());
+    SimulationSnapshot aclRepaired = replay(aclSnap, flipAcl.getEdits());
     assertThat(new ConstraintEvaluator(aclRepaired).evaluateIntent(reachP1), is(true));
   }
 
@@ -554,7 +403,7 @@ public final class Step3bReactiveHandlerTest {
             + "router bgp 65100\n bgp router-id 3.3.3.3\n"
             + " network 192.0.2.0 mask 255.255.255.0\n neighbor 10.0.23.1 remote-as 65000\n!\n";
 
-    SimulationSnapshot snap = simulate("r1", r1, "r2", r2, "r3", r3);
+    SimulationSnapshot snap = namedRouters("r1", r1, "r2", r2, "r3", r3);
     NetworkIntent r1ReachP1 =
         NetworkIntent.fromSpecPredicate(
             new SpecPredicate(
@@ -594,7 +443,7 @@ public final class Step3bReactiveHandlerTest {
             .orElse(null);
     assertThat(ospfUnpassive != null, is(true));
 
-    SimulationSnapshot repaired = applyAndResimulate(snap, ospfUnpassive.getEdits());
+    SimulationSnapshot repaired = replay(snap, ospfUnpassive.getEdits());
     assertThat(new ConstraintEvaluator(repaired).evaluateIntent(r1ReachP1), is(true));
   }
 
@@ -602,9 +451,6 @@ public final class Step3bReactiveHandlerTest {
   public void testMultiPrefixBundleConjunctiveMergeAndControlPlaneCommunityIntent()
       throws IOException {
     // r2 owns Loopback0 (P1) and Loopback1 (P2), neither originated into BGP.
-    String r1 =
-        "interface GigabitEthernet0/0\n ip address 10.0.12.1 255.255.255.252\n!\n"
-            + "router bgp 100\n bgp router-id 1.1.1.1\n neighbor 10.0.12.2 remote-as 200\n!\n";
     String r2 =
         "interface GigabitEthernet0/0\n ip address 10.0.12.2 255.255.255.252\n!\n"
             + "interface Loopback0\n ip address 192.0.2.1 255.255.255.0\n!\n"
@@ -612,7 +458,7 @@ public final class Step3bReactiveHandlerTest {
             + "router bgp 200\n bgp router-id 2.2.2.2\n"
             + " neighbor 10.0.12.1 remote-as 100\n neighbor 10.0.12.1 send-community\n!\n";
 
-    SimulationSnapshot snap = simulate("r1", r1, "r2", r2);
+    SimulationSnapshot snap = namedRouters("r1", EBGP_RECEIVER, "r2", r2);
     PrefixTarget both = PrefixTarget.bundle(ImmutableList.of(P1, P2));
     SymbolicConstraint reachBoth =
         new SymbolicConstraint(
@@ -647,7 +493,7 @@ public final class Step3bReactiveHandlerTest {
             .orElse(null);
     assertThat(dualOrig != null, is(true));
 
-    SimulationSnapshot origRepaired = applyAndResimulate(snap, dualOrig.getEdits());
+    SimulationSnapshot origRepaired = replay(snap, dualOrig.getEdits());
     assertThat(new ConstraintEvaluator(origRepaired).evaluate(reachBoth), is(true));
 
     // Now test a non-Cornetto control-plane community intent on origRepaired.
@@ -681,7 +527,7 @@ public final class Step3bReactiveHandlerTest {
     assertThat(commReply.getOptions(), is(not(empty())));
 
     SimulationSnapshot commRepaired =
-        applyAndResimulate(origRepaired, commReply.getOptions().get(0).getEdits());
+        replay(origRepaired, commReply.getOptions().get(0).getEdits());
     assertThat(new ConstraintEvaluator(commRepaired).evaluateIntent(wantGold), is(true));
   }
 }

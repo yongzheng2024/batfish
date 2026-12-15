@@ -23,7 +23,7 @@ junit_tests(
     name = "starloom_tests",
     size = "medium",
     srcs = glob([
-        "src/test/java/**/*Test.java",
+        "src/test/java/**/*.java",
     ]),
     runtime_deps = [
         "@maven//:org_apache_logging_log4j_log4j_core",

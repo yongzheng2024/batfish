@@ -1,28 +1,20 @@
-package org.batfish.starloom.reactive;
+package org.batfish.starloom.refine;
 
+import static org.batfish.starloom.fixtures.ConcreteReplay.witness;
+import static org.batfish.starloom.fixtures.IosFixtures.routers;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.empty;
-import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.is;
-import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
-import static org.junit.Assume.assumeTrue;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
-import java.util.SortedMap;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
-import org.batfish.starloom.edit.BatfishConfigEditor;
 import org.batfish.starloom.model.DeviceContract;
 import org.batfish.starloom.model.NetworkIntent;
 import org.batfish.starloom.model.PrefixTarget;
@@ -34,63 +26,27 @@ import org.batfish.starloom.model.SymbolicConstraint.ConstraintOp;
 import org.batfish.starloom.model.SymbolicConstraint.ConstraintValue;
 import org.batfish.starloom.model.SymbolicConstraint.ObservationPoint;
 import org.batfish.starloom.model.SymbolicConstraint.RouteField;
+import org.batfish.starloom.reactive.ConstraintEvaluator;
+import org.batfish.starloom.reactive.ContractSynthesizer;
+import org.batfish.starloom.reactive.ReactiveContext;
+import org.batfish.starloom.reactive.ReactiveMessenger;
+import org.batfish.starloom.reactive.ReactiveRepairContributor;
 import org.batfish.starloom.reactive.SimulationBackend.SimulationMode;
+import org.batfish.starloom.reactive.StarLoomEngine;
 import org.batfish.starloom.reactive.StarLoomEngine.EngineConfig;
 import org.batfish.starloom.reactive.StarLoomEngine.RepairSolution;
 import org.batfish.starloom.reactive.StarLoomEngine.SearchMode;
 import org.batfish.starloom.reactive.StarLoomEngine.StarLoomResult;
-import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 
-/**
- * Verifies formal Assume-Guarantee soundness properties across Path B (default) and Path A:
- *
- * <ol>
- *   <li><b>Compositional Discharge ({@code AND_{u in Pred(R)} G_u => A_R})</b>: upstream guarantees
- *       logically entail every downstream unary, community, and {@code RELATIVE_REF} assumption
- *       across synthetic topologies and all Cornetto {@code scenario-302..306} benchmarks.
- *   <li><b>Path-Condition Completeness ({@code A_R /\ Slice(R) => G_R})</b>: earlier bypassed
- *       route-map clauses emit negative community guards ({@code c not in COMMUNITIES}) blocking
- *       early-clause shadowing counterexamples while preserving freedom for unrelated communities
- *       and skipping statically-dead prefix-mismatched clauses.
- * </ol>
- */
-public final class AssumeGuaranteeSoundnessTest {
-
+/** Counterfactual checks of community guards and attribute transfers. */
+public final class ContractSoundnessTest {
   private static final String VRF = Configuration.DEFAULT_VRF_NAME;
   private static final Prefix P1 = Prefix.parse("192.0.2.0/24");
   private static final StandardCommunity COMM_400_100 = StandardCommunity.of(400, 100);
   private static final StandardCommunity COMM_500_200 = StandardCommunity.of(500, 200);
   private static final StandardCommunity COMM_999_1 = StandardCommunity.of(999, 1);
-  private static final String DEFAULT_CORNETTO_DIR =
-      "/home/deza/codes/codex/netx/benchmarks/cornetto/cornetto-benchmark/main_dataset";
-  private static final Path CORNETTO_MAIN =
-      Paths.get(System.getenv().getOrDefault("CORNETTO_DATASET_DIR", DEFAULT_CORNETTO_DIR));
-
-  @Rule public TemporaryFolder _folder = new TemporaryFolder();
-
-  private SimulationSnapshot simulate(Map<String, String> configs) throws IOException {
-    Path dir = _folder.newFolder().toPath();
-    for (Map.Entry<String, String> e : configs.entrySet()) {
-      String text = "hostname " + e.getKey() + "\n!\n" + e.getValue() + "\n!\n";
-      Files.write(dir.resolve(e.getKey() + ".cfg"), text.getBytes(StandardCharsets.UTF_8));
-    }
-    return BatfishSimulationAdapter.simulateFromConfigsDir(dir);
-  }
-
-  private static SimulationSnapshot witnessSnapshot(SimulationSnapshot base, RepairSolution sol)
-      throws IOException {
-    if (sol.getRepairedSnapshot() != null) {
-      return sol.getRepairedSnapshot();
-    }
-    SortedMap<String, Configuration> mutated =
-        BatfishConfigEditor.applyEdits(
-            base.getConfigurations(), base.getLayer3Topology(), sol.getNormalizedEdits());
-    return BatfishSimulationAdapter.simulateFromConfigurations(mutated);
-  }
 
   private Map<String, String> buildBypassCounterexampleConfigs(
       String isp2ExportCommunities, boolean blockR1ToR3Export, boolean gateClause10OnOtherPrefix) {
@@ -180,8 +136,7 @@ public final class AssumeGuaranteeSoundnessTest {
             ConstraintOp.NOT_CONTAINS,
             ConstraintValue.ofCommunity(COMM_400_100));
 
-    SimulationSnapshot broken =
-        simulate(buildBypassCounterexampleConfigs("500:200", true, false));
+    SimulationSnapshot broken = routers(buildBypassCounterexampleConfigs("500:200", true, false));
     for (SimulationMode mode :
         ImmutableList.of(SimulationMode.SELECTIVE_SYMBOLIC, SimulationMode.CONCRETE)) {
       StarLoomResult res =
@@ -195,7 +150,7 @@ public final class AssumeGuaranteeSoundnessTest {
       assertThat("mode " + mode + " must solve", res.isSolved(), is(true));
       RepairSolution sol = res.getBestSolution();
       assertThat(sol, is(notNullValue()));
-      SimulationSnapshot repaired = witnessSnapshot(broken, sol);
+      SimulationSnapshot repaired = witness(broken, sol);
 
       // 1. Problem 1 check: full compositional discharge (AND G_u => A_R) with 0 errors.
       List<String> verifyErrors =
@@ -231,7 +186,7 @@ public final class AssumeGuaranteeSoundnessTest {
 
       // 3. Perturbation A: adding unrelated community 65000:42 keeps ALL A_R3 and ALL G_R3 true!
       SimulationSnapshot unrelated =
-          simulate(buildBypassCounterexampleConfigs("500:200 65000:42", false, false));
+          routers(buildBypassCounterexampleConfigs("500:200 65000:42", false, false));
       ConstraintEvaluator unrelatedEval = new ConstraintEvaluator(unrelated);
       for (SymbolicConstraint a : r3Contract.getAssumptions()) {
         assertThat(
@@ -248,7 +203,7 @@ public final class AssumeGuaranteeSoundnessTest {
 
       // 4. Perturbation B: adding interfering 400:100 breaks ECMP on R3 AND is rejected by A_R3!
       SimulationSnapshot interfering =
-          simulate(buildBypassCounterexampleConfigs("500:200 400:100", false, false));
+          routers(buildBypassCounterexampleConfigs("500:200 400:100", false, false));
       ConstraintEvaluator interferingEval = new ConstraintEvaluator(interfering);
       assertThat(
           "Interfering 400:100 must break ECMP on R3 (reproducing counterexample)",
@@ -285,7 +240,7 @@ public final class AssumeGuaranteeSoundnessTest {
 
     // Clause 10 has `match ip address prefix-list ONLY_OTHER` (198.51.100.0/24), which statically
     // excludes P1=192.0.2.0/24 regardless of communities. A_R3 must NOT over-constrain 400:100.
-    SimulationSnapshot broken = simulate(buildBypassCounterexampleConfigs("500:200", true, true));
+    SimulationSnapshot broken = routers(buildBypassCounterexampleConfigs("500:200", true, true));
     StarLoomResult res =
         StarLoomEngine.solvePredicates(
             broken,
@@ -331,7 +286,7 @@ public final class AssumeGuaranteeSoundnessTest {
             + "router bgp 65001\n bgp router-id 1.1.1.1\n"
             + " neighbor 10.0.2.1 remote-as 65002\n!\n";
 
-    SimulationSnapshot broken = simulate(ImmutableMap.of("r0", r0, "r2", r2, "r1", r1));
+    SimulationSnapshot broken = routers(ImmutableMap.of("r0", r0, "r2", r2, "r1", r1));
     SpecPredicate iso =
         new SpecPredicate(
             SpecPredicate.Type.ISOLATION,
@@ -394,7 +349,7 @@ public final class AssumeGuaranteeSoundnessTest {
     assertThat(res.isSolved(), is(true));
     RepairSolution sol = res.getBestSolution();
     assertThat(sol, is(notNullValue()));
-    SimulationSnapshot repaired = witnessSnapshot(broken, sol);
+    SimulationSnapshot repaired = witness(broken, sol);
     assertThat(
         ContractSynthesizer.verifyContracts(sol.getContracts(), new ConstraintEvaluator(repaired)),
         is(empty()));
@@ -413,341 +368,6 @@ public final class AssumeGuaranteeSoundnessTest {
             + r1c.getAssumptions(),
         r1c.getAssumptions().contains(r2Lacks999),
         is(true));
-  }
-
-  @Test
-  public void testCompositionalDischargeProverEnforcesTrueLogicalEntailment() {
-    ObservationPoint r0As =
-        ObservationPoint.bestRoute(VRF, "r0", PrefixTarget.of(P1), RouteField.AS_PATH_LEN);
-    ObservationPoint r1As =
-        ObservationPoint.bestRoute(VRF, "r1", PrefixTarget.of(P1), RouteField.AS_PATH_LEN);
-    ObservationPoint r2As =
-        ObservationPoint.bestRoute(VRF, "r2", PrefixTarget.of(P1), RouteField.AS_PATH_LEN);
-    SymbolicConstraint r3Assume =
-        new SymbolicConstraint(r2As, ConstraintOp.EQ, ConstraintValue.relativeRef(r1As, -1L));
-
-    // Case 1: Loose intervals r1 <= 3 and r2 >= 1 do NOT entail r2 == r1 - 1.
-    DeviceContract r1Loose =
-        new DeviceContract(
-            "r1",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(r1As, ConstraintOp.LE, ConstraintValue.ofLong(3L))));
-    DeviceContract r2Loose =
-        new DeviceContract(
-            "r2",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(r2As, ConstraintOp.GE, ConstraintValue.ofLong(1L))));
-    DeviceContract r3 =
-        new DeviceContract(
-            "r3",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(r3Assume),
-            ImmutableSet.of());
-    List<String> looseErrors =
-        ContractSynthesizer.verifyCompositionalDischarge(
-            ImmutableMap.of("r1|default", r1Loose, "r2|default", r2Loose, "r3|default", r3));
-    assertThat(
-        "Loose intervals must NOT pass compositional discharge for equality",
-        looseErrors,
-        is(not(empty())));
-
-    // Case 2: Multi-hop transfer chain r0 == 1, r1 == r0 + 1, r2 == 1 MUST entail r2 == r1 - 1!
-    DeviceContract r0Exact =
-        new DeviceContract(
-            "r0",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(r0As, ConstraintOp.EQ, ConstraintValue.ofLong(1L))));
-    DeviceContract r1Transfer =
-        new DeviceContract(
-            "r1",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    r1As, ConstraintOp.EQ, ConstraintValue.relativeRef(r0As, 1L))));
-    DeviceContract r2Exact =
-        new DeviceContract(
-            "r2",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(r2As, ConstraintOp.EQ, ConstraintValue.ofLong(1L))));
-    List<String> chainErrors =
-        ContractSynthesizer.verifyCompositionalDischarge(
-            ImmutableMap.of(
-                "r0|default",
-                r0Exact,
-                "r1|default",
-                r1Transfer,
-                "r2|default",
-                r2Exact,
-                "r3|default",
-                r3));
-    assertThat(
-        "Exact multi-hop transfer chain must satisfy compositional discharge",
-        chainErrors,
-        is(empty()));
-
-    // Case 3: Pure symbolic diamond WITHOUT constant pinning on r2:
-    // G_r1: r1 = r2 + 1, G_r2: r2.PRESENT = true (no constant!) MUST entail A_r3: r2 = r1 - 1
-    // universally for ALL symbolic k!
-    DeviceContract r1SymDiamond =
-        new DeviceContract(
-            "r1",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    ObservationPoint.bestRoute(VRF, "r2", PrefixTarget.of(P1), RouteField.PRESENT),
-                    ConstraintOp.EQ,
-                    ConstraintValue.ofBool(true))),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    r1As, ConstraintOp.EQ, ConstraintValue.relativeRef(r2As, 1L))));
-    DeviceContract r2FreeRoot =
-        new DeviceContract(
-            "r2",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    ObservationPoint.bestRoute(VRF, "r2", PrefixTarget.of(P1), RouteField.PRESENT),
-                    ConstraintOp.EQ,
-                    ConstraintValue.ofBool(true))));
-    assertThat(
-        "Symbolic diamond G_r1: r1=r2+1 must discharge A_r3: r2=r1-1 without pinning r2",
-        ContractSynthesizer.verifyCompositionalDischarge(
-            ImmutableMap.of(
-                "r1|default", r1SymDiamond, "r2|default", r2FreeRoot, "r3|default", r3)),
-        is(empty()));
-
-    // Case 4: Multi-point tightening of shared symbolic k:
-    // G_r2: r2 >= 1, G_r1: r1 = r2 + 1 /\ r1 <= 4 => r2 in [1, 3], r1 in [2, 4] (NOT pinned!).
-    DeviceContract r2Lower =
-        new DeviceContract(
-            "r2",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(r2As, ConstraintOp.GE, ConstraintValue.ofLong(1L))));
-    DeviceContract r1Upper =
-        new DeviceContract(
-            "r1",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    r1As, ConstraintOp.EQ, ConstraintValue.relativeRef(r2As, 1L)),
-                new SymbolicConstraint(r1As, ConstraintOp.LE, ConstraintValue.ofLong(4L))));
-    DeviceContract r3TightBounds =
-        new DeviceContract(
-            "r3",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                r3Assume,
-                new SymbolicConstraint(r2As, ConstraintOp.LE, ConstraintValue.ofLong(3L)),
-                new SymbolicConstraint(r1As, ConstraintOp.GE, ConstraintValue.ofLong(2L))),
-            ImmutableSet.of());
-    assertThat(
-        "Multi-point tightening of shared symbolic k must entail tight interval bounds",
-        ContractSynthesizer.verifyCompositionalDischarge(
-            ImmutableMap.of(
-                "r1|default", r1Upper, "r2|default", r2Lower, "r3|default", r3TightBounds)),
-        is(empty()));
-    DeviceContract r3OverPinned =
-        new DeviceContract(
-            "r3",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(r2As, ConstraintOp.EQ, ConstraintValue.ofLong(1L))),
-            ImmutableSet.of());
-    assertThat(
-        "Interval k in [1, 3] must NOT falsely entail pinned constant r2 == 1",
-        ContractSynthesizer.verifyCompositionalDischarge(
-            ImmutableMap.of(
-                "r1|default", r1Upper, "r2|default", r2Lower, "r3|default", r3OverPinned)),
-        is(not(empty())));
-
-    // Case 5: Anti-circularity: consumer r3's own guarantees must NEVER discharge A_r3.
-    ObservationPoint r3As =
-        ObservationPoint.bestRoute(VRF, "r3", PrefixTarget.of(P1), RouteField.AS_PATH_LEN);
-    DeviceContract r3SelfJustify =
-        new DeviceContract(
-            "r3",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(r3Assume),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    r3As, ConstraintOp.EQ, ConstraintValue.relativeRef(r1As, 1L)),
-                new SymbolicConstraint(
-                    r3As, ConstraintOp.EQ, ConstraintValue.relativeRef(r2As, 2L))));
-    DeviceContract r1Empty =
-        new DeviceContract(
-            "r1",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    ObservationPoint.bestRoute(VRF, "r1", PrefixTarget.of(P1), RouteField.PRESENT),
-                    ConstraintOp.EQ,
-                    ConstraintValue.ofBool(true))));
-    assertThat(
-        "Consumer r3's own guarantees must never circularly discharge A_r3",
-        ContractSynthesizer.verifyCompositionalDischarge(
-            ImmutableMap.of(
-                "r1|default", r1Empty, "r2|default", r2FreeRoot, "r3|default", r3SelfJustify)),
-        is(not(empty())));
-
-    // Case 6: Difference Logic inequality transfer chain (NOT just EQ!):
-    // G_r2: r2 <= r0 + 1, G_r1: r1 <= r2 + 2 => A_r3: r1 <= r0 + 3 for ALL r0 (rejects <= r0 + 2).
-    DeviceContract r2Ineq =
-        new DeviceContract(
-            "r2",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    r2As, ConstraintOp.LE, ConstraintValue.relativeRef(r0As, 1L))));
-    DeviceContract r1Ineq =
-        new DeviceContract(
-            "r1",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    r1As, ConstraintOp.LE, ConstraintValue.relativeRef(r2As, 2L))));
-    DeviceContract r0PresentOnly =
-        new DeviceContract(
-            "r0",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    ObservationPoint.bestRoute(VRF, "r0", PrefixTarget.of(P1), RouteField.PRESENT),
-                    ConstraintOp.EQ,
-                    ConstraintValue.ofBool(true))));
-    DeviceContract r3IneqValid =
-        new DeviceContract(
-            "r3",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    r1As, ConstraintOp.LE, ConstraintValue.relativeRef(r0As, 3L))),
-            ImmutableSet.of());
-    assertThat(
-        "Difference Logic must prove transitive inequality chain r1 <= r0 + 3 for all r0",
-        ContractSynthesizer.verifyCompositionalDischarge(
-            ImmutableMap.of(
-                "r0|default",
-                r0PresentOnly,
-                "r1|default",
-                r1Ineq,
-                "r2|default",
-                r2Ineq,
-                "r3|default",
-                r3IneqValid)),
-        is(empty()));
-    DeviceContract r3IneqTooTight =
-        new DeviceContract(
-            "r3",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(
-                    r1As, ConstraintOp.LE, ConstraintValue.relativeRef(r0As, 2L))),
-            ImmutableSet.of());
-    assertThat(
-        "Difference Logic must reject unentailed tighter inequality r1 <= r0 + 2",
-        ContractSynthesizer.verifyCompositionalDischarge(
-            ImmutableMap.of(
-                "r0|default",
-                r0PresentOnly,
-                "r1|default",
-                r1Ineq,
-                "r2|default",
-                r2Ineq,
-                "r3|default",
-                r3IneqTooTight)),
-        is(not(empty())));
-
-    // Case 7: Negative-cycle contradiction detection: r1 <= 1 /\ r1 >= 2 must be rejected.
-    DeviceContract r1Contradiction =
-        new DeviceContract(
-            "r1",
-            VRF,
-            ImmutableSet.of(P1),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(),
-            ImmutableSet.of(
-                new SymbolicConstraint(r1As, ConstraintOp.LE, ConstraintValue.ofLong(1L)),
-                new SymbolicConstraint(r1As, ConstraintOp.GE, ConstraintValue.ofLong(2L))));
-    assertThat(
-        "Contradictory numeric guarantees (negative difference cycle) must fail discharge",
-        ContractSynthesizer.verifyCompositionalDischarge(
-            ImmutableMap.of("r1|default", r1Contradiction)),
-        is(not(empty())));
   }
 
   @Test
@@ -815,7 +435,7 @@ public final class AssumeGuaranteeSoundnessTest {
             + "router ospf 1\n network 10.0.0.0 0.0.255.255 area 0\n!\n";
 
     SimulationSnapshot broken =
-        simulate(ImmutableMap.of("isp", isp, "r1", r1, "r2", r2, "r3", r3, "r4", r4));
+        routers(ImmutableMap.of("isp", isp, "r1", r1, "r2", r2, "r3", r3, "r4", r4));
     SpecPredicate r3Ecmp =
         new SpecPredicate(
             SpecPredicate.Type.LOAD_BALANCING,
@@ -832,7 +452,7 @@ public final class AssumeGuaranteeSoundnessTest {
     assertThat("iBGP diamond must solve", res.isSolved(), is(true));
     RepairSolution sol = res.getBestSolution();
     assertThat(sol, is(notNullValue()));
-    SimulationSnapshot witness = witnessSnapshot(broken, sol);
+    SimulationSnapshot witness = witness(broken, sol);
     assertThat(
         ContractSynthesizer.verifyContracts(sol.getContracts(), new ConstraintEvaluator(witness)),
         is(empty()));
@@ -907,9 +527,9 @@ public final class AssumeGuaranteeSoundnessTest {
             + " neighbor 10.0.13.1 remote-as 65001\n!\n";
 
     SimulationSnapshot broken =
-        simulate(ImmutableMap.of("isp1", isp1With400, "r1", r1Broken, "r3", r3Cfg));
+        routers(ImmutableMap.of("isp1", isp1With400, "r1", r1Broken, "r3", r3Cfg));
     SimulationSnapshot without400 =
-        simulate(ImmutableMap.of("isp1", isp1Without400, "r1", r1Fixed, "r3", r3Cfg));
+        routers(ImmutableMap.of("isp1", isp1Without400, "r1", r1Fixed, "r3", r3Cfg));
     SpecPredicate iso =
         new SpecPredicate(
             SpecPredicate.Type.ISOLATION,
@@ -977,7 +597,7 @@ public final class AssumeGuaranteeSoundnessTest {
       assertThat(mode + " must solve", res.isSolved(), is(true));
       RepairSolution sol = res.getBestSolution();
       assertThat(sol, is(notNullValue()));
-      SimulationSnapshot witness = witnessSnapshot(broken, sol);
+      SimulationSnapshot witness = witness(broken, sol);
       assertThat(
           mode + " verifyContracts",
           ContractSynthesizer.verifyContracts(sol.getContracts(), new ConstraintEvaluator(witness)),
@@ -993,173 +613,6 @@ public final class AssumeGuaranteeSoundnessTest {
           mode + " A_r3 must reject state where 400:100 was removed",
           r3c.getAssumptions().stream().allMatch(withoutEval::evaluate),
           is(false));
-    }
-  }
-
-  @Test
-  public void testCornetto302To306DefaultPathBPassesVerifyContractsAndNegativeGuard()
-      throws IOException {
-    assumeTrue("Cornetto main_dataset must exist locally", Files.isDirectory(CORNETTO_MAIN));
-
-    String[] scenarios = {
-      "scenario-302", "scenario-303", "scenario-304", "scenario-305", "scenario-306"
-    };
-    int[] expectedCosts = {6, 4, 2, 4, 6};
-
-    for (int i = 0; i < scenarios.length; i++) {
-      String scenario = scenarios[i];
-      Path scenarioDir = CORNETTO_MAIN.resolve(scenario);
-      List<SpecPredicate> specs =
-          SpecPredicate.loadCornettoCsv(
-              scenarioDir.resolve("specifications/specifications_100pct.csv"));
-      SimulationSnapshot base =
-          BatfishSimulationAdapter.simulateFromConfigsDir(
-              scenarioDir.resolve("final_configs/configs"));
-
-      StarLoomResult result =
-          StarLoomEngine.solvePredicates(
-              base,
-              specs,
-              EngineConfig.builder()
-                  .setSearchMode(SearchMode.FIRST_OPTIMAL)
-                  .setMaxCost(10)
-                  .build());
-      assertThat(
-          scenario
-              + " solved (reason="
-              + result.getTerminationReason()
-              + ", sims="
-              + result.getSimulationsRun()
-              + ")",
-          result.isSolved(),
-          is(true));
-      assertThat(scenario + " cost", result.getBestCost(), equalTo(expectedCosts[i]));
-
-      RepairSolution sol = result.getBestSolution();
-      assertThat(sol, is(notNullValue()));
-      SimulationSnapshot witness = witnessSnapshot(base, sol);
-      List<String> verifyErrors =
-          ContractSynthesizer.verifyContracts(sol.getContracts(), new ConstraintEvaluator(witness));
-      assertThat(
-          scenario + " independent verifyContracts must have 0 errors", verifyErrors, is(empty()));
-      assertThat(
-          scenario + " compositional discharge must have 0 errors",
-          ContractSynthesizer.verifyCompositionalDischarge(sol.getContracts()),
-          is(empty()));
-      assertThat(
-          scenario + " dependency DAG must be strictly acyclic",
-          ContractSynthesizer.verifyDependencyGraphAcyclic(sol.getContracts()),
-          is(empty()));
-
-      if ("scenario-302".equals(scenario)) {
-        Prefix p203 = Prefix.parse("203.0.113.0/24");
-        Prefix p198 = Prefix.parse("198.51.100.0/24");
-        DeviceContract r1c = sol.getContracts().get(DeviceContract.contractKey("r1", VRF));
-        DeviceContract r2c = sol.getContracts().get(DeviceContract.contractKey("r2", VRF));
-        DeviceContract r3c = sol.getContracts().get(DeviceContract.contractKey("r3", VRF));
-        assertThat(r1c, is(notNullValue()));
-        assertThat(r2c, is(notNullValue()));
-        assertThat(r3c, is(notNullValue()));
-
-        // 1. Negative bypassed-clause community guard on r3 (blocks clause 10 shadowing).
-        SymbolicConstraint r2Lacks400 =
-            new SymbolicConstraint(
-                ObservationPoint.bestRoute(
-                    VRF, "r2", PrefixTarget.of(p203), RouteField.COMMUNITIES),
-                ConstraintOp.NOT_CONTAINS,
-                ConstraintValue.ofCommunity(COMM_400_100));
-        assertThat(
-            "scenario-302 r3 must emit negative community guard 400:100 NOT_CONTAINS",
-            r3c.getAssumptions().contains(r2Lacks400),
-            is(true));
-
-        // 2. Symbolic affine transfer on r1 (r1.AS_PATH_LEN == r2.AS_PATH_LEN + 1) with NO
-        // constant over-pinning of AS_PATH_LEN on shared root r2!
-        SymbolicConstraint r1AffineAs =
-            new SymbolicConstraint(
-                ObservationPoint.bestRoute(
-                    VRF, "r1", PrefixTarget.of(p203), RouteField.AS_PATH_LEN),
-                ConstraintOp.EQ,
-                ConstraintValue.relativeRef(
-                    ObservationPoint.bestRoute(
-                        VRF, "r2", PrefixTarget.of(p203), RouteField.AS_PATH_LEN),
-                    1L));
-        assertThat(
-            "scenario-302 r1 must emit symbolic affine transfer r1.AS_PATH_LEN == r2.AS_PATH_LEN+1",
-            r1c.getGuarantees().contains(r1AffineAs),
-            is(true));
-        boolean r2PinnedAsPath =
-            r2c.getGuarantees().stream()
-                .anyMatch(
-                    g ->
-                        g.getLhs().getField() == RouteField.AS_PATH_LEN
-                            && g.getLhs().getTarget().contains(p203)
-                            && g.getRhs().getKind() == ConstraintValue.Kind.LONG);
-        assertThat(
-            "scenario-302 shared root r2 must stay symbolic (NOT over-pinned to AS_PATH_LEN == 1)",
-            r2PinnedAsPath,
-            is(false));
-
-        // 3. Explicit DENY positive community guard on r3 for intact waypoint prefix 198.51.100/24
-        // (R1_OUT_TO_R3 deny 10 match community 400100).
-        SymbolicConstraint r1Has400For198 =
-            new SymbolicConstraint(
-                ObservationPoint.bestRoute(
-                    VRF, "r1", PrefixTarget.of(p198), RouteField.COMMUNITIES),
-                ConstraintOp.CONTAINS,
-                ConstraintValue.ofCommunity(COMM_400_100));
-        assertThat(
-            "scenario-302 r3 must emit explicit DENY positive guard 400:100 CONTAINS on r1",
-            r3c.getAssumptions().contains(r1Has400For198),
-            is(true));
-
-        // 4. Path A parity check on scenario-302: Path A must also keep shared root r2 symbolic,
-        // emit r1.AS_PATH_LEN == r2.AS_PATH_LEN + 1, and pass full Difference Logic discharge.
-        StarLoomResult pathARes =
-            StarLoomEngine.solvePredicates(
-                base,
-                specs,
-                EngineConfig.builder()
-                    .setSearchMode(SearchMode.FIRST_OPTIMAL)
-                    .setSimulationMode(SimulationMode.CONCRETE)
-                    .setMaxCost(10)
-                    .build());
-        assertThat("Path A scenario-302 must solve", pathARes.isSolved(), is(true));
-        RepairSolution pathASol = pathARes.getBestSolution();
-        assertThat(pathASol, is(notNullValue()));
-        SimulationSnapshot pathAWitness = witnessSnapshot(base, pathASol);
-        assertThat(
-            "Path A scenario-302 verifyContracts",
-            ContractSynthesizer.verifyContracts(
-                pathASol.getContracts(), new ConstraintEvaluator(pathAWitness)),
-            is(empty()));
-        DeviceContract pathAR1 =
-            pathASol.getContracts().get(DeviceContract.contractKey("r1", VRF));
-        DeviceContract pathAR2 =
-            pathASol.getContracts().get(DeviceContract.contractKey("r2", VRF));
-        DeviceContract pathAR3 =
-            pathASol.getContracts().get(DeviceContract.contractKey("r3", VRF));
-        assertThat(pathAR1, is(notNullValue()));
-        assertThat(pathAR2, is(notNullValue()));
-        assertThat(pathAR3, is(notNullValue()));
-        assertThat(
-            "Path A r1 must emit symbolic affine transfer r1.AS_PATH_LEN == r2.AS_PATH_LEN + 1",
-            pathAR1.getGuarantees().contains(r1AffineAs),
-            is(true));
-        boolean pathAR2Pinned =
-            pathAR2.getGuarantees().stream()
-                .anyMatch(
-                    g ->
-                        g.getLhs().getField() == RouteField.AS_PATH_LEN
-                            && g.getLhs().getTarget().contains(p203)
-                            && g.getRhs().getKind() == ConstraintValue.Kind.LONG);
-        assertThat(
-            "Path A shared root r2 must stay symbolic (NOT over-pinned)", pathAR2Pinned, is(false));
-        assertThat(
-            "Path A r3 must emit explicit DENY positive guard 400:100 CONTAINS on r1",
-            pathAR3.getAssumptions().contains(r1Has400For198),
-            is(true));
-      }
     }
   }
 }

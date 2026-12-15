@@ -1,20 +1,29 @@
 package org.batfish.starloom.edit;
 
+import static org.batfish.starloom.fixtures.BgpFixtures.G0;
+import static org.batfish.starloom.fixtures.BgpFixtures.network;
+import static org.batfish.starloom.fixtures.ConcreteReplay.apply;
+import static org.batfish.starloom.fixtures.CornettoScenario.CORNETTO_MAIN;
+import static org.batfish.starloom.fixtures.IosFixtures.link;
+import static org.batfish.starloom.fixtures.RouteGoals.unpassive;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThat;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
+import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import org.batfish.datamodel.Configuration;
@@ -22,9 +31,11 @@ import org.batfish.datamodel.ConfigurationFormat;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RouteFilterList;
 import org.batfish.datamodel.Topology;
+import org.batfish.starloom.fixtures.CornettoScenario;
 import org.batfish.starloom.model.SpecPredicate;
 import org.batfish.starloom.model.StarLoomEdit;
 import org.batfish.starloom.sim.BatfishSimulationAdapter;
+import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.PolicySliceInspector;
 import org.junit.Test;
 
@@ -33,22 +44,13 @@ import org.junit.Test;
  * PolicySliceInspector} against real Batfish IBDP across BGP, policy objects/attributes, missing
  * originations, missing peers, static routes, and interface ACLs.
  */
-public class BatfishConfigEditorTest {
-
-  private static final String DEFAULT_CORNETTO_DIR =
-      "/home/deza/codes/codex/netx/benchmarks/cornetto/cornetto-benchmark/main_dataset";
-
-  private static final Path CORNETTO_MAIN =
-      Paths.get(System.getenv().getOrDefault("CORNETTO_DATASET_DIR", DEFAULT_CORNETTO_DIR));
-
+public final class BatfishConfigEditorTest {
   @Test
   public void testScenario304SetRmAttributeRecoversAll131Specs() throws Exception {
     assumeTrue(Files.isDirectory(CORNETTO_MAIN));
-    Path dir = CORNETTO_MAIN.resolve("scenario-304");
-    List<SpecPredicate> specs =
-        SpecPredicate.loadCornettoCsv(dir.resolve("specifications/specifications_100pct.csv"));
-    BatfishSimulationAdapter.SimulationSnapshot base =
-        BatfishSimulationAdapter.simulateFromConfigsDir(dir.resolve("final_configs/configs"));
+    CornettoScenario scenario = CornettoScenario.load("scenario-304");
+    List<SpecPredicate> specs = scenario.getSpecs();
+    BatfishSimulationAdapter.SimulationSnapshot base = scenario.getBaseline();
 
     PolicySliceInspector inspector = new PolicySliceInspector(base);
     PolicySliceInspector.ClauseTrace r3Gold =
@@ -86,11 +88,9 @@ public class BatfishConfigEditorTest {
   public void testScenario305OrthogonalCreatePrefixListAndRebindRecoverAll130Specs()
       throws Exception {
     assumeTrue(Files.isDirectory(CORNETTO_MAIN));
-    Path dir = CORNETTO_MAIN.resolve("scenario-305");
-    List<SpecPredicate> specs =
-        SpecPredicate.loadCornettoCsv(dir.resolve("specifications/specifications_100pct.csv"));
-    BatfishSimulationAdapter.SimulationSnapshot base =
-        BatfishSimulationAdapter.simulateFromConfigsDir(dir.resolve("final_configs/configs"));
+    CornettoScenario scenario = CornettoScenario.load("scenario-305");
+    List<SpecPredicate> specs = scenario.getSpecs();
+    BatfishSimulationAdapter.SimulationSnapshot base = scenario.getBaseline();
 
     // Pass Phase 3 REBIND before Phase 1 CREATE_PREFIX_LIST to verify 4-phase dependency ordering.
     List<StarLoomEdit> edits =
@@ -136,11 +136,9 @@ public class BatfishConfigEditorTest {
   public void testScenario306MissingOriginationAndDeleteClauseRecoverAll136Specs()
       throws Exception {
     assumeTrue(Files.isDirectory(CORNETTO_MAIN));
-    Path dir = CORNETTO_MAIN.resolve("scenario-306");
-    List<SpecPredicate> specs =
-        SpecPredicate.loadCornettoCsv(dir.resolve("specifications/specifications_100pct.csv"));
-    BatfishSimulationAdapter.SimulationSnapshot base =
-        BatfishSimulationAdapter.simulateFromConfigsDir(dir.resolve("final_configs/configs"));
+    CornettoScenario scenario = CornettoScenario.load("scenario-306");
+    List<SpecPredicate> specs = scenario.getSpecs();
+    BatfishSimulationAdapter.SimulationSnapshot base = scenario.getBaseline();
 
     List<StarLoomEdit> edits =
         ImmutableList.of(
@@ -170,16 +168,16 @@ public class BatfishConfigEditorTest {
   @Test
   public void testMissingPeerDiscoveryAndFourPhaseRecoveryOnScenario301() throws Exception {
     assumeTrue(Files.isDirectory(CORNETTO_MAIN));
-    Path dir = CORNETTO_MAIN.resolve("scenario-301");
-    List<SpecPredicate> specs =
-        SpecPredicate.loadCornettoCsv(dir.resolve("specifications/specifications_100pct.csv"));
-    BatfishSimulationAdapter.SimulationSnapshot golden =
-        BatfishSimulationAdapter.simulateFromConfigsDir(dir.resolve("final_configs/configs"));
+    CornettoScenario scenario = CornettoScenario.load("scenario-301");
+    List<SpecPredicate> specs = scenario.getSpecs();
+    BatfishSimulationAdapter.SimulationSnapshot golden = scenario.getBaseline();
 
     SortedMap<String, Configuration> broken =
-        BgpEditApplier.removeBgpPeer(golden.getConfigurations(), "r1", "r3");
+        BgpEditApplier.removeBgpPeer(apply(golden), "r1", "r3");
     BatfishSimulationAdapter.SimulationSnapshot brokenSnap =
         BatfishSimulationAdapter.simulateFromConfigurations(broken);
+    assertSame(golden, CornettoScenario.load("scenario-301").getBaseline());
+    assertFalse(new PolicySliceInspector(golden).getCandidateEbgpNeighbors("r1").contains("r3"));
     PolicySliceInspector brokenInspector = new PolicySliceInspector(brokenSnap);
     assertThat(brokenInspector.getCandidateEbgpNeighbors("r1"), contains("r3"));
     assertThat(brokenInspector.getCandidateEbgpNeighbors("r3"), contains("r1"));
@@ -214,9 +212,8 @@ public class BatfishConfigEditorTest {
   @Test
   public void testAclFourPhaseCompositionAndStaticRouteEdits() throws Exception {
     assumeTrue(Files.isDirectory(CORNETTO_MAIN));
-    Path dir = CORNETTO_MAIN.resolve("scenario-301");
-    BatfishSimulationAdapter.SimulationSnapshot base =
-        BatfishSimulationAdapter.simulateFromConfigsDir(dir.resolve("final_configs/configs"));
+    CornettoScenario scenario = CornettoScenario.load("scenario-301");
+    BatfishSimulationAdapter.SimulationSnapshot base = scenario.getBaseline();
 
     Prefix targetPrefix = Prefix.parse("203.0.113.0/24");
     SpecPredicate customerReach =
@@ -362,5 +359,30 @@ public class BatfishConfigEditorTest {
     assertThat(pl.permits(Prefix.parse("203.0.113.0/24")), is(true));
     assertThat(pl.permits(Prefix.parse("203.0.112.0/22")), is(false));
     assertThat(pl.permits(Prefix.parse("192.0.2.0/24")), is(false));
+  }
+
+  @Test
+  public void testPassiveEditCannotRewriteRemoteBase() throws IOException {
+    String ospf = " ip ospf 1 area 0\n";
+    SimulationSnapshot base =
+        network(
+            link(0, "10.0.12.1", ospf)
+                + "router ospf 1\n router-id 1.1.1.1\n passive-interface GigabitEthernet0/0\n",
+            link(0, "10.0.12.2", ospf) + "router ospf 1\n router-id 2.2.2.2\n",
+            link(0, "10.0.34.1", ospf) + "router ospf 1\n router-id 3.3.3.3\n");
+    Configuration remote = base.getConfigurations().get("r3");
+    Map<?, ?> before = remote.getDefaultVrf().getOspfProcesses().get("1").getOspfNeighborConfigs();
+    assertFalse(before.isEmpty());
+    assertSame(before, remote.getDefaultVrf().getOspfProcesses().get("1").getOspfNeighborConfigs());
+    Map<String, Configuration> after =
+        BatfishConfigEditor.applyEditsSelective(
+            base.getConfigurations(), base.getLayer3Topology(), ImmutableList.of(unpassive()));
+    assertFalse(after.get("r1").getAllInterfaces().get(G0).getOspfPassive());
+    assertTrue(base.getConfigurations().get("r1").getAllInterfaces().get(G0).getOspfPassive());
+    // A freshly rebuilt but equal map is still a write to the shared, read-only process.
+    assertSame(
+        "Unrelated OSPF neighbor map replaced on base r3",
+        before,
+        remote.getDefaultVrf().getOspfProcesses().get("1").getOspfNeighborConfigs());
   }
 }

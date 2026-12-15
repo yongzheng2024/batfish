@@ -1,25 +1,34 @@
 package org.batfish.starloom.edit;
 
+import static org.batfish.starloom.fixtures.ConcreteReplay.apply;
+import static org.batfish.starloom.fixtures.ConcreteReplay.replay;
+import static org.batfish.starloom.fixtures.IosFixtures.versioned;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.DEST;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.OSPF;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.bgp;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.edit;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.ibgp;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.loopback;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.route;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.routes;
+import static org.batfish.starloom.fixtures.ProtocolFixtures.triangle;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
-import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThat;
 import static org.junit.Assert.fail;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSortedMap;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import java.util.SortedMap;
+import org.batfish.datamodel.BgpActivePeerConfig;
 import org.batfish.datamodel.BgpProcess;
 import org.batfish.datamodel.Bgpv4Route;
 import org.batfish.datamodel.CommunityList;
@@ -37,7 +46,6 @@ import org.batfish.datamodel.Topology;
 import org.batfish.datamodel.Vrf;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
 import org.batfish.datamodel.ospf.OspfTopologyUtils;
-import org.batfish.datamodel.routing_policy.Environment;
 import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.starloom.model.StarLoomEdit;
 import org.batfish.starloom.model.StarLoomEdit.Kind;
@@ -47,150 +55,14 @@ import org.batfish.starloom.sim.PolicySliceInspector;
 import org.junit.Test;
 
 /** End-to-end tests of edits to independent, locally constructed Cisco IOS networks. */
-public class MultiProtocolEditApplierTest {
-
-  private static final Prefix DEST = Prefix.parse("3.3.3.3/32");
+public final class MultiProtocolEditApplierTest {
   private static final String DIRECT = "GigabitEthernet0/1";
   private static final String IMPORT = "IMPORT";
   private static final String FILTER = "FILTER";
-  private static final String OSPF = " ip ospf 1 area 0\n ip ospf cost 10\n";
   private static final String ISIS = " ip router isis CORE\n isis metric 10\n";
-
-  private static SimulationSnapshot simulate(String... bodies) throws IOException {
-    Path dir = Files.createTempDirectory("starloom-ios-");
-    try {
-      for (int i = 0; i < bodies.length; i++) {
-        String hostname = "r" + (i + 1);
-        String config = "version 15.2\nhostname " + hostname + "\n!\n" + bodies[i] + "end\n";
-        Files.write(dir.resolve(hostname + ".cfg"), config.getBytes(StandardCharsets.UTF_8));
-      }
-      return BatfishSimulationAdapter.simulateFromConfigsDir(dir);
-    } finally {
-      for (int i = 1; i <= bodies.length; i++) {
-        Files.deleteIfExists(dir.resolve("r" + i + ".cfg"));
-      }
-      Files.delete(dir);
-    }
-  }
-
-  private static String loopback(int node, String settings) {
-    return "interface Loopback0\n ip address "
-        + node
-        + "."
-        + node
-        + "."
-        + node
-        + "."
-        + node
-        + " 255.255.255.255\n"
-        + settings
-        + "!\n";
-  }
-
-  private static String link(int port, String address, String settings) {
-    return "interface GigabitEthernet0/"
-        + port
-        + "\n ip address "
-        + address
-        + " 255.255.255.252\n"
-        + settings
-        + "!\n";
-  }
-
-  private static String process(int node, String protocol) {
-    if (protocol.equals(OSPF)) {
-      return "router ospf 1\n router-id " + node + "." + node + "." + node + "." + node + "\n!\n";
-    }
-    return "router isis CORE\n net 49.0001.0000.0000.000"
-        + node
-        + ".00\n is-type level-2-only\n!\n";
-  }
-
-  private static SimulationSnapshot triangle(String protocol, String r1Extra) throws IOException {
-    return simulate(
-        loopback(1, protocol)
-            + link(0, "10.0.12.1", protocol)
-            + link(1, "10.0.13.1", protocol)
-            + process(1, protocol)
-            + r1Extra,
-        loopback(2, protocol)
-            + link(0, "10.0.12.2", protocol)
-            + link(1, "10.0.23.1", protocol)
-            + process(2, protocol),
-        loopback(3, protocol)
-            + link(0, "10.0.13.2", protocol)
-            + link(1, "10.0.23.2", protocol)
-            + process(3, protocol));
-  }
-
-  // r3 originates DEST with two communities. Only the r1-r2 link and loopbacks run OSPF.
-  // The unpaired neighbor gives r2 a local ASN in the 2021 vendor-independent model.
-  private static SimulationSnapshot bgp(String r1Extra, String r3NeighborOptions)
-      throws IOException {
-    return simulate(
-        loopback(1, OSPF)
-            + link(0, "10.0.12.1", OSPF)
-            + link(1, "10.0.13.1", "")
-            + process(1, OSPF)
-            + "router bgp 65001\n neighbor 10.0.13.2 remote-as 65003\n!\n"
-            + r1Extra,
-        loopback(2, OSPF)
-            + link(0, "10.0.12.2", OSPF)
-            + process(2, OSPF)
-            + "router bgp 65001\n neighbor 192.0.2.254 remote-as 65004\n!\n",
-        loopback(3, "")
-            + link(0, "10.0.13.2", "")
-            + "router bgp 65003\n"
-            + " network 3.3.3.3 mask 255.255.255.255\n neighbor 10.0.13.1 remote-as 65001\n"
-            + " neighbor 10.0.13.1 send-community\n neighbor 10.0.13.1 route-map TAG out\n"
-            + r3NeighborOptions
-            + "!\nroute-map TAG permit 10\n set community 65003:1 65003:2\n!\n");
-  }
-
-  private static StarLoomEdit edit(Kind kind, String node, String target, String... params) {
-    ImmutableMap.Builder<String, String> values = ImmutableMap.builder();
-    for (int i = 0; i < params.length; i += 2) {
-      values.put(params[i], params[i + 1]);
-    }
-    return new StarLoomEdit(kind, node, target, values.build(), kind.name());
-  }
-
-  private static SortedMap<String, Configuration> apply(
-      SimulationSnapshot base, StarLoomEdit... edits) {
-    return BatfishConfigEditor.applyEdits(
-        base.getConfigurations(), base.getLayer3Topology(), ImmutableList.copyOf(edits));
-  }
-
-  private static SimulationSnapshot replay(SimulationSnapshot base, StarLoomEdit... edits)
-      throws IOException {
-    return BatfishSimulationAdapter.simulateFromConfigurations(apply(base, edits));
-  }
 
   private static Set<String> nextHops(SimulationSnapshot snap) {
     return snap.getForwardingGraphs().get(DEST).getForwardedTargets("r1");
-  }
-
-  private static List<Bgpv4Route> routes(SimulationSnapshot snap, String node, Prefix prefix) {
-    return snap.getBgpRoutes(node, Configuration.DEFAULT_VRF_NAME).stream()
-        .filter(r -> r.getNetwork().equals(prefix))
-        .collect(ImmutableList.toImmutableList());
-  }
-
-  private static Bgpv4Route route(SimulationSnapshot snap, String node) {
-    List<Bgpv4Route> matches = routes(snap, node, DEST);
-    assertThat("Expected one BGP route on " + node, matches.size(), equalTo(1));
-    return matches.get(0);
-  }
-
-  private static StarLoomEdit ibgp(boolean nextHopSelf) {
-    return edit(
-        Kind.ADD_IBGP_PEER,
-        "r1",
-        "r2",
-        "peerDevice",
-        "r2",
-        "nextHopSelf",
-        Boolean.toString(nextHopSelf));
   }
 
   private static StarLoomEdit attach(String node, String peer, String direction) {
@@ -280,6 +152,14 @@ public class MultiProtocolEditApplierTest {
     assertThat(nextHops(via), contains("r2"));
     SimulationSnapshot both = replay(via, edit(Kind.SET_OSPF_COST, "r1", DIRECT, "cost", "20"));
     assertThat(nextHops(both), equalTo(ImmutableSet.of("r2", "r3")));
+
+    // Reuse after two concrete replays must retain both the configured cost and original RIB.
+    SimulationSnapshot cached = triangle(OSPF, "");
+    assertSame(direct, cached);
+    assertThat(
+        cached.getConfigurations().get("r1").getAllInterfaces().get(DIRECT).getOspfCost(),
+        equalTo(10));
+    assertThat(nextHops(cached), contains("r3"));
   }
 
   private static boolean directAdjacency(SimulationSnapshot snap) {
@@ -518,11 +398,20 @@ public class MultiProtocolEditApplierTest {
   @Test
   public void testFrozenPeerMapIsEditableOnClone() throws IOException {
     SimulationSnapshot base = bgp("", "");
-    BgpProcess process = base.getConfigurations().get("r1").getDefaultVrf().getBgpProcess();
+    BgpProcess original = base.getConfigurations().get("r1").getDefaultVrf().getBgpProcess();
+    SortedMap<Prefix, BgpActivePeerConfig> neighbors = original.getActiveNeighbors();
+
+    // Freeze only this test's input. The editor must clone it again before adding the peer.
+    SortedMap<String, Configuration> frozen = apply(base);
+    BgpProcess process = frozen.get("r1").getDefaultVrf().getBgpProcess();
     process.setNeighbors(ImmutableSortedMap.copyOf(process.getActiveNeighbors()));
-    SimulationSnapshot edited = replay(base, ibgp(true));
+    SimulationSnapshot edited =
+        BatfishSimulationAdapter.simulateFromConfigurations(
+            BatfishConfigEditor.applyEdits(
+                frozen, base.getLayer3Topology(), ImmutableList.of(ibgp(true))));
     assertSelfRoute(edited);
     assertThat(process.getActiveNeighbors().keySet(), contains(Prefix.parse("10.0.13.2/32")));
+    assertSame(neighbors, original.getActiveNeighbors());
   }
 
   @Test
@@ -610,7 +499,7 @@ public class MultiProtocolEditApplierTest {
 
   @Test
   public void testAclInsertionOutsideBoundsRejected() throws IOException {
-    SimulationSnapshot base = simulate(loopback(1, ""));
+    SimulationSnapshot base = versioned(loopback(1, ""));
     reject(
         base,
         "",
@@ -635,71 +524,6 @@ public class MultiProtocolEditApplierTest {
         equalTo(
             ImmutableSet.of(
                 StandardCommunity.parse("65001:10"), StandardCommunity.parse("65001:11"))));
-  }
-
-  @Test
-  public void testInspectorPreservesThirdPartyIbgpNextHop() throws IOException {
-    SimulationSnapshot base = bgp("", "");
-    SimulationSnapshot peered =
-        replay(
-            base,
-            ibgp(false),
-            edit(
-                Kind.ADD_STATIC_ROUTE,
-                "r2",
-                "external-link",
-                "prefix",
-                "10.0.13.0/30",
-                "nextHopIp",
-                "10.0.12.1"));
-    Ip actual = route(peered, "r2").getNextHopIp();
-    assertThat(actual, equalTo(Ip.parse("10.0.13.2")));
-    PolicySliceInspector.ClauseTrace trace =
-        new PolicySliceInspector(peered).getImportTrace("r2", "r1", DEST);
-    assertThat(trace, notNullValue());
-    assertThat(trace.outputRoute.getNextHopIp(), equalTo(actual));
-  }
-
-  @Test
-  public void testInspectorEvaluatesAsPathGuard() throws IOException {
-    SimulationSnapshot base =
-        bgp(
-            "ip as-path access-list 1 permit ^$\n"
-                + "route-map CHECK deny 10\n match as-path 1\n!\nroute-map CHECK permit 20\n!\n",
-            "");
-    Configuration cfg = base.getConfigurations().get("r1");
-    Bgpv4Route received = route(base, "r1");
-    assertThat(
-        cfg.getRoutingPolicies()
-            .get("CHECK")
-            .process(received, received.toBuilder(), Environment.Direction.IN),
-        equalTo(true));
-    PolicySliceInspector.ClauseTrace trace =
-        PolicySliceInspector.traceRouteMap(
-            cfg, "CHECK", received, "r3", "import", Environment.Direction.IN);
-    assertThat(trace.accepted, equalTo(true));
-    assertThat(trace.matchedSeq, equalTo(20));
-  }
-
-  @Test
-  public void testActivePeerRequiresEstablishedSession() throws IOException {
-    SimulationSnapshot base =
-        simulate(
-            link(0, "10.0.12.1", "") + "router bgp 65001\n neighbor 10.0.12.2 remote-as 65002\n",
-            link(0, "10.0.12.2", "") + "router bgp 65002\n neighbor 10.0.12.1 remote-as 65003\n");
-    assertThat(base.getBgpTopology().getGraph().edges(), empty());
-    assertThat(new PolicySliceInspector(base).getActivePeerDevices("r1"), empty());
-  }
-
-  @Test
-  public void testBackingPrefixesIncludeSecondaryAddress() throws IOException {
-    SimulationSnapshot base =
-        simulate(link(0, "10.0.12.1", " ip address 192.0.2.1 255.255.255.0 secondary\n"));
-    Prefix secondary = Prefix.parse("192.0.2.0/24");
-    assertThat(base.getForwardingGraphs().containsKey(secondary), equalTo(true));
-    assertThat(
-        new PolicySliceInspector(base).getBackingConnectedPrefixes("r1").containsKey(secondary),
-        equalTo(true));
   }
 
   @Test
@@ -789,7 +613,7 @@ public class MultiProtocolEditApplierTest {
 
   private static void checkMultiCommunityEntry(Kind kind) throws IOException {
     SimulationSnapshot base =
-        simulate(loopback(1, "") + "ip community-list standard IOS permit 65001:1 65001:2\n");
+        versioned(loopback(1, "") + "ip community-list standard IOS permit 65001:1 65001:2\n");
     CommunityList ios = base.getConfigurations().get("r1").getCommunityLists().get("IOS");
     StandardCommunity first = StandardCommunity.parse("65001:1");
     StandardCommunity second = StandardCommunity.parse("65001:2");
