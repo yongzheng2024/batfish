@@ -1,22 +1,21 @@
 package org.batfish.minesweeper.smt;
 
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.graph.EndpointPair;
 import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BitVecExpr;
 import com.microsoft.z3.BitVecNum;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Expr;
-import com.microsoft.z3.FuncDecl;
 import com.microsoft.z3.Model;
 import com.microsoft.z3.Solver;
 import com.microsoft.z3.Status;
 import com.microsoft.z3.Tactic;
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.graph.EndpointPair;
+
 import java.io.*;
 import java.math.BigInteger;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -29,21 +28,24 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import org.batfish.common.BatfishException;
-import org.batfish.common.util.SymbolicUtil;
 import org.batfish.datamodel.*;
-import org.batfish.datamodel.bgp.community.Community;
 import org.batfish.datamodel.ospf.OspfNeighborConfigId;
+import org.batfish.minesweeper.CommunityVar;
+import org.batfish.minesweeper.Graph;
+import org.batfish.minesweeper.GraphEdge;
+import org.batfish.minesweeper.OspfType;
+import org.batfish.minesweeper.Protocol;
+import org.batfish.minesweeper.question.HeaderQuestion;
+import org.batfish.minesweeper.utils.MsPair;
+import org.batfish.minesweeper.utils.Tuple;
+
+import java.util.ArrayList;
+import java.util.stream.Collectors;
+import java.util.regex.Pattern;
+
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
-import org.batfish.datamodel.routing_policy.communities.CommunitySetDifference;
-// import org.batfish.datamodel.routing_policy.communities.LiteralCommunitySet;
-import org.batfish.datamodel.routing_policy.communities.CommunitySetReference;
-import org.batfish.datamodel.routing_policy.communities.CommunitySetUnion;
-import org.batfish.datamodel.routing_policy.communities.InputCommunities;
-import org.batfish.datamodel.routing_policy.communities.SetCommunities;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
 import org.batfish.datamodel.routing_policy.expr.BooleanExprs;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
@@ -53,8 +55,6 @@ import org.batfish.datamodel.routing_policy.expr.ConjunctionChain;
 import org.batfish.datamodel.routing_policy.expr.Disjunction;
 import org.batfish.datamodel.routing_policy.expr.ExplicitPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.FirstMatchChain;
-import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
-import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.MatchAsPath;
 import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.MatchIpv4;
@@ -67,6 +67,8 @@ import org.batfish.datamodel.routing_policy.expr.NamedPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.Not;
 import org.batfish.datamodel.routing_policy.expr.PrefixSetExpr;
 import org.batfish.datamodel.routing_policy.expr.WithEnvironmentExpr;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
+import org.batfish.datamodel.routing_policy.expr.LiteralCommunitySet;
 import org.batfish.datamodel.routing_policy.statement.AddCommunity;
 import org.batfish.datamodel.routing_policy.statement.DeleteCommunity;
 import org.batfish.datamodel.routing_policy.statement.If;
@@ -81,14 +83,19 @@ import org.batfish.datamodel.routing_policy.statement.SetOspfMetricType;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements.StaticStatement;
 // import org.batfish.datamodel.routing_policy.communities.CommunitySetExpr;
-import org.batfish.minesweeper.CommunityVar;
-import org.batfish.minesweeper.Graph;
-import org.batfish.minesweeper.GraphEdge;
-import org.batfish.minesweeper.OspfType;
-import org.batfish.minesweeper.Protocol;
-import org.batfish.minesweeper.question.HeaderQuestion;
-import org.batfish.minesweeper.utils.MsPair;
-import org.batfish.minesweeper.utils.Tuple;
+import org.batfish.datamodel.routing_policy.communities.SetCommunities;
+import org.batfish.datamodel.routing_policy.communities.InputCommunities;
+import org.batfish.datamodel.routing_policy.communities.CommunitySetReference;
+import org.batfish.datamodel.routing_policy.communities.CommunitySetUnion;
+import org.batfish.datamodel.routing_policy.communities.CommunitySetDifference;
+// import org.batfish.datamodel.routing_policy.communities.LiteralCommunitySet;
+
+import org.batfish.datamodel.bgp.community.Community;
+
+import org.batfish.common.util.SymbolicUtil;
+
+
+
 
 /**
  * Data class to store RouteFilterList rule information for Trie matching.
@@ -301,96 +308,7 @@ public class Encoder {
 
   private Graph _graph;
 
-  // Full encoding retains a community coordinate even when configuration analysis has none.
-  // In that case the single OTHER bucket means existence of any community, not a fake literal.
-  private final ImmutableMap<CommunityVar, Integer> _communityIndex;
-
-  ImmutableMap<CommunityVar, Integer> getCommunityIndex() {
-    return _communityIndex;
-  }
-
   private Context _ctx;
-  @Nullable private ConfigurationObjectFunctions _objectFunctions;
-  private boolean _encodingStarted;
-
-  ConfigurationObjectFunctions getObjectFunctions() {
-    if (_objectFunctions == null) {
-      _objectFunctions = new ConfigurationObjectFunctions(_ctx);
-    }
-    return _objectFunctions;
-  }
-
-  private boolean _modularObjects;
-  private final Set<Expr> _configurationConstants = new HashSet<>();
-
-  void enableObjectDefinitions() {
-    if (_encodingStarted || !_question.getFullEncoding() || _previousEncoder != null) {
-      throw new IllegalStateException("Object definitions require standalone full encoding");
-    }
-    _modularObjects = true;
-  }
-
-  boolean hasObjectDefinitions() {
-    return _modularObjects;
-  }
-
-  Set<Expr> getConfigurationConstants() {
-    return java.util.Collections.unmodifiableSet(_configurationConstants);
-  }
-
-  private void collectConfigurationConstants(Expr term) {
-    if (term.isConst()
-        && !term.isNumeral()
-        && !term.equals(_ctx.mkTrue())
-        && !term.equals(_ctx.mkFalse())) {
-      _configurationConstants.add(term);
-    }
-    for (Expr child : term.getArgs()) {
-      collectConfigurationConstants(child);
-    }
-  }
-
-  /** Select a device-local repair boundary before encoding; query modes remain explicit. */
-  BoolExpr registerProgrammableObject(ConfigurationObjectFunctions.ObjectId id) {
-    if (_encodingStarted || !_question.getFullEncoding() || _previousEncoder != null) {
-      throw new IllegalStateException(
-          "Register objects before encoding a standalone full-encoding problem");
-    }
-    enableObjectDefinitions();
-    validateProgrammableObject(_graph, id);
-    BoolExpr enabled = getObjectFunctions().request(id);
-    _allVariables.put(enabled.toString(), enabled);
-    return enabled;
-  }
-
-  /** Validate source identity before native ASTs are initialized with context-owned SMT state. */
-  static void validateProgrammableObject(Graph graph, ConfigurationObjectFunctions.ObjectId id) {
-    Configuration configuration = graph.getConfigurations().get(id.getDevice());
-    if (configuration == null) {
-      throw new IllegalArgumentException("Unknown device: " + id.getDevice());
-    }
-    boolean exists;
-    switch (id.getKind()) {
-      case PREFIX_LIST:
-        exists = configuration.getRouteFilterLists().containsKey(id.getName());
-        break;
-      case COMMUNITY_LIST:
-        exists = configuration.getCommunityLists().containsKey(id.getName());
-        break;
-      case ROUTE_MAP:
-        if (RoutingPolicy.isGenerated(id.getName())) {
-          throw new IllegalArgumentException(
-              "Generated routing wrappers belong to connections; select a source routing policy");
-        }
-        exists = configuration.getRoutingPolicies().containsKey(id.getName());
-        break;
-      default:
-        throw new IllegalArgumentException("Unsupported object kind");
-    }
-    if (!exists) {
-      throw new IllegalArgumentException("Unknown configuration object: " + id.getFunctionName());
-    }
-  }
 
   private Solver _solver;
 
@@ -490,10 +408,6 @@ public class Encoder {
       @Nullable Map<String, Expr> vars,
       int id) {
     _graph = graph;
-    _communityIndex =
-        q.getFullEncoding() && graph.getAllCommunitiesIndex().isEmpty()
-            ? ImmutableMap.of(CommunityVar.other(".*"), 0)
-            : graph.getAllCommunitiesIndex();
     _previousEncoder = enc;
     _modelIgp = true;
     _encodingId = id;
@@ -530,7 +444,7 @@ public class Encoder {
         Tactic t3 = _ctx.mkTactic("solve-eqs");
         Tactic t4 = _ctx.mkTactic("bit-blast");
         Tactic t5 = _ctx.mkTactic("smt");
-        Tactic t = _ctx.then(t1, t2, _ctx.mkTactic("macro-finder"), t3, t4, t5);
+        Tactic t = _ctx.then(t1, t2, t3, t4, t5);
         _solver = _ctx.mkSolver(t);
       }
     } else {
@@ -560,9 +474,6 @@ public class Encoder {
     long start = System.currentTimeMillis();
     // initialize configuration constant - SMT symbolic variable
     initConfigurationConstants();
-    for (BoolExpr assertion : _solver.getAssertions()) {
-      collectConfigurationConstants(assertion);
-    }
     long end = System.currentTimeMillis();
     System.out.printf("SPECLENS_CONFIGURATION_ENCODING_MS=%d%n", end - start);
 
@@ -1048,7 +959,7 @@ public class Encoder {
               throw new BatfishException("Expected BitVecNum for communities, got: " + commsExpr);
             }
             ImmutableSet<CommunityVar> commsVars =
-                SymbolicRouteBV.communitiesVars((BitVecNum) commsExpr, getCommunityIndex());
+                SymbolicRouteBV.communitiesVars((BitVecNum) commsExpr, _graph.getAllCommunitiesIndex());
             for (CommunityVar cvar : commsVars) {
               if (displayCommunity(cvar)) {
                 String s = cvar.getRegex();
@@ -1157,7 +1068,7 @@ public class Encoder {
     // }
 
     // NOTE: modified disable community value if possible (BoolExpr -> BitVecExpr communities)
-    ImmutableMap<CommunityVar, Integer> commsIndex = getCommunityIndex();
+    ImmutableMap<CommunityVar, Integer> commsIndex = _graph.getAllCommunitiesIndex();
     for (Map.Entry<LogicalEdge, SymbolicRouteBV> entry : map.entrySet()) {
       SymbolicRouteBV record = entry.getValue();
       BitVecExpr comms = record.getCommunitiesBitVec();
@@ -1290,7 +1201,6 @@ public class Encoder {
    * network. This should be called prior to calling the <b>verify method</b>
    */
   void computeEncoding() {
-    _encodingStarted = true;
     if (_graph.hasStaticRouteWithDynamicNextHop()) {
       throw new BatfishException(
           "Cannot encode a network that has a static route with a dynamic next hop");
@@ -1312,33 +1222,6 @@ public class Encoder {
       if (!name.equals(MAIN_SLICE_NAME)) {
         slice.computeEncoding();
         overallBestAttrs.addAll(slice.getOverallBestAttrs());
-      }
-    }
-
-    if (_objectFunctions != null) {
-      _objectFunctions.validateRequestedObjects();
-      if (_modularObjects) {
-        for (ConfigurationObjectFunctions.Definition definition :
-            _objectFunctions.getDefinitions().values()) {
-          _solver.add(definition.constraint);
-        }
-        // A predicate may never match an empty community set under this repair capability.
-        for (Entry<ConfigurationObjectFunctions.ObjectId, FuncDecl> entry :
-            _objectFunctions.getDeclarations().entrySet()) {
-          if (entry.getKey().getKind() == ConfigurationObjectFunctions.Kind.COMMUNITY_LIST) {
-            FuncDecl function = entry.getValue();
-            _solver.add(
-                _ctx.mkImplies(
-                    _objectFunctions.mode(entry.getKey()),
-                    _ctx.mkNot(
-                        (BoolExpr)
-                            function.apply(
-                                _ctx.mkBV(
-                                    0,
-                                    ((com.microsoft.z3.BitVecSort) function.getDomain()[0])
-                                        .getSize())))));
-          }
-        }
       }
     }
 
@@ -1368,10 +1251,10 @@ public class Encoder {
     String outputModelIgpName               = _outputDirectoryName + "/0_all_model_igp.txt";
     String outputHistoryEnumsFileName       = _outputDirectoryName + "/0_smt_history_enums.txt";
     String outputCommunityIndexesFileName   = _outputDirectoryName + "/0_smt_community_indexes.txt";
-    String outputOverallAttributesFileName = _outputDirectoryName + "/0_smt_overall_attributes.txt";
-    String outputControlFwdIgnoresFileName = _outputDirectoryName + "/0_smt_controlfwd_ignores.txt";
+    String outputOverallAttributesFileName  = _outputDirectoryName + "/0_smt_overall_attributes.txt";
+    String outputControlFwdIgnoresFileName  = _outputDirectoryName + "/0_smt_controlfwd_ignores.txt";
     String outputPropertyFileName           = _outputDirectoryName + "/0_smt_property.txt";
-    String outputPropertyVariablesFileName = _outputDirectoryName + "/0_smt_property_variables.txt";
+    String outputPropertyVariablesFileName  = _outputDirectoryName + "/0_smt_property_variables.txt";
     String outputKeyPrefixListsFileName     = _outputDirectoryName + "/0_opt_key_prefixlists.txt";
     String outputEmptyCommunitiesFileName   = _outputDirectoryName + "/0_opt_empty_communities.txt";
 
@@ -1532,7 +1415,7 @@ public class Encoder {
     return _question.getFullModel();
   }
 
-  Map<String, EncoderSlice> getSlices() {
+  private Map<String, EncoderSlice> getSlices() {
     return _slices;
   }
 
@@ -1599,7 +1482,7 @@ public class Encoder {
     _bgpPeersWriter.close();
 
     // write all communities and related indexes (exclude other community type now)
-    ImmutableMap<CommunityVar, Integer> allCommsIndex = getCommunityIndex();
+    ImmutableMap<CommunityVar, Integer> allCommsIndex = _graph.getAllCommunitiesIndex();
     _commIndexesWriter.println(allCommsIndex.size());
     for (Map.Entry<CommunityVar, Integer> entry : allCommsIndex.entrySet()) {
       CommunityVar comm = entry.getKey();
@@ -1712,8 +1595,8 @@ public class Encoder {
       Encoder enc, CommunityVar cvar, String configVarPrefix) {
     Community community = cvar.getLiteralValue();
     BitVecExpr communityValue = null;
-    Integer commIndex = enc.getCommunityIndex().get(cvar);
-    Integer commsWdith = enc.getCommunityIndex().size();
+    Integer commIndex = enc.getGraph().getAllCommunitiesIndex().get(cvar);
+    Integer commsWdith = enc.getGraph().getAllCommunitiesIndex().size();
     if (null != commIndex) {
       communityValue = enc.getCtx().mkBV(BigInteger.ONE.shiftLeft(commIndex).toString(), commsWdith);
     } else {
@@ -1739,11 +1622,7 @@ public class Encoder {
         // }
 
         String configVarPrefix =
-            "Config_"
-                + hostName
-                + "_RouteFilterList_"
-                + SymbolicUtil.format(routeFilterListName)
-                + "_";
+                "Config_" + hostName + "_RouteFilterList_" + SymbolicUtil.format(routeFilterListName) + "_";
 
         routeFilterList.initSmtVariable(_ctx, _solver, configVarPrefix);
       }
@@ -1755,17 +1634,13 @@ public class Encoder {
           CommunityList communityList = communityListEntry.getValue();
 
           String configVarPrefix =
-              "Config_"
-                  + hostName
-                  + "_CommunityList_"
-                  + SymbolicUtil.format(communityListName)
-                  + "_";
+              "Config_" + hostName + "_CommunityList_" + SymbolicUtil.format(communityListName) + "_";
           // NOTE: Improve SMT variable names compatibility with line numbers
           // configVarPrefix += "_Line0__";
 
           communityList.initSmtVariable(
               _ctx, _solver, configVarPrefix,
-              _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
+              _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
         }
       }
 
@@ -1935,7 +1810,7 @@ public class Encoder {
             SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         ac.initSmtVariable(
             _ctx, _solver, configVarPrefixUpdated + "add_community_", true,
-            _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
+            _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
 
         // support static analysis for more exact community subspecs
         if (communitySetExpr instanceof LiteralCommunitySet) {
@@ -1944,8 +1819,7 @@ public class Encoder {
           for (Community community : communities) {
             String communityString = SymbolicUtil.format(community.getCommunityString());
             String matchString = community.matchString();
-            String configVarName =
-                configVarPrefix + "add_community_" + communityString + "_community";
+            String configVarName = configVarPrefix + "add_community_" + communityString + "_community";
             _formattedToMatchString.put(communityString, matchString);
             _communityToConfigVars
                     .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1956,8 +1830,7 @@ public class Encoder {
           LiteralCommunity lc = (LiteralCommunity) communitySetExpr;
           String communityString = SymbolicUtil.format(lc.getCommunity().getCommunityString());
           String matchString = lc.getCommunity().matchString();
-          String configVarName =
-              configVarPrefix + "add_community_" + communityString + "_community";
+          String configVarName = configVarPrefix + "add_community_" + communityString + "_community";
           _formattedToMatchString.put(communityString, matchString);
           _communityToConfigVars
               .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -1981,7 +1854,7 @@ public class Encoder {
             SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         sc.initSmtVariable(
             _ctx, _solver, configVarPrefixUpdated + "set_community_", true,
-            _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
+            _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
         // support static analysis for more exact community subspecs
         if (communitySetExpr instanceof LiteralCommunitySet) {
           LiteralCommunitySet lcs = (LiteralCommunitySet) communitySetExpr;
@@ -1989,8 +1862,7 @@ public class Encoder {
           for (Community community : communities) {
             String communityString = SymbolicUtil.format(community.getCommunityString());
             String matchString = community.matchString();
-            String configVarName =
-                configVarPrefixUpdated + "set_community_" + communityString + "_community";
+            String configVarName = configVarPrefixUpdated + "set_community_" + communityString + "_community";
             _formattedToMatchString.put(communityString, matchString);
             _communityToConfigVars
                     .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -2002,8 +1874,7 @@ public class Encoder {
           String communityString = SymbolicUtil.format(lc.getCommunity().getCommunityString());
           incrementRoutingPolicyEntryLineNumber();
           String matchString = lc.getCommunity().matchString();
-          String configVarName =
-              configVarPrefixUpdated + "set_community_" + communityString + "_community";
+          String configVarName = configVarPrefixUpdated + "set_community_" + communityString + "_community";
           _formattedToMatchString.put(communityString, matchString);
           _communityToConfigVars
               .computeIfAbsent(communityString, k -> new HashMap<>())
@@ -2026,7 +1897,7 @@ public class Encoder {
             SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
         dc.initSmtVariable(
             _ctx, _solver, configVarPrefixUpdated + "delete_community_", false,
-            _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
+            _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
 
       } else if (stmt instanceof PrependAsPath) {
         PrependAsPath pap = (PrependAsPath) stmt;
@@ -2215,7 +2086,7 @@ public class Encoder {
       configVarPrefix = SymbolicUtil.configLineSuffix(configVarPrefix, _seqNumber, _lineNumber);
       mcs.initSmtVariable(
           _ctx, _solver, configVarPrefix + "match_community_list_",
-          _graph.getAllExactCommunitiesIndex(), getCommunityIndex().size());
+          _graph.getAllExactCommunitiesIndex(), _graph.getAllCommunitiesIndex().size());
 
     } else if (expr instanceof BooleanExprs.StaticBooleanExpr) {
       BooleanExprs.StaticBooleanExpr b = (BooleanExprs.StaticBooleanExpr) expr;

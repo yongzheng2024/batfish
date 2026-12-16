@@ -82,8 +82,6 @@ class EncoderSlice {
 
   private List<SymbolicRouteBV> _allSymbolicRoutes;
 
-  private final List<ModuleInvocation> _moduleInvocations = new ArrayList<>();
-
   private Map<String, SymbolicRouteBV> _ospfRedistributed;
 
   private Table2<String, Protocol, Set<Prefix>> _originatedNetworks;
@@ -1342,7 +1340,7 @@ class EncoderSlice {
     // NOTE: modified the community equality check (BoolExpr -> BitVecExpr communities)
     BitVecExpr bestComms = best.getCommunitiesBitVec();
     BitVecExpr varsComms = vars.getCommunitiesBitVec();
-    int width = _encoder.getCommunityIndex().size();
+    int width = getGraph().getAllCommunitiesIndex().size();
     if (null != bestComms && null == varsComms) {
       return SymbolicRouteBV.communitiesEmpty(_encoder.getCtx(), bestComms, width);
     } else if (null == bestComms && null != varsComms) {
@@ -2199,10 +2197,8 @@ class EncoderSlice {
 
           TransferSSA f = new TransferSSA(
               this, conf, varsOther, vars, proto, statements, cost, ge, false,
-              _encoder.getCommunityIndex());
-          TransferEncoding encoding = f.computeEncoding(false, pol == null ? null : pol.getName());
-          addTransferDefinitions(encoding);
-          importFunction = encoding.getRelation();
+              _logicalGraph.getGraph().getAllCommunitiesIndex());
+          importFunction = f.compute();
 
           // IF
           //   not control forwarding to ebgp neighbor to prevent loop /\
@@ -2214,10 +2210,7 @@ class EncoderSlice {
           //   importFunction via call TransferSSA compute()
           // ELSE
           //   set the SymbolicRoute's permitted to false
-          BoolExpr acc =
-              guardTransfer(
-                  proto, ge, ModuleInvocation.Direction.IMPORT, pol,
-                  varsOther, vars, usable, encoding);
+          BoolExpr acc = mkIf(usable, importFunction, val);
 
           if (Encoder.ENABLE_DEBUGGING) {
             System.out.println("IMPORT FUNCTION: " + router + " " + varsOther.getName());
@@ -2356,10 +2349,8 @@ class EncoderSlice {
 
         TransferSSA f = new TransferSSA(
             this, conf, varsOther, vars, proto, statements, cost, ge, true,
-            _encoder.getCommunityIndex());
-        TransferEncoding encoding = f.computeEncoding(isEbgp, pol == null ? null : pol.getName());
-        addTransferDefinitions(encoding);
-        acc = encoding.getRelation();
+            _logicalGraph.getGraph().getAllCommunitiesIndex());
+        acc = f.compute(isEbgp);
 
         BoolExpr usable =
             mkAnd(active, doExport, varsOther.getPermitted(), notFailed, notFailedNode);
@@ -2373,7 +2364,7 @@ class EncoderSlice {
           assert overallBest != null;
           f = new TransferSSA(
               this, conf, overallBest, ospfRedistribVars, proto, statements, cost, ge, true,
-              _encoder.getCommunityIndex());
+              _logicalGraph.getGraph().getAllCommunitiesIndex());
           BoolExpr acc2 = f.compute();
           add(acc2);
           BoolExpr usable2 =
@@ -2385,10 +2376,7 @@ class EncoderSlice {
           BoolExpr eqPer = mkEq(ospfRedistribVars.getPermitted(), vars.getPermitted());
           acc = mkIf(usesOspf, mkIf(usable, acc, val), mkIf(usable2, mkAnd(eq, eqPer), val));
         } else {
-          acc =
-              guardTransfer(
-                  proto, ge, ModuleInvocation.Direction.EXPORT, pol,
-                  varsOther, vars, usable, encoding);
+          acc = mkIf(usable, acc, val);
         }
 
         for (Prefix p : originations) {
@@ -2419,7 +2407,7 @@ class EncoderSlice {
             // NOTE: modified the empty community encoding (BoolExpr -> BitVecExpr communities)
             BoolExpr comms =
                 SymbolicRouteBV.communitiesEmpty(
-                    _encoder.getCtx(), vars.getCommunitiesBitVec(), _encoder.getCommunityIndex().size());
+                    _encoder.getCtx(), vars.getCommunitiesBitVec(), getGraph().getAllCommunitiesIndex().size());
             BoolExpr values =
                 mkAnd(per, lp, ad, met, med, len, type, area, internal, igpMet, comms);
 
@@ -2607,7 +2595,7 @@ class EncoderSlice {
       if (vars.getCommunitiesBitVec() != null) {
         add(mkImplies(notPermitted,
             SymbolicRouteBV.communitiesEmpty(
-                _encoder.getCtx(), vars.getCommunitiesBitVec(), _encoder.getCommunityIndex().size())));
+                _encoder.getCtx(), vars.getCommunitiesBitVec(), getGraph().getAllCommunitiesIndex().size())));
       }
     }
   }
@@ -2669,46 +2657,6 @@ class EncoderSlice {
   /*
    * Getters and Setters
    */
-
-  /**
-   * Record interfaces for eBGP transfers that actually survive native record merging. With full
-   * encoding enabled, import and export records are separate. The encoding records protocol
-   * preprocessing, policy results, output constraints and any auxiliary SSA definitions.
-   */
-  private BoolExpr guardTransfer(
-      Protocol proto,
-      GraphEdge edge,
-      ModuleInvocation.Direction direction,
-      @Nullable RoutingPolicy policy,
-      SymbolicRouteBV input,
-      SymbolicRouteBV output,
-      BoolExpr invoked,
-      TransferEncoding encoding) {
-    if (!proto.isBgp() || getGraph().peerType(edge) != Graph.BgpSendType.TO_EBGP) {
-      return mkIf(invoked, encoding.getRelation(), mkNot(output.getPermitted()));
-    }
-    ModuleInvocation invocation =
-        new ModuleInvocation(
-            edge,
-            direction,
-            policy == null ? null : policy.getName(),
-            new RouteInterface(input, _symbolicPacket.getDstIp()),
-            new RouteInterface(output, _symbolicPacket.getDstIp()),
-            invoked,
-            encoding);
-    _moduleInvocations.add(invocation);
-    return invocation.guard(getCtx());
-  }
-
-  private void addTransferDefinitions(TransferEncoding encoding) {
-    for (TransferEncoding.Definition definition : encoding.getDefinitions()) {
-      add(definition.getConstraint());
-    }
-  }
-
-  List<ModuleInvocation> getModuleInvocations() {
-    return ImmutableList.copyOf(_moduleInvocations);
-  }
 
   Graph getGraph() {
     return _logicalGraph.getGraph();

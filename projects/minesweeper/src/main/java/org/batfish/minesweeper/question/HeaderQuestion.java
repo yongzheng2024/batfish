@@ -53,7 +53,6 @@ public class HeaderQuestion extends Question {
   private static final String PROP_MODEL_OVERFLOW = "modelOverflow";
   private static final String PROP_USE_ABSTRACTION = "useAbstraction";
   private static final String PROP_BENCHMARK = "benchmark";
-  private static final String PROP_FULL_ENCODING = "fullEncoding";
 
   private Set<FlowDisposition> _actions;
 
@@ -87,8 +86,6 @@ public class HeaderQuestion extends Question {
 
   private boolean _benchmark;
 
-  private boolean _fullEncoding;
-
   public HeaderQuestion() {
     _actions = EnumSet.of(FlowDisposition.ACCEPTED);
     _headerSpace = new HeaderSpace();
@@ -106,7 +103,6 @@ public class HeaderQuestion extends Question {
     _useAbstraction = false;
     _stats = false;
     _benchmark = false;
-    _fullEncoding = false;
     _bgpRanking.add(BgpDecisionVariable.LOCALPREF);
     _bgpRanking.add(BgpDecisionVariable.PATHLEN);
     _bgpRanking.add(BgpDecisionVariable.MED);
@@ -131,22 +127,6 @@ public class HeaderQuestion extends Question {
     _useAbstraction = q._useAbstraction;
     _stats = q._stats;
     _benchmark = q._benchmark;
-    _fullEncoding = q._fullEncoding;
-  }
-
-  /**
-   * Disable attribute elision (local preference and administrative distance) and BGP record merging.
-   * This construction-time option does not open policies, free Config parameters, or add peers.
-   * Other optimizations and existing protocol, destination and community domains remain unchanged.
-   */
-  @JsonProperty(PROP_FULL_ENCODING)
-  public boolean getFullEncoding() {
-    return _fullEncoding;
-  }
-
-  @JsonProperty(PROP_FULL_ENCODING)
-  public void setFullEncoding(boolean fullEncoding) {
-    _fullEncoding = fullEncoding;
   }
 
   @Override

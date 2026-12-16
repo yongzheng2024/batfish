@@ -50,8 +50,6 @@ final class MinesweeperPropertyRunner {
     }
     question.setNegate(negateNode != null && negateNode.booleanValue());
 
-    question.setFullEncoding(Boolean.parseBoolean(System.getenv("SMT_FULL_ENCODING")));
-
     AnswerElement answer = Answerer.create(question, _batfish).answer(_batfish.getSnapshot());
     if (!(answer instanceof SmtReachabilityAnswerElement)) {
       throw new IllegalStateException(
