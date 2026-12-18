@@ -679,7 +679,7 @@ public final class ConfigurationObjectEncodingTest {
         java.util.Set<com.microsoft.z3.Expr> applications = new java.util.LinkedHashSet<>();
         findApplications(
             call.guard(ctx),
-            encoder.getObjectFunctions().getDeclarations().get(id),
+            encoder.getObjectFunctions().getActiveDeclarations().get(id),
             new java.util.HashSet<>(),
             applications);
         // The connection must borrow the actual expression, not normalize or specialize it.
@@ -827,10 +827,21 @@ public final class ConfigurationObjectEncodingTest {
         BatfishObjectMapper.mapper().readTree(output.resolve("interface.json").toFile()).get("objects");
     assertEquals(3, objects.size());
     ImmutableSet.Builder<String> modes = ImmutableSet.builder();
+    String encoding =
+        new String(Files.readAllBytes(output.resolve("network.smt2")), StandardCharsets.UTF_8);
+    org.junit.Assert.assertFalse(encoding.contains("(forall"));
+    assertTrue(encoding.contains("(define-fun Native_r0_route_map_IMPORT "));
+    assertTrue(encoding.contains("(define-fun Active_r0_route_map_IMPORT "));
+    assertTrue(encoding.contains("(define-fun Native_r0_prefix_list_MATCH "));
+    assertTrue(encoding.contains("(define-fun Active_r0_prefix_list_MATCH "));
+    assertTrue(encoding.contains("(define-fun Native_r0_community_list_MATCH "));
+    assertTrue(encoding.contains("(define-fun Active_r0_community_list_MATCH "));
     for (JsonNode object : objects) {
       assertTrue(object.get("repairable").booleanValue());
       String mode = object.get("enabled").textValue();
-      assertTrue(object.get("definition").textValue().contains("(not " + mode + ")"));
+      assertTrue(object.get("definition").textValue().contains("(ite " + mode));
+      assertTrue(object.get("nativeDefinition").textValue().contains("(define-fun Native_"));
+      assertTrue(object.get("activeDefinition").textValue().contains("(define-fun Active_"));
       modes.add(mode);
     }
     assertEquals(
@@ -878,12 +889,15 @@ public final class ConfigurationObjectEncodingTest {
     }
     String encoding =
         new String(Files.readAllBytes(output.resolve("network.smt2")), StandardCharsets.UTF_8);
+    org.junit.Assert.assertFalse(encoding.contains("(forall"));
+    assertTrue(encoding.contains("(define-fun Native_r0_route_map_IMPORT "));
+    assertTrue(encoding.contains("(define-fun Active_r0_route_map_IMPORT "));
     String metadata =
         new String(Files.readAllBytes(output.resolve("interface.json")), StandardCharsets.UTF_8);
     org.junit.Assert.assertTrue(metadata.contains("Function_r0_route_map_IMPORT"));
     org.junit.Assert.assertTrue(metadata.contains("preparedInput"));
     try (Context ctx = new Context()) {
-      Solver check = objectSolver(ctx);
+      Solver check = ctx.mkSolver();
       check.add(ctx.parseSMTLIB2String(encoding, null, null, null, null));
       check.add(ctx.mkNot(ctx.mkBoolConst("Enabled_r0_route_map_IMPORT")));
       assertEquals(Status.SATISFIABLE, check.check());
@@ -1046,7 +1060,7 @@ public final class ConfigurationObjectEncodingTest {
       com.microsoft.z3.FuncDecl function =
           encoder
               .getObjectFunctions()
-              .getDeclarations()
+              .getActiveDeclarations()
               .get(
                   new ConfigurationObjectFunctions.ObjectId(
                       "r0", ConfigurationObjectFunctions.Kind.COMMUNITY_LIST, "MATCH"));

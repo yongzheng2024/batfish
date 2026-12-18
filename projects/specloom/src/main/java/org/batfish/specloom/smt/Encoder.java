@@ -322,6 +322,22 @@ public class Encoder {
 
   private boolean _modularObjects;
   private final Set<Expr> _configurationConstants = new HashSet<>();
+  @Nullable private List<BoolExpr> _rawModularAssertions;
+  private int _postModularAssertionStart;
+
+  List<BoolExpr> getModularExportAssertions() {
+    List<BoolExpr> result = new ArrayList<>();
+    if (_rawModularAssertions != null) {
+      result.addAll(_rawModularAssertions);
+      BoolExpr[] current = _solver.getAssertions();
+      for (int i = _postModularAssertionStart; i < current.length; i++) {
+        result.add(current[i]);
+      }
+    } else {
+      java.util.Collections.addAll(result, _solver.getAssertions());
+    }
+    return result;
+  }
 
   private void enableObjectDefinitions() {
     if (_encodingStarted || !_question.getFullEncoding() || _previousEncoder != null) {
@@ -1321,14 +1337,11 @@ public class Encoder {
         for (BoolExpr mode : _objectFunctions.getModes().values()) {
           _allVariables.put(mode.toString(), mode);
         }
-        for (ConfigurationObjectFunctions.Definition definition :
-            _objectFunctions.getDefinitions().values()) {
-          _solver.add(definition.constraint);
-        }
         // A predicate may never match an empty community set under this repair capability.
         for (Entry<ConfigurationObjectFunctions.ObjectId, FuncDecl> entry :
             _objectFunctions.getDeclarations().entrySet()) {
-          if (entry.getKey().getKind() == ConfigurationObjectFunctions.Kind.COMMUNITY_LIST) {
+          if (entry.getKey().getKind() == ConfigurationObjectFunctions.Kind.COMMUNITY_LIST
+              && _objectFunctions.isRepairable(entry.getKey())) {
             FuncDecl function = entry.getValue();
             _solver.add(
                 _ctx.mkImplies(
@@ -1342,6 +1355,12 @@ public class Encoder {
                                         .getSize())))));
           }
         }
+        BoolExpr[] rawAssertions = _solver.getAssertions();
+        _rawModularAssertions = java.util.Arrays.asList(rawAssertions);
+        BoolExpr[] expandedAssertions = _objectFunctions.expandActive(rawAssertions);
+        _solver.reset();
+        _solver.add(expandedAssertions);
+        _postModularAssertionStart = _solver.getAssertions().length;
       }
     }
 

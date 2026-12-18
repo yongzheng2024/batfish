@@ -90,10 +90,12 @@ public final class ConfigurationObjectFunctionsTest {
       assertEquals(1, compilations.get());
       // The registry retains the first compiler expression; it must not simplify the body.
       assertTrue(objects.getDefinitions().get(id).body.isITE());
-      BoolExpr definition = objects.getDefinitions().get(id).constraint;
-      BoolExpr notYetConnected = objects.prefixList("r0", "MATCH", ctx.mkBV(0, 32), ctx.mkInt(16));
-      check(ctx, Status.UNSATISFIABLE, definition, ctx.mkNot(enabled), notYetConnected);
-      check(ctx, Status.SATISFIABLE, definition, enabled, notYetConnected);
+      BoolExpr notYetConnected =
+          (BoolExpr)
+              objects.expandActive(
+                  objects.prefixList("r0", "MATCH", ctx.mkBV(0, 32), ctx.mkInt(16)));
+      check(ctx, Status.UNSATISFIABLE, ctx.mkNot(enabled), notYetConnected);
+      check(ctx, Status.SATISFIABLE, enabled, notYetConnected);
       assertEquals(1, objects.getDeclarations().size());
     }
   }

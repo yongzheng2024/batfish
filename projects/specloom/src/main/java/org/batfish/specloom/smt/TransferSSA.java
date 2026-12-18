@@ -983,12 +983,14 @@ class TransferSSA {
         ConfigurationObjectFunctions.ObjectId id =
             new ConfigurationObjectFunctions.ObjectId(
                 _conf.getHostname(), ConfigurationObjectFunctions.Kind.ROUTE_MAP, name);
-        recordDefinition(
-            pCur,
-            _enc.mkImplies(
-                _enc.mkAnd(
-                    _enc.getEncoder().getObjectFunctions().mode(id), application.getAccepted()),
-                _enc.mkGe(application.getMetric(), pCur.getData().getMetric())));
+        BoolExpr enabled = _enc.getEncoder().getObjectFunctions().mode(id);
+        if (!enabled.equals(_enc.mkFalse())) {
+          recordDefinition(
+              pCur,
+              _enc.mkImplies(
+                  _enc.mkAnd(enabled, application.getAccepted()),
+                  _enc.mkGe(application.getMetric(), pCur.getData().getMetric())));
+        }
         TransferResult<BoolExpr, BoolExpr> result =
             initialResult()
                 .setReturnValue(application.getAccepted())

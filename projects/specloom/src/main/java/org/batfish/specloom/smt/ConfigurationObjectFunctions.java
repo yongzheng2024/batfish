@@ -77,8 +77,24 @@ final class ConfigurationObjectFunctions {
       return _name;
     }
 
+    String getObjectSuffix() {
+      return escape(_device, false) + "_" + _kind._symbol + "_" + escape(_name, true);
+    }
+
     String getFunctionName() {
-      return "Function_" + escape(_device, false) + "_" + _kind._symbol + "_" + escape(_name, true);
+      return "Function_" + getObjectSuffix();
+    }
+
+    String getNativeName() {
+      return "Native_" + getObjectSuffix();
+    }
+
+    String getActiveName() {
+      return "Active_" + getObjectSuffix();
+    }
+
+    String getEnabledName() {
+      return "Enabled_" + getObjectSuffix();
     }
 
     @Override
@@ -98,20 +114,24 @@ final class ConfigurationObjectFunctions {
 
   private final Context _ctx;
   private final Map<ObjectId, FuncDecl> _functions = new LinkedHashMap<>();
+  private final Map<ObjectId, FuncDecl> _activeFunctions = new LinkedHashMap<>();
+  private final Map<FuncDecl, ObjectId> _activeByDecl = new LinkedHashMap<>();
   private DatatypeSort _routeResult;
   private int _communityWidth;
   private final Map<ObjectId, BoolExpr> _enabled = new LinkedHashMap<>();
   private boolean _repairAll;
 
   static final class Definition {
+    final ObjectId id;
     final Expr[] parameters;
+    final Sort range;
     final Expr body;
-    final BoolExpr constraint;
 
-    Definition(Expr[] parameters, Expr body, BoolExpr constraint) {
+    Definition(ObjectId id, Expr[] parameters, Sort range, Expr body) {
+      this.id = id;
       this.parameters = parameters.clone();
+      this.range = range;
       this.body = body;
-      this.constraint = constraint;
     }
   }
 
@@ -120,6 +140,19 @@ final class ConfigurationObjectFunctions {
 
   Map<ObjectId, Definition> getDefinitions() {
     return ImmutableMap.copyOf(_definitions);
+  }
+
+  Map<ObjectId, FuncDecl> getActiveDeclarations() {
+    return ImmutableMap.copyOf(_activeFunctions);
+  }
+
+  @Nullable
+  ObjectId getObjectIdForActive(FuncDecl declaration) {
+    return _activeByDecl.get(declaration);
+  }
+
+  boolean isRepairable(ObjectId id) {
+    return _enabled.containsKey(id);
   }
 
   BoolExpr mode(ObjectId id) {
@@ -132,7 +165,11 @@ final class ConfigurationObjectFunctions {
     _repairAll = true;
   }
 
-  /** Compile a native body once. Parameters are bound in the definition, never route aliases. */
+  /**
+   * Compile a native body once as a quantifier-free parameterized template. Nested calls to child
+   * objects inside the compiled body target their {@code Active_*} dispatch macros, so parent and
+   * child repair modes compose without {@code forall}.
+   */
   void defineNative(
       ObjectId id,
       Sort[] domain,
@@ -149,7 +186,8 @@ final class ConfigurationObjectFunctions {
       for (int i = 0; i < domain.length; i++) {
         parameters[i] = _ctx.mkConst(names[i], domain[i]);
       }
-      FuncDecl function = declare(id, parameters, range);
+      declare(id, parameters, range);
+      declareActive(id, parameters, range);
       // Preserve the compiler's first encoding; simplification belongs to the solving view.
       Expr body = compiler.apply(parameters);
       checkArgument(
@@ -157,15 +195,208 @@ final class ConfigurationObjectFunctions {
       Set<Expr> allowed = new HashSet<>(configurationConstants);
       allowed.addAll(Arrays.asList(parameters));
       checkClosedBody(body, allowed, new HashSet<>());
-      BoolExpr equation = _ctx.mkEq(function.apply(parameters), body);
-      BoolExpr definition = _ctx.mkForall(parameters, equation, 1, null, null, null, null);
-      if (_repairAll || _enabled.containsKey(id)) {
-        definition = _ctx.mkImplies(_ctx.mkNot(request(id)), definition);
+      if (_repairAll) {
+        request(id);
       }
-      _definitions.put(id, new Definition(parameters, body, definition));
+      _definitions.put(id, new Definition(id, parameters, range, body));
     } finally {
       _compiling.remove(id);
     }
+  }
+
+  private FuncDecl declareActive(ObjectId id, Expr[] inputs, Sort result) {
+    Sort[] domain = Arrays.stream(inputs).map(Expr::getSort).toArray(Sort[]::new);
+    FuncDecl existing = _activeFunctions.get(id);
+    if (existing != null) {
+      checkArgument(
+          Arrays.equals(existing.getDomain(), domain) && existing.getRange().equals(result),
+          "Incompatible active schemas for %s",
+          id.getActiveName());
+      return existing;
+    }
+    FuncDecl active = _ctx.mkFuncDecl(id.getActiveName(), domain, result);
+    _activeFunctions.put(id, active);
+    _activeByDecl.put(active, id);
+    return active;
+  }
+
+  /** Expand all {@code Active_*} placeholders into quantifier-free Z3 ASTs. */
+  Expr expandActive(Expr expression) {
+    Map<ObjectId, Expr> expandedNativeBodies = new LinkedHashMap<>();
+    Map<Expr, Expr> memo = new LinkedHashMap<>();
+    return expandActiveRec(expression, expandedNativeBodies, memo);
+  }
+
+  /** Expand all {@code Active_*} placeholders across assertions with shared memoization. */
+  BoolExpr[] expandActive(BoolExpr[] assertions) {
+    Map<ObjectId, Expr> expandedNativeBodies = new LinkedHashMap<>();
+    Map<Expr, Expr> memo = new LinkedHashMap<>();
+    BoolExpr[] result = new BoolExpr[assertions.length];
+    for (int i = 0; i < assertions.length; i++) {
+      result[i] = (BoolExpr) expandActiveRec(assertions[i], expandedNativeBodies, memo);
+    }
+    return result;
+  }
+
+  private Expr getExpandedNativeBody(ObjectId id, Map<ObjectId, Expr> expandedNativeBodies) {
+    Expr cached = expandedNativeBodies.get(id);
+    if (cached != null) {
+      return cached;
+    }
+    Definition definition =
+        requireNonNull(_definitions.get(id), "Missing native definition: " + id);
+    Expr expanded = expandActiveRec(definition.body, expandedNativeBodies, new LinkedHashMap<>());
+    expandedNativeBodies.put(id, expanded);
+    return expanded;
+  }
+
+  private Expr expandActiveRec(
+      Expr expression, Map<ObjectId, Expr> expandedNativeBodies, Map<Expr, Expr> memo) {
+    Expr cached = memo.get(expression);
+    if (cached != null) {
+      return cached;
+    }
+    Expr result = expression;
+    if (expression.isApp()) {
+      Expr[] args = expression.getArgs();
+      Expr[] rewritten = new Expr[args.length];
+      boolean changed = false;
+      for (int i = 0; i < args.length; i++) {
+        rewritten[i] = expandActiveRec(args[i], expandedNativeBodies, memo);
+        if (rewritten[i] != args[i]) {
+          changed = true;
+        }
+      }
+      ObjectId activeId = _activeByDecl.get(expression.getFuncDecl());
+      if (activeId != null) {
+        Definition definition = _definitions.get(activeId);
+        Expr expandedBody = getExpandedNativeBody(activeId, expandedNativeBodies);
+        Expr nativeInstance = expandedBody.substitute(definition.parameters, rewritten);
+        BoolExpr enabled = _enabled.get(activeId);
+        if (enabled != null) {
+          Expr openCall = _functions.get(activeId).apply(rewritten);
+          result = _ctx.mkITE(enabled, openCall, nativeInstance);
+        } else {
+          result = nativeInstance;
+        }
+      } else if (changed) {
+        result = expression.update(rewritten);
+      }
+    }
+    memo.put(expression, result);
+    return result;
+  }
+
+  /** Return defined object IDs in dependency-first topological order (children before parents). */
+  List<ObjectId> getTopologicalDefinitionIds() {
+    List<ObjectId> order = new ArrayList<>();
+    Set<ObjectId> visited = new HashSet<>();
+    for (ObjectId id : _definitions.keySet()) {
+      visitDefinitionDependencies(id, visited, order);
+    }
+    return order;
+  }
+
+  private void visitDefinitionDependencies(
+      ObjectId id, Set<ObjectId> visited, List<ObjectId> order) {
+    if (!visited.add(id)) {
+      return;
+    }
+    Definition definition = _definitions.get(id);
+    if (definition != null) {
+      Set<ObjectId> deps = new java.util.LinkedHashSet<>();
+      collectActiveDependencies(definition.body, new HashSet<>(), deps);
+      for (ObjectId dep : deps) {
+        visitDefinitionDependencies(dep, visited, order);
+      }
+      order.add(id);
+    }
+  }
+
+  private void collectActiveDependencies(Expr expression, Set<Expr> seen, Set<ObjectId> deps) {
+    if (!seen.add(expression)) {
+      return;
+    }
+    if (expression.isApp()) {
+      ObjectId target = _activeByDecl.get(expression.getFuncDecl());
+      if (target != null) {
+        deps.add(target);
+      }
+      for (Expr child : expression.getArgs()) {
+        collectActiveDependencies(child, seen, deps);
+      }
+    }
+  }
+
+  String formatNativeDefineFun(ObjectId id) {
+    Definition def = requireNonNull(_definitions.get(id), "Missing native definition: " + id);
+    StringBuilder sb = new StringBuilder();
+    sb.append("(define-fun ")
+        .append(id.getNativeName())
+        .append(" (")
+        .append(formatParameterDecls(def.parameters))
+        .append(") ")
+        .append(def.range.toString())
+        .append("\n  ")
+        .append(def.body.toString())
+        .append(")");
+    return sb.toString();
+  }
+
+  String formatActiveDefineFun(ObjectId id) {
+    Definition def = requireNonNull(_definitions.get(id), "Missing native definition: " + id);
+    String paramCalls = formatParameterNames(def.parameters);
+    String nativeCall = "(" + id.getNativeName() + " " + paramCalls + ")";
+    StringBuilder sb = new StringBuilder();
+    sb.append("(define-fun ")
+        .append(id.getActiveName())
+        .append(" (")
+        .append(formatParameterDecls(def.parameters))
+        .append(") ")
+        .append(def.range.toString())
+        .append("\n  ");
+    BoolExpr enabled = _enabled.get(id);
+    if (enabled != null) {
+      sb.append("(ite ")
+          .append(enabled.toString())
+          .append("\n       (")
+          .append(id.getFunctionName())
+          .append(" ")
+          .append(paramCalls)
+          .append(")\n       ")
+          .append(nativeCall)
+          .append(")");
+    } else {
+      sb.append(nativeCall);
+    }
+    sb.append(")");
+    return sb.toString();
+  }
+
+  private static String formatParameterDecls(Expr[] parameters) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < parameters.length; i++) {
+      if (i > 0) {
+        sb.append(" ");
+      }
+      sb.append("(")
+          .append(parameters[i].toString())
+          .append(" ")
+          .append(parameters[i].getSort().toString())
+          .append(")");
+    }
+    return sb.toString();
+  }
+
+  private static String formatParameterNames(Expr[] parameters) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < parameters.length; i++) {
+      if (i > 0) {
+        sb.append(" ");
+      }
+      sb.append(parameters[i].toString());
+    }
+    return sb.toString();
   }
 
   private void checkClosedBody(Expr expression, Set<Expr> allowed, Set<Expr> seen) {
@@ -201,10 +432,7 @@ final class ConfigurationObjectFunctions {
 
   BoolExpr request(ObjectId id) {
     checkArgument(!_definitions.containsKey(id), "Select repair modes before defining objects");
-    return _enabled.computeIfAbsent(
-        id,
-        key ->
-            _ctx.mkBoolConst("Enabled_" + key.getFunctionName().substring("Function_".length())));
+    return _enabled.computeIfAbsent(id, key -> _ctx.mkBoolConst(key.getEnabledName()));
   }
 
   @Nullable
@@ -281,11 +509,18 @@ final class ConfigurationObjectFunctions {
     return new Expr[] {destination, length};
   }
 
+  private FuncDecl callableDecl(ObjectId id, Expr[] inputs, Sort result) {
+    declare(id, inputs, result);
+    if (_definitions.containsKey(id)) {
+      return declareActive(id, inputs, result);
+    }
+    return _functions.get(id);
+  }
+
   BoolExpr prefixList(String device, String name, BitVecExpr destination, ArithExpr length) {
     Expr[] inputs = prefixInputs(destination, length);
-    return (BoolExpr)
-        declare(new ObjectId(device, Kind.PREFIX_LIST, name), inputs, _ctx.getBoolSort())
-            .apply(inputs);
+    ObjectId id = new ObjectId(device, Kind.PREFIX_LIST, name);
+    return (BoolExpr) callableDecl(id, inputs, _ctx.getBoolSort()).apply(inputs);
   }
 
   BoolExpr communityList(String device, String name, @Nullable BitVecExpr communities) {
@@ -293,9 +528,8 @@ final class ConfigurationObjectFunctions {
         communities != null,
         "A community-list interface requires the native community dictionary/BitVec");
     Expr[] inputs = {communities};
-    return (BoolExpr)
-        declare(new ObjectId(device, Kind.COMMUNITY_LIST, name), inputs, _ctx.getBoolSort())
-            .apply(inputs);
+    ObjectId id = new ObjectId(device, Kind.COMMUNITY_LIST, name);
+    return (BoolExpr) callableDecl(id, inputs, _ctx.getBoolSort()).apply(inputs);
   }
 
   private static Expr integer(@Nullable ArithExpr value, String field) {
@@ -348,11 +582,12 @@ final class ConfigurationObjectFunctions {
         Arrays.asList(
             prefixInputs(preparedInput.getDestinationIp(), preparedInput.getPrefixLength())));
     inputs.addAll(Arrays.asList(fields));
+    Expr[] args = inputs.toArray(new Expr[0]);
     int width = preparedInput.getCommunities().getSortSize();
     DatatypeSort result = resultSort(width);
-    FuncDecl function =
-        declare(new ObjectId(device, Kind.ROUTE_MAP, name), inputs.toArray(new Expr[0]), result);
-    return new RouteMapApplication(function.apply(inputs.toArray(new Expr[0])), result, width);
+    ObjectId id = new ObjectId(device, Kind.ROUTE_MAP, name);
+    FuncDecl function = callableDecl(id, args, result);
+    return new RouteMapApplication(function.apply(args), result, width);
   }
 
   /** A result expression, not an additional route record or globally declared SMT variable. */

@@ -141,11 +141,9 @@ public final class ProgrammableRepair {
       double constructionSeconds = (System.nanoTime() - constructionStarted) / 1e9;
       Map<String, Object> metadata = manifest(encoder, graph);
       metadata.put("encodingConstructionSeconds", constructionSeconds);
-      Solver exporter = encoder.getCtx().mkSolver();
-      exporter.add(encoder.getSolver().getAssertions());
       Files.write(
           directory.resolve("network.smt2"),
-          (exporter + "\n(check-sat)\n").getBytes(StandardCharsets.UTF_8));
+          exportSmt2(encoder).getBytes(StandardCharsets.UTF_8));
       Files.write(
           directory.resolve("interface.json"),
           BatfishObjectMapper.writePrettyStringRuntimeError(metadata)
@@ -212,14 +210,125 @@ public final class ProgrammableRepair {
     return result;
   }
 
+  /**
+   * Render {@code network.smt2} with quantifier-free {@code Native_*} / {@code Active_*}
+   * {@code define-fun} macros when modular objects are active.
+   */
+  private static String exportSmt2(Encoder encoder) {
+    if (!encoder.hasObjectDefinitions()) {
+      Solver exporter = encoder.getCtx().mkSolver();
+      exporter.add(encoder.getSolver().getAssertions());
+      return exporter + "\n(check-sat)\n";
+    }
+    ConfigurationObjectFunctions registry = encoder.getObjectFunctions();
+    // 1. Declarations come from the expanded solver assertions so every Config_*, Enabled_*,
+    //    Function_*, and Result_route declaration is emitted with zero Active_* declare-funs.
+    Solver declSolver = encoder.getCtx().mkSolver();
+    declSolver.add(encoder.getSolver().getAssertions());
+    List<String> declForms = new ArrayList<>();
+    for (String form : splitTopLevelForms(declSolver.toString())) {
+      if (!form.startsWith("(assert")) {
+        declForms.add(form);
+      }
+    }
+    // 2. Assertions come from the pre-expansion modular assertions (calling Active_* macros)
+    //    plus any post-encoding assertions (e.g. benchmark reachability definitions).
+    Solver assertSolver = encoder.getCtx().mkSolver();
+    List<BoolExpr> modularAssertions = encoder.getModularExportAssertions();
+    assertSolver.add(modularAssertions.toArray(new BoolExpr[0]));
+    List<String> assertForms = new ArrayList<>();
+    for (String form : splitTopLevelForms(assertSolver.toString())) {
+      if (form.startsWith("(assert")) {
+        assertForms.add(form);
+      }
+    }
+    StringBuilder out = new StringBuilder();
+    for (String decl : declForms) {
+      out.append(decl).append('\n');
+    }
+    List<ConfigurationObjectFunctions.ObjectId> topo = registry.getTopologicalDefinitionIds();
+    if (!topo.isEmpty()) {
+      out.append('\n');
+      for (ConfigurationObjectFunctions.ObjectId id : topo) {
+        out.append(registry.formatNativeDefineFun(id)).append('\n');
+        out.append(registry.formatActiveDefineFun(id)).append('\n');
+      }
+      out.append('\n');
+    }
+    for (String assertion : assertForms) {
+      out.append(assertion).append('\n');
+    }
+    out.append("(check-sat)\n");
+    return out.toString();
+  }
+
+  private static List<String> splitTopLevelForms(String smt) {
+    List<String> forms = new ArrayList<>();
+    int i = 0;
+    int n = smt.length();
+    while (i < n) {
+      while (i < n && Character.isWhitespace(smt.charAt(i))) {
+        i++;
+      }
+      if (i >= n) {
+        break;
+      }
+      if (smt.charAt(i) == ';') {
+        while (i < n && smt.charAt(i) != '\n') {
+          i++;
+        }
+        continue;
+      }
+      int start = i;
+      int depth = 0;
+      boolean inQuoted = false;
+      boolean inString = false;
+      while (i < n) {
+        char ch = smt.charAt(i);
+        if (inString) {
+          if (ch == '"' && (i + 1 >= n || smt.charAt(i + 1) != '"')) {
+            inString = false;
+          } else if (ch == '"') {
+            i++;
+          }
+        } else if (inQuoted) {
+          if (ch == '|') {
+            inQuoted = false;
+          }
+        } else if (ch == '"') {
+          inString = true;
+        } else if (ch == '|') {
+          inQuoted = true;
+        } else if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) {
+            i++;
+            break;
+          }
+        }
+        i++;
+      }
+      forms.add(smt.substring(start, i));
+    }
+    return forms;
+  }
+
   private static void applications(
-      Expr expression, Set<FuncDecl> functions, Set<Expr> seen, Map<String, Object> applications) {
+      Expr expression,
+      Map<FuncDecl, ConfigurationObjectFunctions.ObjectId> callableDecls,
+      Set<Expr> seen,
+      Map<String, Object> applications) {
     if (!seen.add(expression)) {
       return;
     }
-    if (functions.contains(expression.getFuncDecl())) {
+    ConfigurationObjectFunctions.ObjectId target =
+        expression.isApp() ? callableDecls.get(expression.getFuncDecl()) : null;
+    if (target != null) {
       Map<String, Object> item = new LinkedHashMap<>();
-      item.put("function", expression.getFuncDecl().getName().toString());
+      item.put("function", target.getFunctionName());
+      item.put("activeFunction", target.getActiveName());
       List<String> arguments = new ArrayList<>();
       for (Expr argument : expression.getArgs()) {
         arguments.add(argument.toString());
@@ -229,7 +338,7 @@ public final class ProgrammableRepair {
       applications.put(expression.toString(), item);
     }
     for (Expr child : expression.getArgs()) {
-      applications(child, functions, seen, applications);
+      applications(child, callableDecls, seen, applications);
     }
   }
 
@@ -249,11 +358,17 @@ public final class ProgrammableRepair {
       object.put("kind", id.getKind().toString().toLowerCase(java.util.Locale.ROOT));
       object.put("name", id.getName());
       object.put("function", function.getName().toString());
+      object.put("nativeFunction", id.getNativeName());
+      object.put("activeFunction", id.getActiveName());
       object.put("enabled", registry.mode(id).toString());
       object.put("repairable", registry.getEnabled(id) != null);
       ConfigurationObjectFunctions.Definition definition = registry.getDefinitions().get(id);
       if (definition != null) {
-        object.put("definition", definition.constraint.toString());
+        String nativeDef = registry.formatNativeDefineFun(id);
+        String activeDef = registry.formatActiveDefineFun(id);
+        object.put("nativeDefinition", nativeDef);
+        object.put("activeDefinition", activeDef);
+        object.put("definition", activeDef);
       }
       List<String> domain = new ArrayList<>();
       for (com.microsoft.z3.Sort sort : function.getDomain()) {
@@ -304,7 +419,13 @@ public final class ProgrammableRepair {
             ? "One OTHER .* bit: empty set versus existence of any community; no literal identity"
             : "Configuration-derived EXACT/OTHER community dictionary");
     List<Object> connections = new ArrayList<>();
-    Set<FuncDecl> functions = new LinkedHashSet<>(registry.getDeclarations().values());
+    Map<FuncDecl, ConfigurationObjectFunctions.ObjectId> callableDecls = new LinkedHashMap<>();
+    registry
+        .getDeclarations()
+        .forEach((id, decl) -> callableDecls.put(decl, id));
+    registry
+        .getActiveDeclarations()
+        .forEach((id, decl) -> callableDecls.put(decl, id));
     for (Map.Entry<String, EncoderSlice> slice : encoder.getSlices().entrySet()) {
       for (ModuleInvocation call : slice.getValue().getModuleInvocations()) {
         Map<String, Object> connection = new LinkedHashMap<>();
@@ -321,9 +442,9 @@ public final class ProgrammableRepair {
         connection.put("output", route(call.getOutput()));
         Map<String, Object> calls = new LinkedHashMap<>();
         Set<Expr> seen = new LinkedHashSet<>();
-        applications(call.getEncoding().getRelation(), functions, seen, calls);
+        applications(call.getEncoding().getRelation(), callableDecls, seen, calls);
         for (TransferEncoding.Definition definition : call.getEncoding().getDefinitions()) {
-          applications(definition.getConstraint(), functions, seen, calls);
+          applications(definition.getConstraint(), callableDecls, seen, calls);
         }
         connection.put("applications", new ArrayList<>(calls.values()));
         connections.add(connection);
