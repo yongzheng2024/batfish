@@ -1,0 +1,8 @@
+node1,interface1,ip1,node2,interface2,ip2
+r1,GigabitEthernet0/0,192.18.1.1,r2,GigabitEthernet0/0,192.18.1.2
+r1,GigabitEthernet1/0,192.18.1.5,r3,GigabitEthernet0/0,192.18.1.6
+r2,GigabitEthernet1/0,192.18.2.1,r3,GigabitEthernet1/0,192.18.2.2
+customer1,GigabitEthernet0/0,192.18.3.2,r3,GigabitEthernet2/0,192.18.3.1
+customer2,GigabitEthernet0/0,192.18.3.6,r3,GigabitEthernet3/0,192.18.3.5
+isp1,GigabitEthernet0/0,192.18.4.1,r1,GigabitEthernet2/0,192.18.4.2
+isp2,GigabitEthernet0/0,192.18.5.1,r2,GigabitEthernet2/0,192.18.5.2

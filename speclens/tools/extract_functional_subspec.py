@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Extract a functional subspec from a Java network export and an explicit query.
 
-The query contains Boolean `environment` and `guarantee` SMT expressions,
-`environment_variables` (an independent external context boundary), and `modes`
-for every metadata function. Optional `candidates` maps function names to SMT
+The query contains Boolean `environment` and `guarantee` SMT expressions and
+`environment_variables` (an independent external context boundary). By default
+all repairable objects are open. Optional `modes` must assign a Boolean to each
+repairable function. Optional `candidates` maps function names to SMT
 bodies using argument0, argument1, ...; no network state may be captured.
 """
 import argparse
@@ -21,7 +22,7 @@ from speclens.utils.functional_subspec import (
 )
 
 
-from speclens.utils.native_objects import NativeObjects
+from speclens.utils.native_objects import NativeObjects, is_macro_schema
 
 
 class Problem:
@@ -35,7 +36,12 @@ class Problem:
                         if z3.is_app(n) and n.num_args()
                         and n.decl().kind() == z3.Z3_OP_UNINTERPRETED}
         self.objects = {o['function']: o for o in metadata['objects']}
-        if set(declarations) != set(self.objects):
+        macro_mode = is_macro_schema(self.objects)
+        if macro_mode:
+            repairable_names = {name for name, o in self.objects.items() if o.get('repairable', False)}
+            if not (set(declarations) <= set(self.objects) and repairable_names <= set(declarations)):
+                raise ValueError('Network functions and semantic metadata disagree')
+        elif set(declarations) != set(self.objects):
             raise ValueError('Network functions and semantic metadata disagree')
         self.functions = declarations
         for name, function in declarations.items():
@@ -53,12 +59,15 @@ class Problem:
         return {name: enabled for name, obj in self.objects.items()
                 if self.native_objects is None or obj.get('repairable', False)}
 
+    def query_modes(self, query):
+        return query['modes'] if 'modes' in query else self.repair_modes(True)
+
     def normalize(self, formula, query):
-        return (self.native_objects.normalize(formula, query['modes'])
+        return (self.native_objects.normalize(formula, self.query_modes(query))
                 if self.native_objects is not None else formula)
 
     def modes(self, query):
-        modes = query['modes']
+        modes = self.query_modes(query)
         if self.native_objects is not None:
             return self.native_objects.network_for(modes)
         if set(modes) != set(self.objects) or any(type(v) is not bool for v in modes.values()):
@@ -124,13 +133,28 @@ def save_smt(path, formula):
     path.write_text(text)
 
 
-def run(network_path, interface_path, query_path, output, timeout_ms=30000):
+def save_raw_diagnostic(path, formula):
+    """Write diagnostic quantified raw_projected.smt2 without invoking general QE on roundtrip."""
+    solver = z3.Solver(); solver.add(formula)
+    text = solver.sexpr() + "\n(check-sat)\n"
+    reread = z3.And(*z3.parse_smt2_string(text))
+    if alpha_equal(formula, reread) or alpha_equal(z3.simplify(formula), z3.simplify(reread)):
+        status = 'alpha_equal'
+    else:
+        status = 'unchecked'
+    path.write_text(text)
+    return status
+
+
+def run(network_path, interface_path, query_path, output, timeout_ms=30000, *, emit_raw=True):
     if output.exists():
         raise ValueError('Choose a new output directory')
     started = time.monotonic()
     metadata = json.loads(interface_path.read_text())
     query = json.loads(query_path.read_text())
     problem = Problem(network_path.read_text(), metadata)
+    # Save the effective choices so a replay is independent of the default.
+    query['modes'] = problem.query_modes(query)
     base = problem.modes(query)
     environment = problem.expression(query['environment'])
     guarantee = problem.normalize(problem.expression(query['guarantee']), query)
@@ -150,8 +174,12 @@ def run(network_path, interface_path, query_path, output, timeout_ms=30000):
         'z3_version': z3.get_version_string(),
         'source_sha256': {str(p): sha256(p.read_bytes()).hexdigest() for p in (network_path, interface_path, query_path)},
         'functions': metadata['objects'],
-        'native_definition_elimination': ('total acyclic interpretation witnesses verified'
-                                          if problem.native_objects is not None else 'not applicable'),
+        'native_definition_elimination': (
+            'quantifier-free Active_*/Native_* macro folding verified'
+            if problem.native_objects is not None and problem.native_objects.is_macro
+            else ('total acyclic interpretation witnesses verified'
+                  if problem.native_objects is not None else 'not applicable')
+        ),
         'applications': len(contract.adapter.applications),
         'hidden_scalars': len(contract.hidden),
         'extraction_seconds': extraction_seconds,
@@ -169,8 +197,11 @@ def run(network_path, interface_path, query_path, output, timeout_ms=30000):
     report['elapsed_seconds'] = time.monotonic() - started
     output.mkdir(parents=True)
     save_smt(output / 'functional_subspec.smt2', contract.functional)
-    save_smt(output / 'raw_projected.smt2', contract.raw)
     save_smt(output / 'compact_coordinates.smt2', contract.compact)
+    if emit_raw:
+        report['raw_projected_roundtrip_equivalence'] = save_raw_diagnostic(
+            output / 'raw_projected.smt2', contract.raw
+        )
     (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     (output / 'query.json').write_text(json.dumps(query, indent=2) + '\n')
     return report

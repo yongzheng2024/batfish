@@ -9,18 +9,43 @@ import z3
 from speclens.utils.functional_subspec import walk, scalars, Inconclusive
 
 
+def is_macro_schema(objects):
+    """Return True if metadata uses quantifier-free Native_*/Active_* define-fun macros."""
+    return bool(objects) and any(
+        'activeDefinition' in obj
+        or obj.get('definition', '').lstrip().startswith('(define-fun ')
+        for obj in objects.values()
+    )
+
+
 class NativeObjects:
     def __init__(self, base, objects, functions, expression, configuration_constants=()):
         self.base = base
         self.objects = objects
         self.functions = functions
+        self.is_macro = is_macro_schema(objects)
         self.flags = {name: expression(obj['enabled']) for name, obj in objects.items()
                       if obj.get('repairable', False)}
-        allowed = {expression(text) for text in configuration_constants}
         for flag in self.flags.values():
             if not (z3.is_const(flag) and z3.is_bool(flag)
                     and flag.decl().kind() == z3.Z3_OP_UNINTERPRETED):
                 raise ValueError('Object mode must be a Boolean variable')
+        if self.is_macro:
+            if any(z3.is_quantifier(n) for n in walk(base)):
+                raise ValueError('Macro-mode network encoding must be quantifier-free')
+            for name, obj in objects.items():
+                if not obj.get('repairable', False) and obj.get('enabled') != 'false':
+                    raise ValueError('A non-repairable object must be closed: ' + name)
+                defn = obj.get('activeDefinition', obj.get('definition', ''))
+                if not defn.lstrip().startswith('(define-fun '):
+                    raise ValueError('Expected define-fun macro definition for: ' + name)
+            self.definitions = {}
+            self.bodies = {}
+            self.dependencies = {}
+            self.network = base
+            self._cache = {}
+            return
+        allowed = {expression(text) for text in configuration_constants}
         assertions, pending = [], [base]
         while pending:
             term = pending.pop()
@@ -97,6 +122,9 @@ class NativeObjects:
         if key in self._cache:
             return self._cache[key]
         bindings = [(flag, z3.BoolVal(modes[name])) for name, flag in self.flags.items()]
+        if self.is_macro:
+            self._cache[key] = (bindings, [])
+            return bindings, []
         closed = {f for name, f in self.functions.items() if not modes.get(name, False)}
         resolved = {}
 
@@ -127,6 +155,15 @@ class NativeObjects:
         result = z3.simplify(result)
         if any(z3.is_quantifier(node) for node in walk(result)):
             raise ValueError('Unsupported quantifier remains after native definition elimination')
+        if self.is_macro:
+            closed = {f for name, f in self.functions.items() if not modes.get(name, False)}
+            leaked = {
+                str(node.decl().name())
+                for node in walk(result)
+                if z3.is_app(node) and node.num_args() and node.decl() in closed
+            }
+            if leaked:
+                raise ValueError('Closed object functions remained after macro folding: ' + ', '.join(sorted(leaked)))
         return result
 
     def network_for(self, modes):

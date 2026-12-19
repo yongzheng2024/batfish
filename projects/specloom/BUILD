@@ -36,6 +36,7 @@ java_library(
         exclude = [
             "src/test/java/**/*Test.java",
             "src/test/java/org/batfish/specloom/smt/RepairCaseEncoder.java",
+            "src/test/java/org/batfish/specloom/cli/*.java",
         ],
     ),
     deps = [
@@ -115,6 +116,85 @@ java_binary(
         "//projects/batfish",
         "//projects/batfish:batfish_testlib",
         "//projects/batfish-common-protocol:common",
+        "@maven//:com_fasterxml_jackson_core_jackson_databind",
+        "@maven//:com_google_guava_guava",
+        "@maven//:junit_junit",
+    ],
+)
+
+java_binary(
+    name = "cornetto_example_generator",
+    testonly = True,
+    srcs = ["src/test/java/org/batfish/specloom/cli/CornettoExampleGenerator.java"],
+    main_class = "org.batfish.specloom.cli.CornettoExampleGenerator",
+    runtime_deps = [
+        "@maven//:org_apache_logging_log4j_log4j_core",
+        "@maven//:org_apache_logging_log4j_log4j_slf4j_impl",
+    ],
+    deps = [
+        "//projects/batfish-common-protocol:common",
+        "//projects/starloom",
+        "@maven//:com_fasterxml_jackson_core_jackson_databind",
+    ],
+)
+
+java_binary(
+    name = "speclens_smt_encoder",
+    testonly = True,
+    srcs = ["src/test/java/org/batfish/specloom/cli/SpecLensBenchmarkEncoder.java"],
+    main_class = "org.batfish.specloom.cli.SpecLensBenchmarkEncoder",
+    runtime_deps = [
+        "@maven//:org_apache_logging_log4j_log4j_core",
+        "@maven//:org_apache_logging_log4j_log4j_slf4j_impl",
+    ],
+    deps = [
+        "//projects/batfish",
+        "//projects/batfish:batfish_testlib",
+        "//projects/batfish-common-protocol:common",
+        "//projects/minesweeper",
+        "//projects/question",
+        "//projects/starloom",
+        "@maven//:com_fasterxml_jackson_core_jackson_databind",
+        "@maven//:junit_junit",
+    ],
+)
+
+java_binary(
+    name = "specloom_smt_encoder",
+    testonly = True,
+    srcs = ["src/test/java/org/batfish/specloom/cli/SpecLoomBenchmarkEncoder.java"],
+    main_class = "org.batfish.specloom.cli.SpecLoomBenchmarkEncoder",
+    runtime_deps = [
+        "@maven//:org_apache_logging_log4j_log4j_core",
+        "@maven//:org_apache_logging_log4j_log4j_slf4j_impl",
+    ],
+    deps = [
+        ":specloom",
+        "//projects/batfish",
+        "//projects/batfish:batfish_testlib",
+        "//projects/batfish-common-protocol:common",
+        "//projects/starloom",
+        "@maven//:com_fasterxml_jackson_core_jackson_databind",
+        "@maven//:com_google_guava_guava",
+        "@maven//:junit_junit",
+    ],
+)
+
+java_binary(
+    name = "starloom_handoff_exporter",
+    testonly = True,
+    srcs = ["src/test/java/org/batfish/specloom/cli/StarLoomHandoffExporter.java"],
+    main_class = "org.batfish.specloom.cli.StarLoomHandoffExporter",
+    runtime_deps = [
+        "@maven//:org_apache_logging_log4j_log4j_core",
+        "@maven//:org_apache_logging_log4j_log4j_slf4j_impl",
+    ],
+    deps = [
+        ":specloom",
+        "//projects/batfish",
+        "//projects/batfish:batfish_testlib",
+        "//projects/batfish-common-protocol:common",
+        "//projects/starloom",
         "@maven//:com_fasterxml_jackson_core_jackson_databind",
         "@maven//:com_google_guava_guava",
         "@maven//:junit_junit",

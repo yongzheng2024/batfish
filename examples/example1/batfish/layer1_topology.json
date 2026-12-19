@@ -1,0 +1,129 @@
+{
+  "edges" : [ {
+    "node1" : {
+      "hostname" : "r1",
+      "interfaceName" : "GigabitEthernet0/0"
+    },
+    "node2" : {
+      "hostname" : "r2",
+      "interfaceName" : "GigabitEthernet0/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "r2",
+      "interfaceName" : "GigabitEthernet0/0"
+    },
+    "node2" : {
+      "hostname" : "r1",
+      "interfaceName" : "GigabitEthernet0/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "r1",
+      "interfaceName" : "GigabitEthernet1/0"
+    },
+    "node2" : {
+      "hostname" : "r3",
+      "interfaceName" : "GigabitEthernet0/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "r3",
+      "interfaceName" : "GigabitEthernet0/0"
+    },
+    "node2" : {
+      "hostname" : "r1",
+      "interfaceName" : "GigabitEthernet1/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "r2",
+      "interfaceName" : "GigabitEthernet1/0"
+    },
+    "node2" : {
+      "hostname" : "r3",
+      "interfaceName" : "GigabitEthernet1/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "r3",
+      "interfaceName" : "GigabitEthernet1/0"
+    },
+    "node2" : {
+      "hostname" : "r2",
+      "interfaceName" : "GigabitEthernet1/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "customer1",
+      "interfaceName" : "GigabitEthernet0/0"
+    },
+    "node2" : {
+      "hostname" : "r3",
+      "interfaceName" : "GigabitEthernet2/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "r3",
+      "interfaceName" : "GigabitEthernet2/0"
+    },
+    "node2" : {
+      "hostname" : "customer1",
+      "interfaceName" : "GigabitEthernet0/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "customer2",
+      "interfaceName" : "GigabitEthernet0/0"
+    },
+    "node2" : {
+      "hostname" : "r3",
+      "interfaceName" : "GigabitEthernet3/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "r3",
+      "interfaceName" : "GigabitEthernet3/0"
+    },
+    "node2" : {
+      "hostname" : "customer2",
+      "interfaceName" : "GigabitEthernet0/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "isp1",
+      "interfaceName" : "GigabitEthernet0/0"
+    },
+    "node2" : {
+      "hostname" : "r1",
+      "interfaceName" : "GigabitEthernet2/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "r1",
+      "interfaceName" : "GigabitEthernet2/0"
+    },
+    "node2" : {
+      "hostname" : "isp1",
+      "interfaceName" : "GigabitEthernet0/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "isp2",
+      "interfaceName" : "GigabitEthernet0/0"
+    },
+    "node2" : {
+      "hostname" : "r2",
+      "interfaceName" : "GigabitEthernet2/0"
+    }
+  }, {
+    "node1" : {
+      "hostname" : "r2",
+      "interfaceName" : "GigabitEthernet2/0"
+    },
+    "node2" : {
+      "hostname" : "isp2",
+      "interfaceName" : "GigabitEthernet0/0"
+    }
+  } ]
+}

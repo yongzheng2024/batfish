@@ -5,6 +5,29 @@ from speclens.utils.functional_subspec import extract
 
 
 class NativeObjectsTest(unittest.TestCase):
+    def test_query_defaults_open_all_and_replays_explicit_modes(self):
+        from speclens.tools.extract_functional_subspec import Problem
+
+        declarations = ['(declare-const output Bool)']
+        objects = []
+        for name, body in [('Child', 'false'), ('Parent', '(Child x)')]:
+            flag = 'Enabled_' + name
+            definition = f'(=> (not {flag}) (forall ((x Int)) (= ({name} x) {body})))'
+            declarations.extend([f'(declare-const {flag} Bool)', f'(declare-fun {name} (Int) Bool)',
+                                 f'(assert {definition})'])
+            objects.append({'function': name, 'domain': ['Int'], 'range': 'Bool',
+                            'repairable': True, 'enabled': flag, 'definition': definition})
+        declarations.append('(assert (= output (Parent 1)))')
+        problem = Problem('\n'.join(declarations), {'schemaVersion': 2, 'objects': objects})
+        output = z3.Bool('output')
+        self.assertEqual(problem.query_modes({}), {'Child': True, 'Parent': True})
+        self.equivalent(problem.modes({}), output == problem.functions['Parent'](1))
+        child_only = {'modes': {'Parent': False, 'Child': True}}
+        self.equivalent(problem.modes(child_only), output == problem.functions['Child'](1))
+        self.equivalent(problem.modes({'modes': problem.repair_modes(False)}), z3.Not(output))
+        with self.assertRaisesRegex(ValueError, 'every repairable object'):
+            problem.modes({'modes': {'Parent': False}})
+
     def test_review_fragment_preserves_configuration_bindings(self):
         from speclens.tools.export_object_review import select_assertions
         x = z3.Int('input')
