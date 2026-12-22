@@ -738,12 +738,8 @@ public final class BidirectionalContractRefiner {
             trace.excludedCommsByEdge,
             trace.exactCommunityGuardEdges);
 
-        SymbolicRouteState chosenRoute = peerCands.get(peer);
-        if (chosenRoute != null && chosenRoute.isBgpProtocol()) {
-          emitPeerComparisonAssumptions(
-              builders, mc, vrf, dev, p, peer, chosenRoute, peerInstalled, nhs, peerCands, fwd,
-              trace);
-        }
+        emitPeerComparisonAssumptions(
+            builders, mc, p, peer, peerInstalled, nhs, peerCands, fwd, trace);
 
         if (!peerOnlyGenerated) {
           String pKey = peer + "|" + vrf + "|" + p;
@@ -758,16 +754,19 @@ public final class BidirectionalContractRefiner {
   private static void emitPeerComparisonAssumptions(
       Map<String, MutableContract> builders,
       MutableContract mc,
-      String vrf,
-      String dev,
       Prefix p,
       String peer,
-      SymbolicRouteState chosenRoute,
       @Nullable SymbolicRouteState peerInstalled,
       SortedSet<String> nhs,
       Map<String, SymbolicRouteState> peerCands,
       Map<String, SortedSet<String>> fwd,
       SymbolicSimulationTrace trace) {
+    SymbolicRouteState chosenRoute = peerCands.get(peer);
+    if (chosenRoute == null || !chosenRoute.isBgpProtocol()) {
+      return;
+    }
+    String vrf = mc.vrf;
+    String dev = mc.device;
     String peerEk = SymbolicRepairPlan.edgeKey(vrf, peer, dev, p);
     long peerDelta = trace.edgeAsDeltaByEdge.getOrDefault(peerEk, 1L);
     boolean peerIsIbgp = trace.ibgpEdgeKeys.contains(peerEk);
@@ -2126,6 +2125,17 @@ public final class BidirectionalContractRefiner {
         Map<String, SortedSet<String>> fwd =
             trace.forwardingByVrfPrefix.getOrDefault(vrf + "|" + p, Collections.emptyMap());
         SortedSet<String> chosenPeers = trace.selectedNextHops.getOrDefault(nk, new TreeSet<>());
+        // Preserve post-policy path comparisons when a guardrail constrains the next hops.
+        // Reachability and waypointing can hold for different sets of equally good routes.
+        boolean preserveNextHops =
+            mc.guarantees.stream()
+                .map(SymbolicConstraint::getLhs)
+                .anyMatch(
+                    lhs ->
+                        lhs.getTarget().contains(p)
+                            && (lhs.getField() == RouteField.LOAD_BALANCING_MATCH
+                                || lhs.getField() == RouteField.NEXT_HOP_COUNT
+                                || lhs.getField() == RouteField.NEXT_HOPS));
         for (BgpEdgeSummary e : trace.bgpEdgesByVrf.getOrDefault(vrf, Collections.emptyList())) {
           if (!dev.equals(e.receiver)
               || chosenPeers.contains(e.sender)
@@ -2179,6 +2189,18 @@ public final class BidirectionalContractRefiner {
               peerBest,
               trace.excludedCommsByEdge,
               trace.exactCommunityGuardEdges);
+          if (preserveNextHops) {
+            emitPeerComparisonAssumptions(
+                builders,
+                mc,
+                p,
+                peer,
+                peerBest,
+                chosenPeers,
+                trace.importedByNode.getOrDefault(nk, Collections.emptyMap()),
+                fwd,
+                trace);
+          }
           String pk = peer + "|" + vrf + "|" + p;
           if (t2Seen.add(pk)) {
             t2Queue.add(new String[] {peer, vrf, p.toString()});

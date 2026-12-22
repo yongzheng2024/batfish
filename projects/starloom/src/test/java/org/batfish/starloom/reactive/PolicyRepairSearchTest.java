@@ -4,12 +4,14 @@ import static org.batfish.starloom.fixtures.ConcreteReplay.replay;
 import static org.batfish.starloom.fixtures.ConcreteReplay.witness;
 import static org.batfish.starloom.fixtures.IosFixtures.communityPeer;
 import static org.batfish.starloom.fixtures.IosFixtures.link;
+import static org.batfish.starloom.fixtures.IosFixtures.peer;
 import static org.batfish.starloom.fixtures.IosFixtures.routers;
 import static org.batfish.starloom.fixtures.SearchFixtures.DEFAULT;
 import static org.batfish.starloom.fixtures.SearchFixtures.NETWORKS;
 import static org.batfish.starloom.fixtures.SearchFixtures.ORIGIN;
 import static org.batfish.starloom.fixtures.SearchFixtures.P;
 import static org.batfish.starloom.fixtures.SearchFixtures.Q;
+import static org.batfish.starloom.fixtures.SearchFixtures.T;
 import static org.batfish.starloom.fixtures.SearchFixtures.bgp;
 import static org.batfish.starloom.fixtures.SearchFixtures.community;
 import static org.batfish.starloom.fixtures.SearchFixtures.communityChain;
@@ -118,6 +120,92 @@ public final class PolicyRepairSearchTest {
         "Retain one copy of the existing foreign ASN on import",
         1,
         solve(snap, EngineConfig.builder().setMaxCost(1), goal).getBestCost());
+  }
+
+  @Test
+  public void testIsolationAndEcmpOnOneImportWithoutRegressingOtherEcmp() throws IOException {
+    // P is one hop shorter via r2 than via r3/r4. Q already balances over r2/r5 and r3/r4.
+    // T must be blocked at the same import policy where P and Q share a permit clause.
+    SimulationSnapshot base =
+        routers(
+            link(0, "10.0.12.1")
+                + link(1, "10.0.13.1")
+                + "ip prefix-list HIDDEN permit 10.10.0.0/16\n"
+                + "route-map EDGE deny 7\n match ip address prefix-list HIDDEN\n!\n"
+                + "route-map EDGE permit 40\n!\n"
+                + bgp(1)
+                + " bgp bestpath as-path multipath-relax\n maximum-paths 2\n"
+                + peer("10.0.12.2", 2)
+                + " neighbor 10.0.12.2 route-map EDGE in\n"
+                + peer("10.0.13.2", 3),
+            link(0, "10.0.12.2")
+                + link(1, "10.0.25.1")
+                + "interface Loopback0\n ip address 192.0.2.2 255.255.255.0\n!\n"
+                + "interface Loopback2\n ip address 203.0.113.1 255.255.255.0\n!\n"
+                + bgp(2)
+                + " network 192.0.2.0 mask 255.255.255.0\n"
+                + " network 203.0.113.0 mask 255.255.255.0\n"
+                + peer("10.0.25.2", 5)
+                + peer("10.0.12.1", 1),
+            link(0, "10.0.13.2")
+                + link(1, "10.0.34.1")
+                + bgp(3)
+                + peer("10.0.13.1", 1)
+                + peer("10.0.34.2", 4),
+            link(0, "10.0.34.2") + ORIGIN + bgp(4) + NETWORKS + peer("10.0.34.1", 3),
+            link(0, "10.0.25.2")
+                + "interface Loopback0\n ip address 198.51.100.2 255.255.255.0\n!\n"
+                + bgp(5)
+                + " network 198.51.100.0 mask 255.255.255.0\n"
+                + peer("10.0.25.1", 2));
+    NetworkIntent isolate = spec(SpecPredicate.Type.ISOLATION, "r1", T);
+    NetworkIntent balance =
+        NetworkIntent.fromSpecPredicate(
+            new SpecPredicate(
+                SpecPredicate.Type.LOAD_BALANCING,
+                "r1",
+                P,
+                null,
+                2,
+                SpecPredicate.SourceLabel.BROKEN_REMOVED));
+    NetworkIntent keep =
+        NetworkIntent.fromSpecPredicate(
+            new SpecPredicate(
+                SpecPredicate.Type.LOAD_BALANCING,
+                "r1",
+                Q,
+                null,
+                2,
+                SpecPredicate.SourceLabel.INTACT));
+    ConstraintEvaluator before = new ConstraintEvaluator(base);
+    assertFalse(before.evaluateIntent(isolate));
+    assertFalse(before.evaluateIntent(balance));
+    assertTrue(before.evaluateIntent(keep));
+
+    StarLoomResult result =
+        solve(
+            base,
+            EngineConfig.builder().setMaxCost(8).setSearchMode(SearchMode.FIRST_OPTIMAL),
+            isolate,
+            balance,
+            keep);
+    assertEquals(result.getTerminationReason().toString(), 8, result.getBestCost());
+    RepairSolution solution = result.getBestSolution();
+    ConstraintEvaluator after =
+        new ConstraintEvaluator(replay(base, solution.getNormalizedEdits()));
+    assertTrue(after.evaluateIntent(isolate));
+    assertTrue(after.evaluateIntent(balance));
+    assertTrue(after.evaluateIntent(keep));
+    DeviceContract contract = solution.getContracts().get("r1|default");
+    assertTrue(contract.getProtectedPrefixes().contains(Q));
+    SymbolicConstraint tie =
+        new SymbolicConstraint(
+            ObservationPoint.bestRoute("r3", PrefixTarget.of(Q), RouteField.AS_PATH_LEN),
+            ConstraintOp.EQ,
+            ConstraintValue.relativeRef(
+                ObservationPoint.bestRoute("r2", PrefixTarget.of(Q), RouteField.AS_PATH_LEN), 0));
+    assertTrue(contract.getAssumptions().toString(), contract.getAssumptions().contains(tie));
+    assertTrue(solution.isContractsWitnessed());
   }
 
   @Test
@@ -279,11 +367,7 @@ public final class PolicyRepairSearchTest {
     ReactiveContext ctx = new ReactiveContext(snap, inspector, ImmutableList.of(intent(keep)));
     Map<String, Option> options = new LinkedHashMap<>();
     PolicyObjectRepairHelper.proposeUnmatchedSpecializedClauseRedirect(
-        "r2",
-        "r1",
-        "out",
         inspector.getExportTrace("r2", "r1", P),
-        P,
         1,
         null,
         ImmutableList.of(),

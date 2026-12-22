@@ -1073,11 +1073,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
         int impP = baseImpPrepends.getOrDefault(p, 0);
         if (newPrep >= expP) {
           PolicyObjectRepairHelper.proposeUnmatchedSpecializedClauseRedirect(
-              device,
-              p,
-              "in",
               importTraces.get(p),
-              prefix,
               newPrep - expP,
               null,
               assumes,
@@ -1091,10 +1087,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
                   : chooseSafePrependAsn(impClauseViews.get(p), peerAsn, receiverAsn);
           int targetImp = newPrep - expP;
           if (targetImp == 0 || impSafeAsn != null) {
-            PolicyObjectRepairHelper.proposeSharedRouteMapAttributeSplit(
-                device,
-                p,
-                "in",
+            PolicyObjectRepairHelper.proposeRouteMapAttributeSplit(
                 vrf,
                 "asPathPrepend",
                 targetImp == 0 ? "" : repeatAsn(impSafeAsn, targetImp),
@@ -1107,11 +1100,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
         }
         if (newPrep >= impP) {
           PolicyObjectRepairHelper.proposeUnmatchedSpecializedClauseRedirect(
-              p,
-              device,
-              "out",
               exportTraces.get(p),
-              prefix,
               newPrep - impP,
               null,
               assumes,
@@ -1125,10 +1114,7 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
                   : chooseSafePrependAsn(expClauseViews.get(p), peerAsn, receiverAsn);
           int targetExp = newPrep - impP;
           if (targetExp == 0 || expSafeAsn != null) {
-            PolicyObjectRepairHelper.proposeSharedRouteMapAttributeSplit(
-                p,
-                device,
-                "out",
+            PolicyObjectRepairHelper.proposeRouteMapAttributeSplit(
                 vrf,
                 "asPathPrepend",
                 targetExp == 0 ? "" : repeatAsn(expSafeAsn, targetExp),
@@ -1142,21 +1128,14 @@ public final class BgpPolicyRepairContributor implements ReactiveRepairContribut
       } else if (sol.getLocalPrefs().size() == 1 && sol.getPrependCounts().isEmpty()) {
         Map.Entry<String, Long> le = sol.getLocalPrefs().entrySet().iterator().next();
         PolicyObjectRepairHelper.proposeUnmatchedSpecializedClauseRedirect(
-            device,
-            le.getKey(),
-            "in",
             importTraces.get(le.getKey()),
-            prefix,
             null,
             le.getValue(),
             assumes,
             goal,
             ctx,
             outOptions);
-        PolicyObjectRepairHelper.proposeSharedRouteMapAttributeSplit(
-            device,
-            le.getKey(),
-            "in",
+        PolicyObjectRepairHelper.proposeRouteMapAttributeSplit(
             vrf,
             "localPref",
             Long.toString(le.getValue()),

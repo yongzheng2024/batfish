@@ -196,15 +196,33 @@ public final class ReactiveRequestTest {
     assertThat(reply.getOptions(), empty());
   }
 
+  private static SimulationSnapshot sharedImport(int seq) throws IOException {
+    return network(
+        link(G0, LEFT, "")
+            + "route-map IMPORT permit "
+            + seq
+            + "\n!\n"
+            + bgp(100, 1, peer(RIGHT, 200) + " neighbor 10.0.12.2 route-map IMPORT in\n"),
+        link(G0, RIGHT, "") + origins(VRF) + bgp(200, 2, peer(LEFT, 100) + NET_P + NET_Q));
+  }
+
   @Test
-  public void testConflictingWritesToSharedImportClauseHaveNoWitness() throws IOException {
-    String policy = "route-map IMPORT permit 10\n!\n";
-    SimulationSnapshot base =
-        network(
-            link(G0, LEFT, "")
-                + policy
-                + bgp(100, 1, peer(RIGHT, 200) + " neighbor 10.0.12.2 route-map IMPORT in\n"),
-            link(G0, RIGHT, "") + origins(VRF) + bgp(200, 2, peer(LEFT, 100) + NET_P + NET_Q));
+  public void testOnePeerCanUseDifferentLocalPreferencesForTwoPrefixes() throws IOException {
+    SimulationSnapshot base = sharedImport(10);
+    SymbolicConstraint p =
+        new SymbolicConstraint(bestRoute("r1", ONE, RouteField.LOCAL_PREF), EQ, ofLong(120));
+    SymbolicConstraint q =
+        new SymbolicConstraint(bestRoute("r1", TWO, RouteField.LOCAL_PREF), EQ, ofLong(140));
+    ReactiveReply reply =
+        request(handler(base, ImmutableList.of(), new BgpPolicyRepairContributor()), p, q);
+    for (Option option : matching(reply, o -> has(o, Kind.ADD_RM_CLAUSE))) {
+      assertTrue(verify(base, option, p).evaluate(q));
+    }
+  }
+
+  @Test
+  public void testConflictingWritesWithoutAnInsertionSlotHaveNoWitness() throws IOException {
+    SimulationSnapshot base = sharedImport(1);
     ReactiveReply reply =
         request(
             handler(base, ImmutableList.of(), new BgpPolicyRepairContributor()),
@@ -212,6 +230,7 @@ public final class ReactiveRequestTest {
             new SymbolicConstraint(bestRoute("r1", TWO, RouteField.LOCAL_PREF), EQ, ofLong(140)));
     assertThat(reply.getStatus(), equalTo(ReplyStatus.UNKNOWN));
     assertThat(reply.getReason(), equalTo(FailureReason.NO_WITNESS));
+    assertThat(reply.getOptions(), empty());
   }
 
   /** Alternative static routes through one gateway, all valid on the two-provider LAN. */

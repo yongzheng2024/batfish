@@ -85,9 +85,7 @@ public final class SymbolicPreferenceTest {
     SymInt lp = trace.getConvergedRoutes().get(node("r1")).getLocalPref();
     assertTrue(lp.canEqual(SymInt.concrete(150)));
     SimulationSnapshot overlay = SymbolicSnapshotOverlay.build(base, ImmutableList.of(), trace);
-    LocalizationResult partition =
-        TriggerLocalizer.localizeFromSymbolicResult(
-            new PolicySliceInspector(overlay), goals, trace);
+    LocalizationResult partition = TriggerLocalizer.localizeFromSymbolicResult(goals, trace);
     assertTrue(partition.getViolatedIntents().contains(pending));
     assertTrue(partition.getIntactIntents().contains(exact));
     assertEquals(

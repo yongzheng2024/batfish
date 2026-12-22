@@ -572,8 +572,7 @@ public final class StarLoomEngine {
     SimulationMode mode = backend.getMode();
     PolicySliceInspector baseInspector = new PolicySliceInspector(baseSnapshot);
     LocalizationResult baseLoc =
-        TriggerLocalizer.localizeIntents(
-            baseSnapshot, baseInspector, intents, config.getIntentEvaluator());
+        TriggerLocalizer.localizeIntents(baseSnapshot, intents, config.getIntentEvaluator());
 
     if (baseLoc.isAllSatisfied()) {
       SynthesisResult emptySyn =

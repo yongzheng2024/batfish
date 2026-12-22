@@ -34,8 +34,10 @@ import org.batfish.datamodel.LineAction;
 import org.batfish.datamodel.OriginType;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.Route;
+import org.batfish.datamodel.RouteFilterLine;
 import org.batfish.datamodel.RouteFilterList;
 import org.batfish.datamodel.RoutingProtocol;
+import org.batfish.datamodel.SubRange;
 import org.batfish.datamodel.Vrf;
 import org.batfish.datamodel.bgp.community.Community;
 import org.batfish.datamodel.collections.NodeInterfacePair;
@@ -707,16 +709,7 @@ public final class PolicySliceInspector {
     List<PolicyEditApplier.ClauseView> clauses = PolicyEditApplier.extractClauses(policy);
 
     for (PolicyEditApplier.ClauseView cv : clauses) {
-      Bgpv4Route.Builder guardOutBuilder = inputRoute.toBuilder();
-      if (envDir == Environment.Direction.OUT) {
-        guardOutBuilder.setNextHopIp(Route.UNSET_ROUTE_NEXT_HOP_IP);
-      }
-      Environment guardEnv =
-          Environment.builder(owner)
-              .setOriginalRoute(inputRoute)
-              .setOutputRoute(guardOutBuilder)
-              .setDirection(envDir)
-              .build();
+      Environment guardEnv = guardEnvironment(owner, inputRoute, envDir).build();
       for (String plName : cv.prefixLists) {
         RouteFilterList rfl = owner.getRouteFilterLists().get(plName);
         boolean ok = rfl != null && rfl.permits(inputRoute.getNetwork());
@@ -790,6 +783,39 @@ public final class PolicySliceInspector {
         "implicit_deny",
         checkedPls,
         checkedCls);
+  }
+
+  private static Environment.Builder guardEnvironment(
+      Configuration owner, Bgpv4Route input, Environment.Direction direction) {
+    Bgpv4Route.Builder output = input.toBuilder();
+    if (direction == Environment.Direction.OUT) {
+      output.setNextHopIp(Route.UNSET_ROUTE_NEXT_HOP_IP);
+    }
+    return Environment.builder(owner)
+        .setOriginalRoute(input)
+        .setOutputRoute(output)
+        .setDirection(direction);
+  }
+
+  /** Recheck the entire guard with an exact permit appended, without mutating the snapshot. */
+  public static boolean matchesAfterPrefixListAppend(
+      Configuration owner, ClauseTrace trace, PolicyEditApplier.ClauseView clause, String name) {
+    RouteFilterList original = owner.getRouteFilterLists().get(name);
+    if (original == null) {
+      return false;
+    }
+    List<RouteFilterLine> lines = new ArrayList<>(original.getLines());
+    lines.add(
+        new RouteFilterLine(
+            LineAction.PERMIT, trace.prefix, SubRange.singleton(trace.prefix.getPrefixLength())));
+    Map<String, RouteFilterList> lists = new LinkedHashMap<>(owner.getRouteFilterLists());
+    lists.put(name, new RouteFilterList(name, lines));
+    Environment.Direction direction =
+        "export".equals(trace.direction) ? Environment.Direction.OUT : Environment.Direction.IN;
+    Environment env =
+        guardEnvironment(owner, trace.inputRoute, direction).setRouteFilterLists(lists).build();
+    return evalGuardWithFullCommunitySets(
+        clause.ifStmt.getGuard(), env, owner, trace.inputRoute.getCommunities().getCommunities());
   }
 
   private static boolean evalGuardWithFullCommunitySets(

@@ -54,8 +54,7 @@ public final class ConcreteSimulationBackend implements SimulationBackend {
 
     SimulationSnapshot snap = BatfishSimulationAdapter.simulateFromConfigurations(mutated);
     PolicySliceInspector inspector = new PolicySliceInspector(snap);
-    LocalizationResult loc =
-        TriggerLocalizer.localizeIntents(snap, inspector, allIntents, intentEvaluator);
+    LocalizationResult loc = TriggerLocalizer.localizeIntents(snap, allIntents, intentEvaluator);
 
     if (!loc.isAllSatisfied()) {
       return new EvaluationOutcome(

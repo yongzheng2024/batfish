@@ -85,7 +85,7 @@ public final class ExpansionFixtures {
       List<NetworkIntent> goals)
       throws IOException {
     PolicySliceInspector inspector = new PolicySliceInspector(base);
-    LocalizationResult initial = TriggerLocalizer.localizeIntents(base, inspector, goals);
+    LocalizationResult initial = TriggerLocalizer.localizeIntents(base, goals);
     return backend.evaluate(
         base,
         inspector,

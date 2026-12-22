@@ -133,16 +133,11 @@ final class PolicyObjectRepairHelper {
         continue;
       }
       proposePrefixListUnblock(
-          owner,
           ownerCfg,
-          peer,
-          direction,
-          rmName,
-          rmObj,
+          trace,
           clauses,
-          cpl.seq,
+          cv,
           cpl.name,
-          prefix,
           ImmutableList.of(peerAssume),
           goal,
           ctx,
@@ -340,15 +335,11 @@ final class PolicyObjectRepairHelper {
   /**
    * Checks earlier unmatched {@code PERMIT} clauses in {@code trace} that already carry the exact
    * target attribute transformation ({@code desiredPrepend} or {@code desiredLocalPref}) and
-   * proposes prefix-list rebinding / splitting so {@code prefix} is redirected into that
+   * proposes prefix-list rebinding / splitting so the traced prefix is redirected into that
    * specialized clause.
    */
   static void proposeUnmatchedSpecializedClauseRedirect(
-      String owner,
-      String peer,
-      String direction,
       @Nullable ClauseTrace trace,
-      Prefix prefix,
       @Nullable Integer desiredPrepend,
       @Nullable Long desiredLocalPref,
       Collection<SymbolicConstraint> assumes,
@@ -358,7 +349,7 @@ final class PolicyObjectRepairHelper {
     if (trace == null || trace.policyName == null || trace.checkedPrefixLists.isEmpty()) {
       return;
     }
-    Configuration ownerCfg = ctx.getSnapshot().getConfigurations().get(owner);
+    Configuration ownerCfg = ctx.getSnapshot().getConfigurations().get(trace.ownerDevice);
     if (ownerCfg == null) {
       return;
     }
@@ -369,7 +360,6 @@ final class PolicyObjectRepairHelper {
     }
     List<ClauseView> clauses = PolicyEditApplier.extractClauses(policy);
     int matchedSeq = trace.matchedSeq == null ? Integer.MAX_VALUE : trace.matchedSeq;
-    String rmObj = ReactiveContext.objectId(owner, "route_map", rmName);
 
     for (CheckedPrefixList cpl : trace.checkedPrefixLists) {
       if (cpl.matched || cpl.seq >= matchedSeq) {
@@ -390,69 +380,77 @@ final class PolicyObjectRepairHelper {
         continue;
       }
       proposePrefixListUnblock(
-          owner,
-          ownerCfg,
-          peer,
-          direction,
-          rmName,
-          rmObj,
-          clauses,
-          cpl.seq,
-          cpl.name,
-          prefix,
-          assumes,
-          goal,
-          ctx,
-          outOptions);
+          ownerCfg, trace, clauses, cv, cpl.name, assumes, goal, ctx, outOptions);
     }
   }
 
-  private static void proposePrefixListUnblock(
+  /** A prefix-list PERMIT satisfies the prefix test even when the enclosing clause denies. */
+  private static Option extendPrefixList(
       String owner,
-      Configuration ownerCfg,
-      String peer,
-      String direction,
-      String rmName,
       String rmObj,
-      List<ClauseView> clauses,
-      int seq,
       String plName,
       Prefix prefix,
       Collection<SymbolicConstraint> assumes,
       SymbolicConstraint goal,
+      ReactiveContext ctx) {
+    String plObj = ReactiveContext.objectId(owner, "prefix_list", plName);
+    StarLoomEdit addEntry =
+        new StarLoomEdit(
+            StarLoomEdit.Kind.ADD_PREFIX_LIST_ENTRY,
+            owner,
+            plName,
+            ImmutableMap.of("action", "PERMIT", "prefix", prefix.toString()),
+            "add " + prefix + " to prefix-list " + owner + ":" + plName);
+    return new Option(
+        ctx.nextTrialId("extend_pl"),
+        assumes,
+        ImmutableList.of(goal),
+        ImmutableList.of(addEntry),
+        ImmutableList.of(rmObj, plObj),
+        ImmutableList.of(plObj),
+        ImmutableList.of());
+  }
+
+  private static void proposePrefixListUnblock(
+      Configuration ownerCfg,
+      ClauseTrace trace,
+      List<ClauseView> clauses,
+      ClauseView clause,
+      String plName,
+      Collection<SymbolicConstraint> assumes,
+      SymbolicConstraint goal,
       ReactiveContext ctx,
       Map<String, Option> outOptions) {
+    String owner = trace.ownerDevice;
+    String rmName = trace.policyName;
+    String rmObj = ReactiveContext.objectId(owner, "route_map", rmName);
+    int seq = clause.seq;
+    Prefix prefix = trace.prefix;
     String plObj = ReactiveContext.objectId(owner, "prefix_list", plName);
     SharedObjectVerdict verdict = checkPrefixListEditability(owner, plName, prefix, true, ctx);
     RouteFilterList currentPl = ownerCfg.getRouteFilterLists().get(plName);
     boolean shadowedByEarlierSamePl = isPrefixListUsedByEarlierClause(clauses, seq, plName);
-    boolean appendPermitsPrefix = effectivePermitsAfterAppend(currentPl, prefix);
 
-    if (verdict.isEditableInPlace() && !shadowedByEarlierSamePl && appendPermitsPrefix) {
-      StarLoomEdit addEntry =
-          new StarLoomEdit(
-              StarLoomEdit.Kind.ADD_PREFIX_LIST_ENTRY,
-              owner,
-              plName,
-              ImmutableMap.of("action", "PERMIT", "prefix", prefix.toString()),
-              "add " + prefix + " to prefix-list " + owner + ":" + plName);
+    if (verdict.isEditableInPlace()
+        && !shadowedByEarlierSamePl
+        && PolicySliceInspector.matchesAfterPrefixListAppend(ownerCfg, trace, clause, plName)) {
       ctx.recordOption(
-          outOptions,
-          new Option(
-              ctx.nextTrialId("extend_pl"),
-              assumes,
-              ImmutableList.of(goal),
-              ImmutableList.of(addEntry),
-              ImmutableList.of(rmObj, plObj),
-              ImmutableList.of(plObj),
-              ImmutableList.of()));
+          outOptions, extendPrefixList(owner, rmObj, plName, prefix, assumes, goal, ctx));
       if (ctx.isAbstractBehavioral() && !isSharedAcrossPolicyBindings(plObj, ctx)) {
         return;
       }
     }
     Set<Prefix> preservedPrefixes =
         collectPreservedPrefixes(
-            owner, peer, direction, rmName, seq, plName, currentPl, shadowedByEarlierSamePl, ctx);
+            owner,
+            trace.peerDevice,
+            bindingDirection(trace),
+            rmName,
+            seq,
+            plName,
+            currentPl,
+            shadowedByEarlierSamePl,
+            ctx);
 
     for (Map.Entry<String, RouteFilterList> e : ownerCfg.getRouteFilterLists().entrySet()) {
       String candPlName = e.getKey();
@@ -717,6 +715,22 @@ final class PolicyObjectRepairHelper {
                     bgpObj),
                 ImmutableList.of()));
       }
+      // Reuse a deny clause that the accepted route actually passed. A later clause is
+      // unreachable, and an earlier match in the list would shadow an appended exact permit.
+      ClauseTrace trace = peerTrace(ctx, vrf, owner, peer, direction, prefix);
+      if (trace != null && trace.accepted && rmName.equals(trace.policyName)) {
+        for (CheckedPrefixList checked : trace.checkedPrefixLists) {
+          ClauseView clause = findClause(clauses, checked.seq);
+          if (!checked.matched
+              && clause != null
+              && clause.action == LineAction.DENY
+              && !isPrefixListUsedByEarlierClause(clauses, checked.seq, checked.name)
+              && PolicySliceInspector.matchesAfterPrefixListAppend(
+                  ownerCfg, trace, clause, checked.name)) {
+            results.add(extendPrefixList(owner, rmObj, checked.name, prefix, assumes, goal, ctx));
+          }
+        }
+      }
       int firstSeq = clauses.isEmpty() ? 10 : clauses.get(0).seq;
       int denySeq = firstSeq > 1 ? Math.max(1, firstSeq - 5) : 1;
       if (!hasClauseSeq(clauses, denySeq)) {
@@ -900,16 +914,11 @@ final class PolicyObjectRepairHelper {
   }
 
   /**
-   * When {@code trace.policyName} is shared across multiple policy bindings, proposes dedicated
-   * per-peer route-map clones applying {@code attribute = value} on {@code trace.matchedSeq} (both
-   * whole-clause and exact-prefix specialized so other prefixes matching the same clause on {@code
-   * peer} retain their original attributes) while keeping the original shared route-map untouched
-   * for sibling peers.
+   * Two independent kinds of sharing can make a whole-clause attribute change too broad. A more
+   * specific clause isolates one prefix. A dedicated route-map isolates one peer. Offer both
+   * together when a shared binding needs the two restrictions.
    */
-  static void proposeSharedRouteMapAttributeSplit(
-      String owner,
-      String peer,
-      String direction,
+  static void proposeRouteMapAttributeSplit(
       String vrf,
       String attribute,
       String value,
@@ -921,9 +930,25 @@ final class PolicyObjectRepairHelper {
     if (trace == null || trace.policyName == null || trace.matchedSeq == null) {
       return;
     }
+    String owner = trace.ownerDevice;
+    String peer = trace.peerDevice;
+    String direction = bindingDirection(trace);
     String rmName = trace.policyName;
     String rmObj = ReactiveContext.objectId(owner, "route_map", rmName);
-    if (!isSharedAcrossPolicyBindings(rmObj, ctx)) {
+    boolean sharedByPeers = isSharedAcrossPolicyBindings(rmObj, ctx);
+    boolean sharedByPrefixes = false;
+    for (Prefix other : ctx.getInspector().getPrefixesForConfig(rmObj)) {
+      if (!other.equals(trace.prefix)) {
+        ClauseTrace sibling = peerTrace(ctx, vrf, owner, peer, direction, other);
+        if (sibling != null
+            && rmName.equals(sibling.policyName)
+            && trace.matchedSeq.equals(sibling.matchedSeq)) {
+          sharedByPrefixes = true;
+          break;
+        }
+      }
+    }
+    if (!sharedByPeers && !sharedByPrefixes) {
       return;
     }
     Configuration ownerCfg = ctx.getSnapshot().getConfigurations().get(owner);
@@ -935,27 +960,68 @@ final class PolicyObjectRepairHelper {
       return;
     }
     List<ClauseView> clauses = PolicyEditApplier.extractClauses(policy);
+    int matchedIdx = findClauseIndex(clauses, trace.matchedSeq);
+    if (matchedIdx < 0) {
+      return;
+    }
+    ClauseView matched = clauses.get(matchedIdx);
+    String specPl =
+        ReactiveContext.uniquePrefixListName(
+            ownerCfg, "SL_SPEC_" + ReactiveContext.sanitize(trace.prefix.toString()));
+    String plObj = ReactiveContext.objectId(owner, "prefix_list", specPl);
+    StarLoomEdit createPl =
+        new StarLoomEdit(
+            StarLoomEdit.Kind.CREATE_PREFIX_LIST,
+            owner,
+            specPl,
+            ImmutableMap.of("action", "PERMIT", "prefixes", trace.prefix.toString()),
+            "create prefix-list " + specPl + " for " + trace.prefix);
+    int[] seqPlan = computeInsertionSeqAndTailOffset(clauses, matchedIdx);
+    int specSeq = seqPlan[0];
+    int tailOffset = seqPlan[1];
+    // In-place insertion must preserve the order and sequence numbers of every existing clause.
+    if (sharedByPrefixes && tailOffset == 0 && matched.asPathExprs.isEmpty()) {
+      List<StarLoomEdit> edits = new ArrayList<>();
+      edits.add(createPl);
+      appendClauseEdits(
+          owner, rmName, specSeq, matched, ImmutableList.of(specPl), attribute, value, edits);
+      ctx.recordOption(
+          outOptions,
+          new Option(
+              ctx.nextTrialId("specialize_attr_rm"),
+              assumes,
+              ImmutableList.of(goal),
+              edits,
+              ImmutableList.of(rmObj),
+              ImmutableList.of(rmObj, plObj),
+              ImmutableList.of()));
+    }
+    if (!sharedByPeers) {
+      return;
+    }
+
     String newRm =
         ReactiveContext.uniqueRouteMapName(ownerCfg, rmName + "_" + peer.toUpperCase(Locale.ROOT));
-    List<StarLoomEdit> splitEdits = new ArrayList<>();
-    splitEdits.add(
-        new StarLoomEdit(
-            StarLoomEdit.Kind.CREATE_ROUTE_MAP,
-            owner,
-            newRm,
-            ImmutableMap.of(),
-            "clone shared route-map " + rmName + " -> " + newRm + " for " + peer));
-    splitEdits.add(
-        new StarLoomEdit(
-            StarLoomEdit.Kind.ATTACH_PEER_POLICY,
-            owner,
-            newRm,
-            ImmutableMap.of(
-                "vrf", vrf, "peerDevice", peer, "direction", direction, "routeMap", newRm),
-            "attach " + newRm + " " + direction + " to " + peer + " on " + owner));
+    String bgpObj = ReactiveContext.objectId(owner, "bgp", vrf);
+    String newRmObj = ReactiveContext.objectId(owner, "route_map", newRm);
+    List<StarLoomEdit> clone =
+        ImmutableList.of(
+            new StarLoomEdit(
+                StarLoomEdit.Kind.CREATE_ROUTE_MAP,
+                owner,
+                newRm,
+                ImmutableMap.of(),
+                "clone shared route-map " + rmName + " -> " + newRm + " for " + peer),
+            new StarLoomEdit(
+                StarLoomEdit.Kind.ATTACH_PEER_POLICY,
+                owner,
+                newRm,
+                ImmutableMap.of(
+                    "vrf", vrf, "peerDevice", peer, "direction", direction, "routeMap", newRm),
+                "attach " + newRm + " " + direction + " to " + peer + " on " + owner));
+    List<StarLoomEdit> splitEdits = new ArrayList<>(clone);
     appendClonedClauseEdits(
         owner, newRm, clauses, 0, null, trace.matchedSeq, attribute, value, splitEdits);
-    String bgpObj = ReactiveContext.objectId(owner, "bgp", vrf);
     ctx.recordOption(
         outOptions,
         new Option(
@@ -964,85 +1030,35 @@ final class PolicyObjectRepairHelper {
             ImmutableList.of(goal),
             splitEdits,
             ImmutableList.of(rmObj, bgpObj),
-            ImmutableList.of(ReactiveContext.objectId(owner, "route_map", newRm), bgpObj),
+            ImmutableList.of(newRmObj, bgpObj),
             ImmutableList.of()));
 
-    // Also offer a prefix-specialized dedicated clone so tuning trace.prefix does not alter other
-    // prefixes matching the same clause on `peer`.
-    int matchedIdx = findClauseIndex(clauses, trace.matchedSeq);
-    if (matchedIdx >= 0) {
-      ClauseView matchedCv = clauses.get(matchedIdx);
-      String specPl =
-          ReactiveContext.uniquePrefixListName(
-              ownerCfg, "SL_SPEC_" + ReactiveContext.sanitize(trace.prefix.toString()));
-      List<StarLoomEdit> specEdits = new ArrayList<>();
-      specEdits.add(
-          new StarLoomEdit(
-              StarLoomEdit.Kind.CREATE_PREFIX_LIST,
-              owner,
-              specPl,
-              ImmutableMap.of("action", "PERMIT", "prefixes", trace.prefix.toString()),
-              "create prefix-list " + specPl + " for " + trace.prefix));
-      specEdits.add(
-          new StarLoomEdit(
-              StarLoomEdit.Kind.CREATE_ROUTE_MAP,
-              owner,
-              newRm,
-              ImmutableMap.of(),
-              "clone shared route-map " + rmName + " -> " + newRm + " for " + peer));
-      specEdits.add(
-          new StarLoomEdit(
-              StarLoomEdit.Kind.ATTACH_PEER_POLICY,
-              owner,
-              newRm,
-              ImmutableMap.of(
-                  "vrf", vrf, "peerDevice", peer, "direction", direction, "routeMap", newRm),
-              "attach " + newRm + " " + direction + " to " + peer + " on " + owner));
-      int[] seqPlan = computeInsertionSeqAndTailOffset(clauses, matchedIdx);
-      int specSeq = seqPlan[0];
-      int tailOffset = seqPlan[1];
-      appendClonedClauseEdits(
-          owner, newRm, clauses.subList(0, matchedIdx), 0, null, null, null, null, specEdits);
-      Map<String, String> specParams = new LinkedHashMap<>();
-      specParams.put("seq", Integer.toString(specSeq));
-      specParams.put("action", matchedCv.action.name());
-      specParams.put("matchPrefixLists", specPl);
-      if (!matchedCv.communityLists.isEmpty()) {
-        specParams.put("matchCommunityLists", String.join(",", matchedCv.communityLists));
-      }
-      specEdits.add(
-          new StarLoomEdit(
-              StarLoomEdit.Kind.ADD_RM_CLAUSE,
-              owner,
-              newRm,
-              specParams,
-              "specialize clause " + specSeq + " for " + trace.prefix + " in " + newRm));
-      appendPreservedClauseAttributes(
-          owner, newRm, specSeq, matchedCv, attribute, value, specEdits);
-      appendClonedClauseEdits(
-          owner,
-          newRm,
-          clauses.subList(matchedIdx, clauses.size()),
-          tailOffset,
-          null,
-          null,
-          null,
-          null,
-          specEdits);
-      ctx.recordOption(
-          outOptions,
-          new Option(
-              ctx.nextTrialId("split_spec_attr_rm"),
-              assumes,
-              ImmutableList.of(goal),
-              specEdits,
-              ImmutableList.of(rmObj, bgpObj),
-              ImmutableList.of(
-                  ReactiveContext.objectId(owner, "prefix_list", specPl),
-                  ReactiveContext.objectId(owner, "route_map", newRm),
-                  bgpObj),
-              ImmutableList.of()));
-    }
+    List<StarLoomEdit> specEdits = new ArrayList<>(clone);
+    specEdits.add(createPl);
+    appendClonedClauseEdits(
+        owner, newRm, clauses.subList(0, matchedIdx), 0, null, null, null, null, specEdits);
+    appendClauseEdits(
+        owner, newRm, specSeq, matched, ImmutableList.of(specPl), attribute, value, specEdits);
+    appendClonedClauseEdits(
+        owner,
+        newRm,
+        clauses.subList(matchedIdx, clauses.size()),
+        tailOffset,
+        null,
+        null,
+        null,
+        null,
+        specEdits);
+    ctx.recordOption(
+        outOptions,
+        new Option(
+            ctx.nextTrialId("split_spec_attr_rm"),
+            assumes,
+            ImmutableList.of(goal),
+            specEdits,
+            ImmutableList.of(rmObj, bgpObj),
+            ImmutableList.of(plObj, newRmObj, bgpObj),
+            ImmutableList.of()));
   }
 
   private static void proposeSharedRouteMapUnblockSplit(
@@ -1157,8 +1173,8 @@ final class PolicyObjectRepairHelper {
     }
     int targetSeq = clauses.get(insertIdx).seq;
     if (insertIdx == 0) {
-      int insertSeq = 5;
-      int offset = targetSeq <= insertSeq ? Math.max(10, insertSeq - targetSeq + 5) : 0;
+      int insertSeq = Math.max(1, Math.min(5, targetSeq - 1));
+      int offset = targetSeq <= insertSeq ? 10 : 0;
       return new int[] {insertSeq, offset};
     }
     int prevSeq = clauses.get(insertIdx - 1).seq;
@@ -1170,7 +1186,7 @@ final class PolicyObjectRepairHelper {
     return new int[] {insertSeq, offset};
   }
 
-  private static boolean appendClonedClauseEdits(
+  private static void appendClonedClauseEdits(
       String owner,
       String targetRm,
       List<ClauseView> clauses,
@@ -1180,41 +1196,53 @@ final class PolicyObjectRepairHelper {
       @Nullable String overrideAttr,
       @Nullable String overrideValue,
       List<StarLoomEdit> outEdits) {
-    boolean addedAny = false;
     for (ClauseView cv : clauses) {
       if (skipSeq != null && cv.seq == skipSeq) {
         continue;
       }
-      int seq = cv.seq + seqOffset;
-      Map<String, String> params = new LinkedHashMap<>();
-      params.put("seq", Integer.toString(seq));
-      params.put("action", cv.action.name());
-      if (!cv.prefixLists.isEmpty()) {
-        params.put("matchPrefixLists", String.join(",", cv.prefixLists));
-      }
-      if (!cv.communityLists.isEmpty()) {
-        params.put("matchCommunityLists", String.join(",", cv.communityLists));
-      }
-      outEdits.add(
-          new StarLoomEdit(
-              StarLoomEdit.Kind.ADD_RM_CLAUSE,
-              owner,
-              targetRm,
-              params,
-              "clone clause " + seq + " into " + targetRm));
-      addedAny = true;
-
       boolean overridingThis = overrideSeq != null && cv.seq == overrideSeq && overrideAttr != null;
-      appendPreservedClauseAttributes(
+      appendClauseEdits(
           owner,
           targetRm,
-          seq,
+          cv.seq + seqOffset,
           cv,
+          cv.prefixLists,
           overridingThis ? overrideAttr : null,
           overridingThis ? overrideValue : null,
           outEdits);
     }
-    return addedAny;
+  }
+
+  private static void appendClauseEdits(
+      String owner,
+      String targetRm,
+      int seq,
+      ClauseView cv,
+      List<String> prefixLists,
+      @Nullable String overrideAttr,
+      @Nullable String overrideValue,
+      List<StarLoomEdit> outEdits) {
+    Map<String, String> params = new LinkedHashMap<>();
+    params.put("seq", Integer.toString(seq));
+    params.put("action", cv.action.name());
+    if (!prefixLists.isEmpty()) {
+      params.put("matchPrefixLists", String.join(",", prefixLists));
+    }
+    if (!cv.communityLists.isEmpty()) {
+      params.put("matchCommunityLists", String.join(",", cv.communityLists));
+    }
+    if (!cv.asPathLists.isEmpty()) {
+      params.put("matchAsPathLists", String.join(",", cv.asPathLists));
+    }
+    outEdits.add(
+        new StarLoomEdit(
+            StarLoomEdit.Kind.ADD_RM_CLAUSE,
+            owner,
+            targetRm,
+            params,
+            "clone clause " + cv.seq + " into " + targetRm + " at " + seq));
+    appendPreservedClauseAttributes(
+        owner, targetRm, seq, cv, overrideAttr, overrideValue, outEdits);
   }
 
   private static void appendPreservedClauseAttributes(
@@ -1371,6 +1399,18 @@ final class PolicyObjectRepairHelper {
         || ctx.getInspector().getAffectedConsumerSlicesForConfig(configObj).size() > 1;
   }
 
+  private static String bindingDirection(ClauseTrace trace) {
+    return "export".equals(trace.direction) ? "out" : "in";
+  }
+
+  @Nullable
+  private static ClauseTrace peerTrace(
+      ReactiveContext ctx, String vrf, String owner, String peer, String direction, Prefix prefix) {
+    return "out".equals(direction)
+        ? ctx.getInspector().getExportTrace(vrf, owner, peer, prefix)
+        : ctx.getInspector().getImportTrace(vrf, owner, peer, prefix);
+  }
+
   static void proposeSetPeerAttribute(
       String owner,
       String peer,
@@ -1389,10 +1429,7 @@ final class PolicyObjectRepairHelper {
                 vrf, sourcePeer, PrefixTarget.of(prefix), RouteField.PRESENT),
             ConstraintOp.EQ,
             ConstraintValue.ofBool(true));
-    ClauseTrace trace =
-        "out".equals(direction)
-            ? ctx.getInspector().getExportTrace(vrf, owner, peer, prefix)
-            : ctx.getInspector().getImportTrace(vrf, owner, peer, prefix);
+    ClauseTrace trace = peerTrace(ctx, vrf, owner, peer, direction, prefix);
     Set<String> readObjs = new LinkedHashSet<>();
     Set<String> writtenObjs = new LinkedHashSet<>();
     List<StarLoomEdit> edits =
@@ -1420,18 +1457,8 @@ final class PolicyObjectRepairHelper {
               writtenObjs,
               ImmutableList.of()));
     }
-    proposeSharedRouteMapAttributeSplit(
-        owner,
-        peer,
-        direction,
-        vrf,
-        attribute,
-        value,
-        trace,
-        ImmutableList.of(presentAssume),
-        goal,
-        ctx,
-        outOptions);
+    proposeRouteMapAttributeSplit(
+        vrf, attribute, value, trace, ImmutableList.of(presentAssume), goal, ctx, outOptions);
   }
 
   private static SharedObjectVerdict checkPrefixListEditability(
@@ -1729,25 +1756,6 @@ final class PolicyObjectRepairHelper {
         || !cv.deleteCommunities.isEmpty()
         || !cv.deleteCommunityLists.isEmpty()
         || cv.deleteAllCommunities;
-  }
-
-  /**
-   * Returns {@code true} iff appending a {@code PERMIT prefix} entry to {@code currentPl} will
-   * actually permit {@code prefix} under first-match semantics (i.e., no earlier {@code DENY} line
-   * already shadows {@code prefix}).
-   */
-  private static boolean effectivePermitsAfterAppend(
-      @Nullable RouteFilterList currentPl, Prefix prefix) {
-    if (currentPl == null) {
-      return true;
-    }
-    for (RouteFilterLine line : currentPl.getLines()) {
-      if (line.getIpWildcard().toPrefix().containsPrefix(prefix)
-          && line.getLengthRange().includes(prefix.getPrefixLength())) {
-        return line.getAction() == LineAction.PERMIT;
-      }
-    }
-    return true;
   }
 
   private static ClauseView findClause(List<ClauseView> clauses, int seq) {

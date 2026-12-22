@@ -33,6 +33,7 @@ import static org.junit.Assert.assertTrue;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.batfish.datamodel.Ip;
@@ -52,6 +53,7 @@ import org.batfish.starloom.reactive.ReactiveMessenger.MergeResult;
 import org.batfish.starloom.reactive.TriggerLocalizer.DeviceTrigger;
 import org.batfish.starloom.reactive.TriggerLocalizer.LocalizationResult;
 import org.batfish.starloom.sim.BatfishSimulationAdapter;
+import org.batfish.starloom.sim.BatfishSimulationAdapter.ForwardingRow;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.PolicySliceInspector;
 import org.junit.BeforeClass;
@@ -373,33 +375,63 @@ public final class ConstraintEvaluatorTest {
   }
 
   @Test
+  public void testLocalizationGroupsOnlyByDeviceAndVrf() {
+    NetworkIntent peer = intent("peer", forwarding(A, R2, P, RouteField.PRESENT), ofBool(true));
+    NetworkIntent otherVrf =
+        intent("other", forwarding(B, R1, P, RouteField.PRESENT), ofBool(true));
+    NetworkIntent single = intent("single", forwarding(A, R1, P, RouteField.PRESENT), ofBool(true));
+    PrefixTarget pec =
+        PrefixTarget.pec("group", ImmutableList.of(P.getRepresentative(), Q.getRepresentative()));
+    NetworkIntent group = intent("group", forwarding(A, R1, pec, RouteField.PRESENT), ofBool(true));
+    NetworkIntent guard = intent("guard", forwarding(A, R3, Q, RouteField.PRESENT), ofBool(true));
+    LocalizationResult result =
+        TriggerLocalizer.localizeIntents(
+            _snapshot,
+            ImmutableList.of(peer, otherVrf, single, guard, group),
+            (intent, snapshot, evaluator) -> intent.equals(guard));
+    assertThat(result.getIntactIntents(), contains(guard));
+    assertThat(result.getViolatedIntents(), contains(peer, otherVrf, single, group));
+    List<DeviceTrigger> triggers = result.getTriggers();
+    assertEquals(3, triggers.size());
+    assertThat(triggers.get(0).getViolatedIntents(), contains(single, group));
+    assertEquals(pec.getMembers(), triggers.get(0).getRepairPrefixes());
+    assertThat(
+        triggers.get(0).getLocalGoals(),
+        containsInAnyOrder(
+            single.getGoalConstraints().first(), group.getGoalConstraints().first()));
+    assertThat(triggers.get(1).getViolatedIntents(), contains(otherVrf));
+    assertThat(triggers.get(2).getViolatedIntents(), contains(peer));
+  }
+
+  @Test
   public void testMixedIntentsPreserveGuardrailOnRepairPrefix() {
     NetworkIntent intact = intent("reachable", forwarding(R1, Q, RouteField.PRESENT), ofBool(true));
     NetworkIntent lb = cornetto(DEFAULT, R1, Q, SpecPredicate.SourceLabel.BROKEN_REMOVED);
     NetworkIntent tag = intent("tag", bestRoute(B, R1, Q, RouteField.TAG), ofLong(19));
     NetworkIntent bgp = intent("bgp", bestRoute(A, R1, P, RouteField.LOCAL_PREF), ofLong(155));
     LocalizationResult result =
-        TriggerLocalizer.localizeIntents(
-            _snapshot, new PolicySliceInspector(_snapshot), ImmutableList.of(tag, intact, bgp, lb));
+        TriggerLocalizer.localizeIntents(_snapshot, ImmutableList.of(tag, intact, bgp, lb));
     assertThat(result.getIntactIntents(), containsInAnyOrder(intact, bgp));
     assertThat(result.getViolatedIntents(), containsInAnyOrder(tag, lb));
     assertEquals(2, result.getTriggers().size());
+    PolicySliceInspector inspector = new PolicySliceInspector(_snapshot);
     for (DeviceTrigger t : result.getTriggers()) {
       assertEquals(R1, t.getDevice());
       assertThat(t.getRepairPrefixes(), contains(Q.getRepresentative()));
-      assertThat(t.getProtectedPrefixes(), empty());
+      List<ForwardingRow> blocked =
+          inspector.getAclBlockedRows(t.getVrf(), t.getDevice(), Q.getRepresentative());
       if (DEFAULT.equals(t.getVrf())) {
-        assertThat(t.getProtectedIntents(), contains(intact));
+        assertThat(t.getViolatedIntents(), contains(lb));
         assertThat(t.getViolatedSpecs(), contains(lb.getSourcePredicate()));
         assertEquals(lb.getGoalConstraints(), t.getLocalGoals());
-        assertEquals(1, t.getAclBlockedRows().size());
-        assertEquals(DEFAULT, t.getAclBlockedRows().get(0).getVrf());
-        assertEquals("GigabitEthernet0/0", t.getAclBlockedRows().get(0).getNextHopInterface());
+        assertEquals(1, blocked.size());
+        assertEquals(DEFAULT, blocked.get(0).getVrf());
+        assertEquals("GigabitEthernet0/0", blocked.get(0).getNextHopInterface());
       } else {
         assertEquals(B, t.getVrf());
-        assertThat(t.getProtectedIntents(), empty());
+        assertEquals(tag.getGoalConstraints(), t.getLocalGoals());
         assertThat(t.getViolatedIntents(), contains(tag));
-        assertThat(t.getAclBlockedRows(), empty());
+        assertThat(blocked, empty());
       }
     }
   }
@@ -413,7 +445,6 @@ public final class ConstraintEvaluatorTest {
     LocalizationResult result =
         TriggerLocalizer.localizeIntents(
             _snapshot,
-            new PolicySliceInspector(_snapshot),
             ImmutableList.of(global, delegated),
             (i, snap, eval) -> {
               calls.incrementAndGet();
@@ -432,8 +463,7 @@ public final class ConstraintEvaluatorTest {
     NetworkIntent unknown = cornetto(A, "ghost", P, SpecPredicate.SourceLabel.BROKEN_ADDED);
     assertFalse(_eval.evaluateIntent(unknown));
     LocalizationResult result =
-        TriggerLocalizer.localizeIntents(
-            _snapshot, new PolicySliceInspector(_snapshot), ImmutableList.of(unknown));
+        TriggerLocalizer.localizeIntents(_snapshot, ImmutableList.of(unknown));
     assertThat(result.getViolatedIntents(), contains(unknown));
   }
 

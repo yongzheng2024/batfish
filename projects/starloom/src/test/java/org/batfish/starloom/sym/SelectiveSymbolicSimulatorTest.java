@@ -271,7 +271,7 @@ public final class SelectiveSymbolicSimulatorTest {
 
     // Run TriggerLocalizer + reactive REQUEST / OFFER / REPLY directly on unmodified scenario-305
     // (no concrete edits applied!), collecting options per violated local goal.
-    LocalizationResult loc = TriggerLocalizer.localizeIntents(base, insp, allIntents);
+    LocalizationResult loc = TriggerLocalizer.localizeIntents(base, allIntents);
     ReactiveDeviceHandler handler = new ReactiveDeviceHandler(base, insp, loc.getIntactIntents());
     ReactiveMessenger messenger = new ReactiveMessenger("sym-305", 4, 64, handler);
 

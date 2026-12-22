@@ -4,15 +4,13 @@ import static java.util.Objects.requireNonNull;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSortedSet;
+import com.google.common.collect.TreeBasedTable;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
-import java.util.TreeMap;
+import java.util.function.Predicate;
 import javax.annotation.Nonnull;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.Prefix;
@@ -20,16 +18,12 @@ import org.batfish.starloom.model.NetworkIntent;
 import org.batfish.starloom.model.SpecPredicate;
 import org.batfish.starloom.model.SymbolicConstraint;
 import org.batfish.starloom.sim.BatfishSimulationAdapter;
-import org.batfish.starloom.sim.PolicySliceInspector;
 import org.batfish.starloom.sym.SelectiveSymbolicSimulator.SymbolicSimulationResult;
 
 /**
- * Stage 1 trigger localizer: partitions arbitrary {@link NetworkIntent}s (control-plane or
- * data-plane, across any VRF) into intact guardrails and violated intents, bundles co-affected
- * prefixes via {@code config <-> prefixes} indices, and collects initial per-device goals.
- *
- * <p>Intact intents never trigger outgoing reactive queries; they are attached as protection
- * guardrails so repairs avoid regressions on shared configuration objects.
+ * Partitions intents into global guardrails and violated intents. Each device and VRF with a
+ * violation starts a reactive query. Intact intents stay global so repairs can be checked against
+ * every affected device, even when it has no trigger of its own.
  */
 public final class TriggerLocalizer {
 
@@ -63,44 +57,32 @@ public final class TriggerLocalizer {
         };
   }
 
-  /** Initial localization unit for a single trigger {@code (device, vrf)} and its prefix bundle. */
+  /** Violations observed at one (device, VRF), including every member of each prefix target. */
   public static final class DeviceTrigger {
-    @Nonnull private final String _device;
-    @Nonnull private final String _vrf;
-    @Nonnull private final ImmutableSortedSet<Prefix> _repairPrefixes;
-    @Nonnull private final ImmutableSortedSet<Prefix> _protectedPrefixes;
     @Nonnull private final ImmutableList<NetworkIntent> _violatedIntents;
-    @Nonnull private final ImmutableList<NetworkIntent> _protectedIntents;
+    @Nonnull private final ImmutableSortedSet<Prefix> _repairPrefixes;
     @Nonnull private final ImmutableSortedSet<SymbolicConstraint> _localGoals;
-    @Nonnull private final ImmutableList<BatfishSimulationAdapter.ForwardingRow> _aclBlockedRows;
 
-    DeviceTrigger(
-        String device,
-        String vrf,
-        Set<Prefix> repairPrefixes,
-        Set<Prefix> protectedPrefixes,
-        List<NetworkIntent> violatedIntents,
-        List<NetworkIntent> protectedIntents,
-        Set<SymbolicConstraint> localGoals,
-        List<BatfishSimulationAdapter.ForwardingRow> aclBlockedRows) {
-      _device = requireNonNull(device, "device");
-      _vrf = requireNonNull(vrf, "vrf");
-      _repairPrefixes = ImmutableSortedSet.copyOf(repairPrefixes);
-      _protectedPrefixes = ImmutableSortedSet.copyOf(protectedPrefixes);
-      _violatedIntents = ImmutableList.copyOf(violatedIntents);
-      _protectedIntents = ImmutableList.copyOf(protectedIntents);
-      _localGoals = ImmutableSortedSet.copyOf(localGoals);
-      _aclBlockedRows = ImmutableList.copyOf(aclBlockedRows);
+    private DeviceTrigger(List<NetworkIntent> violations) {
+      _violatedIntents = ImmutableList.copyOf(violations);
+      ImmutableSortedSet.Builder<Prefix> prefixes = ImmutableSortedSet.naturalOrder();
+      ImmutableSortedSet.Builder<SymbolicConstraint> goals = ImmutableSortedSet.naturalOrder();
+      for (NetworkIntent intent : violations) {
+        prefixes.addAll(intent.getTarget().getMembers());
+        goals.addAll(intent.getGoalConstraints());
+      }
+      _repairPrefixes = prefixes.build();
+      _localGoals = goals.build();
     }
 
     @Nonnull
     public String getDevice() {
-      return _device;
+      return _violatedIntents.get(0).getDevice();
     }
 
     @Nonnull
     public String getVrf() {
-      return _vrf;
+      return _violatedIntents.get(0).getVrf();
     }
 
     @Nonnull
@@ -108,20 +90,9 @@ public final class TriggerLocalizer {
       return _repairPrefixes;
     }
 
-    /** Intact prefixes coupled via shared policy objects (disjoint from {@code repairPrefixes}). */
-    @Nonnull
-    public SortedSet<Prefix> getProtectedPrefixes() {
-      return _protectedPrefixes;
-    }
-
     @Nonnull
     public List<NetworkIntent> getViolatedIntents() {
       return _violatedIntents;
-    }
-
-    @Nonnull
-    public List<NetworkIntent> getProtectedIntents() {
-      return _protectedIntents;
     }
 
     /** Convenience view returning underlying Cornetto predicates among violated intents. */
@@ -130,20 +101,9 @@ public final class TriggerLocalizer {
       return extractSourcePredicates(_violatedIntents);
     }
 
-    /** Convenience view returning underlying Cornetto predicates among protected intents. */
-    @Nonnull
-    public List<SpecPredicate> getProtectedSpecs() {
-      return extractSourcePredicates(_protectedIntents);
-    }
-
     @Nonnull
     public SortedSet<SymbolicConstraint> getLocalGoals() {
       return _localGoals;
-    }
-
-    @Nonnull
-    public List<BatfishSimulationAdapter.ForwardingRow> getAclBlockedRows() {
-      return _aclBlockedRows;
     }
   }
 
@@ -201,9 +161,8 @@ public final class TriggerLocalizer {
   @Nonnull
   public static LocalizationResult localizeIntents(
       @Nonnull BatfishSimulationAdapter.SimulationSnapshot snapshot,
-      @Nonnull PolicySliceInspector inspector,
       @Nonnull List<NetworkIntent> allIntents) {
-    return localizeIntents(snapshot, inspector, allIntents, IntentEvaluator.DEFAULT);
+    return localizeIntents(snapshot, allIntents, IntentEvaluator.DEFAULT);
   }
 
   /**
@@ -213,25 +172,15 @@ public final class TriggerLocalizer {
   @Nonnull
   public static LocalizationResult localizeIntents(
       @Nonnull BatfishSimulationAdapter.SimulationSnapshot snapshot,
-      @Nonnull PolicySliceInspector inspector,
       @Nonnull List<NetworkIntent> allIntents,
       @Nonnull IntentEvaluator intentEvaluator) {
     requireNonNull(snapshot, "snapshot");
-    requireNonNull(inspector, "inspector");
     requireNonNull(allIntents, "allIntents");
     requireNonNull(intentEvaluator, "intentEvaluator");
 
     ConstraintEvaluator constraintEval = new ConstraintEvaluator(snapshot);
-    List<NetworkIntent> intact = new ArrayList<>();
-    List<NetworkIntent> violated = new ArrayList<>();
-    for (NetworkIntent intent : allIntents) {
-      if (intentEvaluator.holds(intent, snapshot, constraintEval)) {
-        intact.add(intent);
-      } else {
-        violated.add(intent);
-      }
-    }
-    return buildLocalizationResult(inspector, intact, violated);
+    return buildLocalizationResult(
+        allIntents, intent -> intentEvaluator.holds(intent, snapshot, constraintEval));
   }
 
   /**
@@ -241,10 +190,8 @@ public final class TriggerLocalizer {
    */
   @Nonnull
   public static LocalizationResult localizeFromSymbolicResult(
-      @Nonnull PolicySliceInspector symbolicInspector,
       @Nonnull List<NetworkIntent> allIntents,
       @Nonnull SymbolicSimulationResult symResult) {
-    requireNonNull(symbolicInspector, "symbolicInspector");
     requireNonNull(allIntents, "allIntents");
     requireNonNull(symResult, "symResult");
 
@@ -252,104 +199,30 @@ public final class TriggerLocalizer {
     violatedSet.addAll(symResult.getUnsatisfiedViolatedIntents());
     violatedSet.addAll(symResult.getRegressedIntactIntents());
 
-    List<NetworkIntent> intact = new ArrayList<>();
-    List<NetworkIntent> violated = new ArrayList<>();
-    for (NetworkIntent intent : allIntents) {
-      if (violatedSet.contains(intent)) {
-        violated.add(intent);
-      } else {
-        intact.add(intent);
-      }
-    }
-    return buildLocalizationResult(symbolicInspector, intact, violated);
+    return buildLocalizationResult(allIntents, intent -> !violatedSet.contains(intent));
   }
 
   private static LocalizationResult buildLocalizationResult(
-      PolicySliceInspector inspector, List<NetworkIntent> intact, List<NetworkIntent> violated) {
-    if (violated.isEmpty()) {
-      return new LocalizationResult(intact, violated, Collections.emptyList());
-    }
-
-    // Group violated intents deterministically by (device, vrf).
-    Map<String, List<NetworkIntent>> violatedByDevVrf = new TreeMap<>();
-    for (NetworkIntent intent : violated) {
-      String key = intent.getDevice() + "|" + intent.getVrf();
-      violatedByDevVrf.computeIfAbsent(key, k -> new ArrayList<>()).add(intent);
-    }
-
-    // Index intact intents by (vrf, memberPrefix) for guardrail bundling.
-    Map<String, Map<Prefix, List<NetworkIntent>>> intactByVrfAndPrefix = new LinkedHashMap<>();
-    for (NetworkIntent intent : intact) {
-      Map<Prefix, List<NetworkIntent>> byPfx =
-          intactByVrfAndPrefix.computeIfAbsent(intent.getVrf(), k -> new LinkedHashMap<>());
-      for (Prefix p : intent.getTarget().getMembers()) {
-        byPfx.computeIfAbsent(p, k -> new ArrayList<>()).add(intent);
+      List<NetworkIntent> allIntents, Predicate<NetworkIntent> holds) {
+    List<NetworkIntent> intact = new ArrayList<>();
+    List<NetworkIntent> violated = new ArrayList<>();
+    TreeBasedTable<String, String, List<NetworkIntent>> groups = TreeBasedTable.create();
+    for (NetworkIntent intent : allIntents) {
+      if (holds.test(intent)) {
+        intact.add(intent);
+      } else {
+        violated.add(intent);
+        groups
+            .row(intent.getDevice())
+            .computeIfAbsent(intent.getVrf(), k -> new ArrayList<>())
+            .add(intent);
       }
     }
 
     List<DeviceTrigger> triggers = new ArrayList<>();
-    for (List<NetworkIntent> group : violatedByDevVrf.values()) {
-      String device = group.get(0).getDevice();
-      String vrf = group.get(0).getVrf();
-
-      Set<Prefix> repairPrefixes = new LinkedHashSet<>();
-      Set<SymbolicConstraint> goals = new LinkedHashSet<>();
-      List<BatfishSimulationAdapter.ForwardingRow> aclBlocked = new ArrayList<>();
-
-      for (NetworkIntent intent : group) {
-        goals.addAll(intent.getGoalConstraints());
-        for (Prefix member : intent.getTarget().getMembers()) {
-          if (repairPrefixes.add(member)) {
-            for (BatfishSimulationAdapter.ForwardingRow row :
-                inspector.getAclBlockedRows(vrf, device, member)) {
-              aclBlocked.add(row);
-            }
-          }
-        }
-      }
-
-      // Bundle intact prefixes sharing any policy object with this trigger's repair prefixes.
-      Map<Prefix, List<NetworkIntent>> vrfIntactByPrefix =
-          intactByVrfAndPrefix.getOrDefault(vrf, Collections.emptyMap());
-      Set<Prefix> protectedPrefixes = new LinkedHashSet<>();
-      for (Prefix rp : repairPrefixes) {
-        for (String cfgKey : inspector.getConfigsForPrefix(rp)) {
-          for (Prefix sibling : inspector.getPrefixesForConfig(cfgKey)) {
-            if (!repairPrefixes.contains(sibling) && vrfIntactByPrefix.containsKey(sibling)) {
-              protectedPrefixes.add(sibling);
-            }
-          }
-        }
-      }
-
-      Set<NetworkIntent> protectedIntentSet = new LinkedHashSet<>();
-      for (Prefix pp : protectedPrefixes) {
-        protectedIntentSet.addAll(vrfIntactByPrefix.getOrDefault(pp, Collections.emptyList()));
-      }
-      // Protect intact intents on the same (device, vrf) without polluting repairPrefixes.
-      for (NetworkIntent intent : intact) {
-        if (device.equals(intent.getDevice()) && vrf.equals(intent.getVrf())) {
-          protectedIntentSet.add(intent);
-          for (Prefix p : intent.getTarget().getMembers()) {
-            if (!repairPrefixes.contains(p)) {
-              protectedPrefixes.add(p);
-            }
-          }
-        }
-      }
-
-      triggers.add(
-          new DeviceTrigger(
-              device,
-              vrf,
-              repairPrefixes,
-              protectedPrefixes,
-              group,
-              new ArrayList<>(protectedIntentSet),
-              goals,
-              aclBlocked));
+    for (List<NetworkIntent> group : groups.values()) {
+      triggers.add(new DeviceTrigger(group));
     }
-
     return new LocalizationResult(intact, violated, triggers);
   }
 
@@ -357,23 +230,21 @@ public final class TriggerLocalizer {
   @Nonnull
   public static LocalizationResult localize(
       @Nonnull BatfishSimulationAdapter.SimulationSnapshot snapshot,
-      @Nonnull PolicySliceInspector inspector,
       @Nonnull List<SpecPredicate> allSpecs) {
-    return localize(snapshot, inspector, allSpecs, Configuration.DEFAULT_VRF_NAME);
+    return localize(snapshot, allSpecs, Configuration.DEFAULT_VRF_NAME);
   }
 
   /** Evaluates Cornetto {@link SpecPredicate}s on {@code vrf} by adapting them to intents. */
   @Nonnull
   public static LocalizationResult localize(
       @Nonnull BatfishSimulationAdapter.SimulationSnapshot snapshot,
-      @Nonnull PolicySliceInspector inspector,
       @Nonnull List<SpecPredicate> allSpecs,
       @Nonnull String vrf) {
     List<NetworkIntent> intents = new ArrayList<>(allSpecs.size());
     for (SpecPredicate sp : allSpecs) {
       intents.add(NetworkIntent.fromSpecPredicate(sp, vrf));
     }
-    return localizeIntents(snapshot, inspector, intents, IntentEvaluator.DEFAULT);
+    return localizeIntents(snapshot, intents, IntentEvaluator.DEFAULT);
   }
 
   /** Derives deterministic local goal constraints from a Cornetto {@link SpecPredicate}. */

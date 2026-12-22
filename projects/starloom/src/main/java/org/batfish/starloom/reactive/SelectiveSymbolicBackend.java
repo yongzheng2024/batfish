@@ -154,8 +154,7 @@ public final class SelectiveSymbolicBackend implements SimulationBackend {
     SimulationSnapshot concreteSnap = BatfishSimulationAdapter.simulateFromConfigurations(mutated);
     PolicySliceInspector concreteInspector = new PolicySliceInspector(concreteSnap);
     LocalizationResult concreteLoc =
-        TriggerLocalizer.localizeIntents(
-            concreteSnap, concreteInspector, allIntents, intentEvaluator);
+        TriggerLocalizer.localizeIntents(concreteSnap, allIntents, intentEvaluator);
 
     if (!concreteLoc.isAllSatisfied()) {
       List<String> errors = new ArrayList<>(symResult.getConflicts());
@@ -227,8 +226,7 @@ public final class SelectiveSymbolicBackend implements SimulationBackend {
       }
       PolicySliceInspector symInspector = new PolicySliceInspector(symSnap);
       LocalizationResult symLoc =
-          TriggerLocalizer.localizeFromSymbolicResult(
-              symInspector, allIntents, evaluation.getSymbolicResult());
+          TriggerLocalizer.localizeFromSymbolicResult(allIntents, evaluation.getSymbolicResult());
       return new ExpansionState(symSnap, symInspector, symLoc, false);
     }
 
@@ -243,8 +241,7 @@ public final class SelectiveSymbolicBackend implements SimulationBackend {
     }
     SimulationSnapshot snap = BatfishSimulationAdapter.simulateFromConfigurations(mutated);
     PolicySliceInspector inspector = new PolicySliceInspector(snap);
-    LocalizationResult loc =
-        TriggerLocalizer.localizeIntents(snap, inspector, allIntents, intentEvaluator);
+    LocalizationResult loc = TriggerLocalizer.localizeIntents(snap, allIntents, intentEvaluator);
     return new ExpansionState(snap, inspector, loc, true);
   }
 }

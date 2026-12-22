@@ -99,7 +99,9 @@ public final class AclExpansionTest {
     assertFalse(new ConstraintEvaluator(reference).evaluate(reach()));
     assertFalse(new ConstraintEvaluator(state.getSnapshot()).evaluate(reach()));
     assertEquals(1, state.getLocalization().getTriggers().size());
-    assertEquals(1, state.getLocalization().getTriggers().get(0).getAclBlockedRows().size());
+    assertEquals(
+        ImmutableSet.of(P), state.getLocalization().getTriggers().get(0).getRepairPrefixes());
+    assertEquals(1, state.getInspector().getAclBlockedRows("r1", P).size());
     String action = state.getInspector().getAclBlockedRows("r1", P).get(0).getAction();
     assertTrue(action, action.contains(inbound ? "blocked_in" : "blocked_out"));
     for (SimulationSnapshot snap : ImmutableList.of(reference, state.getSnapshot())) {
@@ -274,11 +276,8 @@ public final class AclExpansionTest {
                 new MessageScope("BLUE", "ipv4-unicast", ImmutableList.of(ONE)),
                 ImmutableList.of(blueReach),
                 0));
-    int localized = state.getLocalization().getTriggers().get(0).getAclBlockedRows().size();
-    assertEquals(
-        "BLUE blocked rows localized=" + localized + ", repair=" + reply.getStatus(),
-        ImmutableList.of(1, ReplyStatus.CONDITIONAL),
-        ImmutableList.of(localized, reply.getStatus()));
+    assertEquals("BLUE", state.getLocalization().getTriggers().get(0).getVrf());
+    assertEquals(ReplyStatus.CONDITIONAL, reply.getStatus());
   }
 
   @Test
@@ -311,7 +310,9 @@ public final class AclExpansionTest {
             .contains("incoming"));
     ExpansionState state = expand(base, first, reach());
     assertFalse(new ConstraintEvaluator(state.getSnapshot()).evaluate(reach()));
-    assertEquals(1, state.getLocalization().getTriggers().get(0).getAclBlockedRows().size());
+    assertEquals(
+        ImmutableSet.of(P), state.getLocalization().getTriggers().get(0).getRepairPrefixes());
+    assertEquals(1, state.getInspector().getAclBlockedRows("r1", P).size());
     ReactiveDeviceHandler h =
         handler(
             state.getSnapshot(),

@@ -155,6 +155,60 @@ public final class BgpRepairContributorTest {
   }
 
   @Test
+  public void testIsolationExtendsCheckedDenyListAndRetainsFallback() throws IOException {
+    String policy =
+        "ip prefix-list EXCLUDE permit 203.0.113.0/24\n"
+            + "route-map EXPORT deny 7\n match ip address prefix-list EXCLUDE\n!\n"
+            + PERMIT
+            + "!\n";
+    SimulationSnapshot base = pair("", policy, NET_P + NET_Q + EXPORT);
+    SymbolicConstraint goal = present(VRF, "r1", ONE, false);
+    NetworkIntent keep = intact(SpecPredicate.Type.REACHABILITY, "r1", Q, null);
+    ReactiveReply reply =
+        request(handler(base, ImmutableList.of(keep), new BgpPolicyRepairContributor()), goal);
+    for (Option option : matching(reply, o -> has(o, Kind.ADD_PREFIX_LIST_ENTRY))) {
+      assertThat(option.getEdits(), hasSize(1));
+      StarLoomEdit entry = option.getEdits().get(0);
+      assertThat(entry.getTargetObject(), equalTo("EXCLUDE"));
+      assertThat(entry.getParams().get("action"), equalTo("PERMIT"));
+      assertThat(entry.getParams().get("prefix"), equalTo(P.toString()));
+      assertTrue(verify(base, option, goal).evaluateIntent(keep));
+    }
+    for (Option option :
+        matching(reply, o -> has(o, Kind.ADD_RM_CLAUSE) && !has(o, Kind.CREATE_ROUTE_MAP))) {
+      assertTrue(verify(base, option, goal).evaluateIntent(keep));
+    }
+  }
+
+  @Test
+  public void testSkipIneffectiveDenyListExtensions() throws IOException {
+    String policy =
+        "ip prefix-list FIRST deny 192.0.2.0/24\n"
+            + "ip prefix-list BOTH permit 203.0.113.0/24\n"
+            + "ip prefix-list LATE permit 203.0.113.0/24\n"
+            + "ip community-list standard REQUIRED permit 65000:42\n"
+            + "route-map EXPORT deny 5\n"
+            + " match ip address prefix-list FIRST\n"
+            + "!\n"
+            + "route-map EXPORT deny 7\n"
+            + " match ip address prefix-list BOTH\n"
+            + " match community REQUIRED\n"
+            + "!\n"
+            + PERMIT
+            + "!\n"
+            + "route-map EXPORT deny 20\n match ip address prefix-list LATE\n!\n";
+    SimulationSnapshot base = pair("", policy, NET_P + NET_Q + EXPORT);
+    SymbolicConstraint goal = present(VRF, "r1", ONE, false);
+    ReactiveReply reply = demand(base, goal, new BgpPolicyRepairContributor());
+    for (Option option : matching(reply, o -> true)) {
+      assertFalse(has(option, Kind.ADD_PREFIX_LIST_ENTRY));
+    }
+    for (Option option : matching(reply, o -> has(o, Kind.ADD_RM_CLAUSE))) {
+      verify(base, option, goal);
+    }
+  }
+
+  @Test
   public void testIsolationFiltersOnlyDemandedPrefix() throws IOException {
     SimulationSnapshot base = pair("", PERMIT + "!\n", NET_P + NET_Q + EXPORT);
     SymbolicConstraint goal = present(VRF, "r1", ONE, false);
