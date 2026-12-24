@@ -4,4 +4,5 @@
 *.class binary
 *.zip binary
 *.png binary
+*.pdf binary
 /tests/parsing-tests/networks/unit-tests/configs/ios_banner_dos binary
