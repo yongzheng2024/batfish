@@ -50,3 +50,12 @@ smts/__pycache__
 
 # pyenv files
 /.python-version
+
+# Local IDE, Bazel 7 module stubs, paper drafts, and generated SMT outputs
+/.ijwb/
+/MODULE.bazel
+/MODULE.bazel.lock
+/drafts/
+/smts/*
+!/smts/smt_output_0000/
+
