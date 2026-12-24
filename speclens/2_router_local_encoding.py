@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build property-scoped and router-local SMT encodings.
 
-Each router slice contains all peers' best routes and export policies, then
-the local import policies, best-route selection, and final best route.
+Each BGP slice includes all peers' export policies toward this router,
+its own import policies and its own best-route selection. Peer best routes
+and control forwarding are boundary inputs. Local forwarding follows selection.
 """
 
 import re
@@ -46,6 +47,13 @@ from utils.util_smt import (
     serialize_smt2_sexpr,
     slice_smt_dependency_closure,
     tokenize_smt2_sexpr,
+)
+
+
+# Only the main query's helpers are global. SESSION and NEXTHOP reachability
+# equations implement routing and must survive the device projection.
+_GLOBAL_PROPERTY = re.compile(
+    r"\|\d+_(?:GLOBAL-PROPERTY_|(?:SLICE-MAIN_)?_(?:reachable(?:-id)?|load|path-length|on-loop)_)"
 )
 
 
@@ -134,36 +142,29 @@ class RouterLocalEncodingBuilder:
             raise ValueError(f"Invalid router names: {invalid_names}")
 
     def _compile_regex_patterns(self) -> None:
-        """Compile ownership and removable-reachability patterns."""
+        """Compile main-slice variable ownership patterns."""
         verbose_info(
             self.verbose_flag,
             "Step 1: Initializing priority templates...",
         )
-        remove_templates = [r"reachable_{router}", r"reachable-id_{router}"]
         routers_alt = (
             "(?:"
             + "|".join(map(re.escape, self._routers_longest_first))
             + ")"
         )
-        self._remove_patterns = tuple(
-            re.compile(template.format(router=routers_alt))
-            for template in remove_templates
-        )
+        prefix = "0_SLICE-MAIN_" if self.model_igp else "0_"
         local_route_alternatives = "|".join(self._LOCAL_ROUTE_KINDS)
-        self._local_route_any = re.compile(
-            rf"_(?P<router>{routers_alt})_"
-            rf"(?:{local_route_alternatives})"
+        self._local_route = re.compile(
+            rf"\|{prefix}(?P<router>{routers_alt})_(?P<kind>{local_route_alternatives})_"
         )
-        self._low_any = re.compile(
-            rf"(?:CONTROL-FORWARDING|DATA-FORWARDING)_(?P<router>{routers_alt})"
+        self._bgp_export = re.compile(
+            rf"\|{prefix}(?P<router>{routers_alt})_BGP_(?:SINGLE-)?EXPORT_"
         )
-        self._local_route_any_slice = re.compile(
-            rf"0_SLICE-MAIN_(?P<router>{routers_alt})_"
-            rf"(?:{local_route_alternatives})"
+        self._forwarding = re.compile(
+            rf"\|{prefix}(?:CONTROL|DATA)-FORWARDING_(?P<router>{routers_alt})_"
         )
-        self._low_any_slice = re.compile(
-            rf"0_SLICE-MAIN_(?:CONTROL-FORWARDING|DATA-FORWARDING)_"
-            rf"(?P<router>{routers_alt})"
+        self._acl = re.compile(
+            rf"\|{prefix}_(?P<router>{routers_alt})_[^|]+_(?:INBOUND|OUTBOUND)_"
         )
 
     def _load_program(
@@ -242,8 +243,11 @@ class RouterLocalEncodingBuilder:
             ssa_variable = match_ssa_definition_variable(line)
             if ssa_variable:
                 self.state.ssa_dependencies[ssa_variable].add(line)
-            is_route_dependency = self._index_route_dependency(line)
-            if self._assign_assertion(line) or is_route_dependency:
+            owners = self._local_owners(line)
+            is_route_dependency = self._index_route_dependency(line, owners)
+            for router in owners:
+                self.state.assertions_by_router[router].add(line)
+            if owners or is_route_dependency:
                 continue
             if self._index_supporting_dependencies(line):
                 continue
@@ -257,56 +261,31 @@ class RouterLocalEncodingBuilder:
             "to be added to all files.",
         )
 
-    def _should_remove_assertion(self, line: str) -> bool:
-        """Remove global reachability helpers outside the local route model."""
-        if self.model_igp:
-            if "0_SLICE-MAIN__reachable" in line:
-                return True
-            if "__reachable" in line and any(
-                token in line for token in ("0_SLICE-", "0_NEXTHOP-", "0_SESSION-")
-            ):
-                return False
-        return any(pattern.search(line) for pattern in self._remove_patterns)
+    @staticmethod
+    def _should_remove_assertion(line: str) -> bool:
+        """Match global variable namespaces, never substrings of device names."""
+        return _GLOBAL_PROPERTY.search(line) is not None
 
-    def _assign_assertion(self, line: str) -> bool:
-        """Assign an assertion to its router owners when ownership is direct."""
-        if self.model_igp:
-            assigned_routers = {
-                match.group("router")
-                for match in self._local_route_any_slice.finditer(line)
-            }
-            if not assigned_routers and self._has_device_slice_variable(line):
-                for router in self.routers:
-                    self.state.assertions_by_router[router].add(line)
-                return True
-            if not assigned_routers:
-                assigned_routers = {
-                    match.group("router")
-                    for match in self._low_any_slice.finditer(line)
-                }
-        else:
-            assigned_routers = {
-                match.group("router")
-                for match in self._local_route_any.finditer(line)
-            }
-            if not assigned_routers:
-                assigned_routers = {
-                    match.group("router")
-                    for match in self._low_any.finditer(line)
-                }
+    def _local_owners(self, line: str) -> Set[str]:
+        """Find the devices whose local decision this assertion constrains."""
+        routes = list(self._local_route.finditer(line))
+        if routes:
+            owners = {m.group("router") for m in routes}
+            # The sender's best route is an input to the export policy. Pull
+            # that policy into each receiver through its export dependency.
+            senders = {m.group("router") for m in self._bgp_export.finditer(line)}
+            if senders:
+                importers = {m.group("router") for m in routes if m.group("kind") == "BGP_IMPORT"}
+                owners -= senders - importers
+            return owners
 
-        assigned_routers = {
-            router
-            for router in assigned_routers
-            if not self._is_bgp_outbound_export_assertion(line, router)
-        }
-
-        if assigned_routers:
-            for router in assigned_routers:
-                self.state.assertions_by_router[router].add(line)
-            return True
-
-        return False
+        for pattern in (self._forwarding, self._acl):
+            owners = {match.group("router") for match in pattern.finditer(line)}
+            if owners:
+                return owners
+        if self.model_igp and self._has_device_slice_variable(line):
+            return set(self.routers)
+        return set()
 
     def _has_device_slice_variable(self, line: str) -> bool:
         """Retain complete underlay resolution and TCP session probe constraints."""
@@ -320,30 +299,9 @@ class RouterLocalEncodingBuilder:
                     return True
         return False
 
-    def _is_bgp_outbound_export_assertion(self, line: str, router: str) -> bool:
-        """Return whether an assertion sends a local BGP route toward a peer."""
+    def _index_route_dependency(self, line: str, owners: Set[str]) -> bool:
+        """Index producers. A receiver using a BGP export does not define it."""
         variables = self._symbolic_variables(line)
-        router_prefixes = (
-            f"0_{router}_",
-            f"0_SLICE-MAIN_{router}_",
-        )
-        local_variables = [
-            variable
-            for variable in variables
-            if variable.strip("|").startswith(router_prefixes)
-        ]
-        has_local_export = any(
-            "_BGP_EXPORT" in variable for variable in local_variables
-        )
-        has_local_import = any(
-            "_BGP_IMPORT" in variable for variable in local_variables
-        )
-        return has_local_export and not has_local_import
-
-    def _index_route_dependency(self, line: str) -> bool:
-        """Index route producers independently of router ownership."""
-        variables = self._symbolic_variables(line)
-        has_bgp_import = any("_BGP_IMPORT" in variable for variable in variables)
         dependency_variables = [
             variable
             for variable in variables
@@ -358,10 +316,10 @@ class RouterLocalEncodingBuilder:
                 # would also fix peer MAIN RIBs and contradict the boundary assumptions
                 # after a metric change. Only SPF definitions are shared producers.
                 continue
-            # BGP EXPORT -> IMPORT assertions consume an exported route. They
-            # already belong to the receiving router and must not be pulled into
-            # another router merely because it references that export record.
-            if has_bgp_import and "_BGP_EXPORT" in variable:
+            # Minesweeper may inline a peer export directly into the receiver's
+            # best-route equation, with no explicit IMPORT record. Following such
+            # consumers would import the receiver's RIB into every other consumer.
+            if owners and self._bgp_export.match(variable):
                 continue
             self.state.route_dependencies[variable].add(line)
             indexed = True

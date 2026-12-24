@@ -14,6 +14,9 @@ spec.loader.exec_module(stage2)
 from utils.util_smt import require_successful_z3_output, run_z3_text
 
 
+FORWARDING_PROPERTIES = ('reachability_new', 'isolation_new', 'load_balancing_new', 'waypointing_new')
+
+
 class FixedPointBuilder(stage2.RouterLocalEncodingBuilder):
     def _resolve_dependencies(self):
         indexes = (self.state.route_dependencies, self.state.config_dependencies,
@@ -36,6 +39,136 @@ class FixedPointBuilder(stage2.RouterLocalEncodingBuilder):
 
 
 class RouterClosureTest(unittest.TestCase):
+    def test_global_forwarding_properties_do_not_constrain_local_forwarding(self):
+        for model_igp in (False, True):
+            with self.subTest(model_igp=model_igp), tempfile.TemporaryDirectory() as tmp:
+                builder = stage2.RouterLocalEncodingBuilder(['r'], Path(tmp), model_igp)
+                prefix = '0_SLICE-MAIN_' if model_igp else '0_'
+                data = f'|{prefix}DATA-FORWARDING_r_eth0|'
+                reach = '|0_GLOBAL-PROPERTY_reach_r|'
+                for kind in FORWARDING_PROPERTIES:
+                    root = f'|0_GLOBAL-PROPERTY_{kind}_r|'
+                    self.assertTrue(builder._should_remove_assertion(f'(assert (not {root}))'))
+                    self.assertTrue(builder._should_remove_assertion(
+                        f'(assert (= {root} (and {data} {reach})))'))
+                self.assertFalse(builder._should_remove_assertion(f'(assert (= {data} true))'))
+
+    def test_slice_keeps_related_forwarding_and_fullsym_keeps_negation(self):
+        for igp in (False, True):
+            for kind in FORWARDING_PROPERTIES:
+                with self.subTest(igp=igp, kind=kind), tempfile.TemporaryDirectory() as tmp:
+                    directory = Path(tmp)
+                    prefix = '0_SLICE-MAIN_' if igp else '0_'
+                    # The router name contains a legacy reachability substring.
+                    router = 'unreachable_r'
+                    root = f'|0_GLOBAL-PROPERTY_{kind}_{router}|'
+                    reach = f'|0_GLOBAL-PROPERTY_reach_{router}|'
+                    best = f'|{prefix}{router}_OVERALL_BEST_None_permitted|'
+                    control = f'|{prefix}CONTROL-FORWARDING_{router}_eth0|'
+                    data = f'|{prefix}DATA-FORWARDING_{router}_eth0|'
+                    acl = f'|{prefix}_{router}_eth0_OUTBOUND_block|'
+                    # This unused interface has no dependency on the property or RIB.
+                    idle_control = f'|{prefix}CONTROL-FORWARDING_{router}_eth1|'
+                    idle_data = f'|{prefix}DATA-FORWARDING_{router}_eth1|'
+                    variables = (root, reach, best, control, data, acl, idle_control, idle_data)
+                    predicate = f'(not {reach})' if kind == 'isolation_new' else reach
+                    goal = f'(not (and true (not {root})))'
+                    lines = [f'(declare-fun {v} () Bool)' for v in variables] + [
+                        f'(assert {best})', f'(assert (= {control} {best}))',
+                        f'(assert (= {acl} false))', f'(assert (= {data} (and {control} {acl})))',
+                        f'(assert (= {idle_control} false))', f'(assert (= {idle_data} {idle_control}))',
+                        f'(assert (= {reach} {data}))', f'(assert (= {root} {predicate}))',
+                        f'(assert {goal})',
+                    ]
+                    (directory / 'raw').write_text('\n'.join(lines))
+                    (directory / 'roots').write_text(root)
+                    (directory / 'goal').write_text(goal)
+                    global_slice = stage2.build_property_smt_slice(
+                        directory / 'raw', directory / 'roots', directory / 'verification')
+                    baseline = stage2.build_global_subspec_encoding(
+                        directory / 'goal', global_slice, directory / 'baseline')
+                    self.assertIn(f'(assert (and true (not {root})))', baseline)
+                    builder = stage2.RouterLocalEncodingBuilder(['r', router], directory, igp)
+                    declarations = [line for line in global_slice if line.startswith('(declare')]
+                    assertions = [line for line in global_slice if line.startswith('(assert')]
+                    builder._load_program(declarations, assertions)
+                    builder._classify_assertions()
+                    builder._validate_classification()
+                    builder._resolve_dependencies()
+                    local = builder._final_assertions(router)
+                    program = '\n'.join([*builder._required_declarations(local), *local])
+                    self.assertNotIn('GLOBAL-PROPERTY_', program)
+                    self.assertNotIn(acl, '\n'.join(builder._final_assertions('r')))
+                    for v in (control, data, acl):
+                        self.assertIn(v, program)
+                    for v in (idle_control, idle_data):
+                        self.assertNotIn(v, '\n'.join(global_slice))
+                        self.assertNotIn(v, '\n'.join(baseline))
+                        self.assertNotIn(v, program)
+                    # The ACL blocks delivery. Negated isolation requires reachability.
+                    verification, synthesis = (
+                        ('sat', 'unsat') if kind == 'isolation_new' else ('unsat', 'sat'))
+                    for query, result in [
+                        ('\n'.join(global_slice), verification), ('\n'.join(baseline), synthesis),
+                        (program, 'sat'),
+                        (program + f'\n(assert (or (not {control}) {data}))', 'unsat'),
+                    ]:
+                        self.assertEqual(require_successful_z3_output(
+                            run_z3_text(query + '\n(check-sat)'), kind), result)
+
+    def test_bgp_export_consumers_stop_at_receiver_boundary(self):
+        # Sender b exports to a and c. Router a uses a filtered import.
+        # Router c reads its export directly after import/export merging.
+        for prefix in ('0_', '0_SLICE-MAIN_'):
+            for kind in ('EXPORT_to_a', 'SINGLE-EXPORT_'):
+                with self.subTest(prefix=prefix, kind=kind), tempfile.TemporaryDirectory() as tmp:
+                    a, b, c = (f'|{prefix}{router}_OVERALL_BEST_None_permitted|'
+                               for router in ('a', 'b', 'c'))
+                    export = f'|{prefix}b_BGP_{kind}_permitted|'
+                    other = (export if kind == 'SINGLE-EXPORT_'
+                             else f'|{prefix}b_BGP_EXPORT_to_c_permitted|')
+                    imported = f'|{prefix}a_BGP_IMPORT_from_b_permitted|'
+                    declarations = [f'(declare-fun {v} () Bool)' for v in sorted({
+                        a, b, c, export, other, imported, 'Config_a_in', 'Config_b_out'})]
+                    policy = f'(assert (= {export} (and {b} Config_b_out)))'
+                    inbound = f'(assert (= {imported} (and {export} Config_a_in)))'
+                    select = f'(assert (= {a} {imported}))'
+                    merged = f'(assert (= {c} {other}))'
+                    other_policy = policy if other == export else f'(assert (= {other} {b}))'
+                    assertions = [policy, inbound, select, merged, f'(assert {b})']
+                    if other != export:
+                        assertions.append(other_policy)
+                    builder = stage2.RouterLocalEncodingBuilder(
+                        ['a', 'b', 'c'], Path(tmp), model_igp=prefix != '0_')
+                    builder._load_program(declarations, assertions)
+                    builder._classify_assertions()
+                    builder._validate_classification()
+                    builder._resolve_dependencies()
+                    local = builder._final_assertions('a')
+                    for line in (policy, inbound, select):
+                        self.assertIn(line, local)
+                    self.assertNotIn(merged, local)
+                    self.assertNotIn(f'(assert {b})', local)
+                    self.assertNotIn(policy, builder._final_assertions('b'))
+                    sibling = builder._final_assertions('c')
+                    self.assertNotIn(inbound, sibling)
+                    self.assertIn(merged, sibling)
+                    self.assertIn(other_policy, sibling)
+                    if other != export:
+                        self.assertNotIn(other_policy, local)
+                        self.assertNotIn(policy, sibling)
+                    # Either peer best-route value must remain possible. The
+                    # receiver selects a route iff both policies allow it.
+                    program = '\n'.join([*builder._required_declarations(local), *local])
+                    decision = f'(and {b} Config_b_out Config_a_in)'
+                    for condition, expected in [
+                        (b, 'sat'), (f'(not {b})', 'sat'),
+                        (f'(not (= {a} {decision}))', 'unsat'),
+                    ]:
+                        query = program + f'\n(assert {condition})\n(check-sat)'
+                        self.assertEqual(require_successful_z3_output(
+                            run_z3_text(query), 'export then import'), expected)
+
     def test_peer_owned_ssa_policy_definition_is_not_a_free_boundary_input(self):
         best = '|0_b_OVERALL_BEST_None_permitted|'
         exported = '|0_b_BGP_EXPORT_link_permitted|'
