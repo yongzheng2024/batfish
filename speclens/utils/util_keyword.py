@@ -15,7 +15,6 @@ OSPF_PEERS_FILE                     = "0_sim_ospf_peers.txt"
 
 HOSTNAMES_FILE                      = "0_all_hostnames.txt"
 INTERFACES_FILE                     = "0_all_interfaces.txt"
-DESTINATION_PORTS_FILE              = "0_smt_destination_ports.txt"
 DST_IPS_FILE                        = "0_all_dst_ips.txt"
 MODEL_IGP_FILE                      = "0_all_model_igp.txt"
 

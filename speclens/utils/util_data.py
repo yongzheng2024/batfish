@@ -184,7 +184,6 @@ class RouterLevelInputs:
     unused_control_forwarding: Set[str] = field(default_factory=set)
     history: HistoryEnumTables = field(default_factory=HistoryEnumTables)
     device_interfaces: Dict[str, Set[str]] = field(default_factory=dict)
-    destination_ports: Dict[str, Set[str]] = field(default_factory=dict)
 
 
 # Router-level analysis results.

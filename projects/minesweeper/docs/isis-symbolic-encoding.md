@@ -250,11 +250,10 @@ Competitive dynamic MAIN selection is still explicitly rejected.
 - `IsisProtocolHelper.exportNonIsisRouteToIsis`: a policy level override also updates external
   protocol and vendor administrative distance; a dedicated L1-default → L2 override test checks it.
 - `IbgpUserStudyTest`: test harness probes for a /32 stay inside the requested prefix.
-- `speclens/1_router_level_subspec.py`: tool expectation for a local /32 is local delivery,
-  not control-forwarding on the connected interface (including Juniper `lo0.0`), except for
-  explicitly designated terminal ports. `Encoder.computeEncoding` exports those ports in
-  `0_smt_destination_ports.txt` so the existing delivery-edge convention is available to SpecLens.
-  This metadata describes the query, not a solved forwarding value.
+- `speclens/1_router_level_subspec.py` treats an owned IP as local delivery, including on
+  Juniper `lo0.0` and on interfaces selected by the query. For a connected subnet, forwarding
+  depends on the packet's destination IP. `0_smt_destination_ports.txt` records the ports
+  selected by the query for diagnostics only.
 
 Simulation fixes use `// BUGFIX: ...`; the Python tool uses `# BUGFIX: ...`. These are separate
 categories: the VirtualRouter and IsisProtocolHelper items change Batfish protocol simulation. Find the annotations with

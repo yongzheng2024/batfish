@@ -60,7 +60,7 @@ ip ssh version 2
 !
 !
 interface Loopback0
-  ip address 70.0.114.0/32
+  ip address 172.16.114.101/32
 !
 interface Serial0
   ip address 10.0.204.1/31
@@ -103,7 +103,7 @@ interface Serial4
   no cdp enable
 !
 interface Ethernet0
-  ip address 70.0.114.0/31
+  ip address 172.16.114.0/31
   media-type gbic
   speed 1000
   duplex full
@@ -111,14 +111,20 @@ interface Ethernet0
   no cdp enable
 !
 interface Ethernet1
-  ip address 70.0.114.2/31
+  ip address 172.16.114.2/31
   media-type gbic
   speed 1000
   duplex full
   no negotiation auto
   no cdp enable
 !
+interface GigabitEthernet1/0
+ description External network
+ ip address 172.16.114.201 255.255.255.252
+ no shutdown
+!
 router bgp 114
+  bgp router-id 70.0.114.0
   bgp bestpath as-path multipath-relax
   network 70.0.114.0/24
   neighbor 10.0.204.0 remote-as 105
@@ -132,7 +138,7 @@ router bgp 114
   neighbor 10.0.224.0 remote-as 109
   neighbor 10.0.224.0 send-community
 !
-ip route 70.0.114.0/24 Null0
+ip route 70.0.114.0/24 GigabitEthernet1/0
 !
 !
 !

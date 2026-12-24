@@ -1383,9 +1383,7 @@ public class Encoder {
           "Cannot encode a network that has a static route with a dynamic next hop");
     }
 
-    // BUGFIX: Export the existing terminal-port convention for SpecLens. A terminal connected
-    // interface counts as delivery even for its own IP; other local addresses are absorbed.
-    // This is structural metadata, not a forwarding result inferred from the SMT solution.
+    // Export property scope for diagnostics. It never changes forwarding decisions.
     if (getId() == 0) {
       try (PrintWriter ports =
           new PrintWriter(new FileWriter(_outputDirectoryName + "/0_smt_destination_ports.txt"))) {
@@ -1410,14 +1408,17 @@ public class Encoder {
                 && !getGraph().isHost(edge.getPeer())
                 && getGraph().getOtherEnd().get(edge) != null
                 && edge.getEnd().getConcreteAddress() != null) {
-              hops.println(
-                  edge.getRouter()
-                      + "\t"
-                      + edge.getStart().getName()
-                      + "\t"
-                      + edge.getName()
-                      + "\t"
-                      + edge.getEnd().getConcreteAddress().getIp());
+              for (org.batfish.datamodel.ConcreteInterfaceAddress address :
+                  edge.getEnd().getAllConcreteAddresses()) {
+                hops.println(
+                    edge.getRouter()
+                        + "\t"
+                        + edge.getStart().getName()
+                        + "\t"
+                        + edge.getName()
+                        + "\t"
+                        + address.getIp());
+              }
             }
           }
         }

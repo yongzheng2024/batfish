@@ -88,7 +88,8 @@ synthetic `100.64.x/30` stubs; only the external side is modeled.
 
 - `hostname` = production peer name (must not start with a digit)
 - eBGP to the core on the production /30 or /31
-- **10** `network` statements + matching `ip route … Null0`
+- **10** `network` statements with matching static routes via the unpeered
+  [external interface](../README.md) `GigabitEthernet1/0`
 - Empty export communities (tagging happens on core import policies)
 
 **Per-core external count**

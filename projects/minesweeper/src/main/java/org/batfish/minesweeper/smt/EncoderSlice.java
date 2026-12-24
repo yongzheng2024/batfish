@@ -1888,6 +1888,20 @@ class EncoderSlice {
     return matches;
   }
 
+  /** A local receive requires a live attachment, but does not traverse an outbound ACL. */
+  BoolExpr receivesLocally(GraphEdge edge) {
+    Interface iface = edge.getStart();
+    if (!iface.getActive() || edge.isAbstract() || edge.isNullEdge()) {
+      return mkFalse();
+    }
+    SymbolicFailures failures = getSymbolicFailures();
+    ArithExpr attachment = failures.getInterfaceFailure(edge.getRouter(), iface.getName());
+    return mkAnd(
+        ownsDestination(iface),
+        mkEq(failures.getFailedStartVariable(edge), mkInt(0)),
+        mkEq(attachment != null ? attachment : failures.getFailedVariable(edge), mkInt(0)));
+  }
+
   /*
    * Constraints that define control-plane forwarding.
    * If there is some valid import, then control plane forwarding
@@ -1924,26 +1938,16 @@ class EncoderSlice {
 
           GraphEdge ge = e.getEdge();
 
-          // Connected routes should only forward if not absorbed by interface
-          GraphEdge other = getGraph().getOtherEnd().get(ge);
-          BoolExpr connectedWillSend;
-          if (other == null || getGraph().isHost(ge.getPeer())) {
-            BoolExpr ownAddress = ownsDestination(ge.getStart());
-            // NOTE: support absorbed connected routes temporarily by yongzheng2024 in 20250629
-            // * if the graph edge is destination ports, then always send out
-            // * otherwise, send out only if dstIp does not match the interface ip
-            // connectedWillSend = mkNot(ownAddress);
-            if (getEncoder().getDestPorts().contains(ge)) {
-              connectedWillSend = mkTrue();
-            } else {
-              connectedWillSend = mkNot(ownAddress);
+          // Forwarding is independent of which interfaces a property selects. Local
+          // addresses terminate here, even on a destination port or a secondary address.
+          BoolExpr canSend = mkTrue();
+          if (proto.isConnected()) {
+            GraphEdge other = getGraph().getOtherEnd().get(ge);
+            canSend = mkNot(ownsDestination(ge.getStart()));
+            if (other != null && !getGraph().isHost(ge.getPeer())) {
+              canSend = mkAnd(canSend, ownsDestination(other.getStart()));
             }
-          } else {
-            Ip ip = other.getStart().getConcreteAddress().getIp();
-            BitVecExpr val = getCtx().mkBV(ip.asLong(), 32);
-            connectedWillSend = mkEq(_symbolicPacket.getDstIp(), val);
           }
-          BoolExpr canSend = (proto.isConnected() ? connectedWillSend : mkTrue());
 
           BoolExpr sends = mkAnd(canSend, isBest);
 

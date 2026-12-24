@@ -108,20 +108,13 @@ public class PropertyChecker {
       }
       for (org.batfish.datamodel.ConcreteInterfaceAddress address :
           ge.getStart().getAllConcreteAddresses()) {
-        // Unknown peers/hosts identify attached subnets; router endpoints identify owned IPs.
+        // A host terminates only its owned addresses. An unmodeled link represents a subnet.
         IpWildcard dst =
             IpWildcard.create(
-                ge.getPeer() == null || g.isHost(ge.getRouter())
+                ge.getPeer() == null && !g.isHost(ge.getRouter())
                     ? address.getPrefix()
                     : address.getIp().toPrefix());
         headerSpace.setDstIps(AclIpSpace.union(headerSpace.getDstIps(), dst.toIpSpace()));
-      }
-      if (ge.getPeer() != null && g.isHost(ge.getRouter())) {
-        for (org.batfish.datamodel.ConcreteInterfaceAddress address :
-            ge.getEnd().getAllConcreteAddresses()) {
-          headerSpace.setNotDstIps(
-              AclIpSpace.union(headerSpace.getNotDstIps(), address.getIp().toIpSpace()));
-        }
       }
     }
   }
@@ -389,18 +382,6 @@ public class PropertyChecker {
     // copy before updating header space, so these changes don't get propagated to the answer
     HeaderLocationQuestion q = new HeaderLocationQuestion(qOrig);
     q.setHeaderSpace(q.getHeaderSpace().toBuilder().build());
-    // Infer dstIps and notDstIps in HeaderLocationQuestion HeaderSpace.
-    // * isExternal interface
-    //   + it can be any prefix, leave it unconstrained
-    //   + set headerSpace.setDstIps    (Collections.emptySet())
-    //   + set headerSpace.setNotDstIps (Collections.emptySet())
-    // * isNull (ge.getPeer() == null)
-    //   + set headerSpace.setDstIps    (ge.getStart() IpSpaces)
-    // * isHost
-    //   + set headerSpace.setDstIps    (ge.getStart() IpSpaces)
-    //   + set headerSpace.setNotDstIps (ge.getEnd()   exact Ip address)
-    // * otherwise
-    //   + set headerSpace.setDstIps    (ge.getStart() exact Ip address)
     inferDestinationHeaderSpace(graph, destPorts, q);
 
     // Identify all GraphEdges that are allowed to fail optionally.

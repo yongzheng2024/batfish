@@ -329,6 +329,11 @@ class CounterExample {
     String currentRouterName = routerName;
     while (true) {
       visitedRouters.add(currentRouterName);
+      for (GraphEdge edge : slice.getGraph().getEdgeMap().get(currentRouterName)) {
+        if (isTrue(slice.receivesLocally(edge))) {
+          return new Tuple<>(flow, new FlowTrace(FlowDisposition.ACCEPTED, hops, "ACCEPTED"));
+        }
+      }
       // Get the forwarding variables
       Map<GraphEdge, BoolExpr> dfwd = decisions.getDataForwarding().get(currentRouterName);
       Map<GraphEdge, BoolExpr> cfwd = decisions.getControlForwarding().get(currentRouterName);
@@ -370,12 +375,11 @@ class CounterExample {
             return new Tuple<>(flow, flowTrace);
           }
 
-          boolean isLoopback = slice.getGraph().isLoopback(graphEdge);
-          if (isLoopback) {
-            FlowTrace ft = new FlowTrace(FlowDisposition.ACCEPTED, hops, "ACCEPTED");
-            return new Tuple<>(flow, ft);
-          }
           if (graphEdge.getPeer() == null) {
+            if (proto.isStatic() && !graphEdge.isNullEdge()) {
+              return new Tuple<>(
+                  flow, new FlowTrace(FlowDisposition.EXITS_NETWORK, hops, "EXITS_NETWORK"));
+            }
             boolean isBgpPeering = slice.getGraph().getEbgpNeighbors().get(graphEdge) != null;
             if (isBgpPeering) {
               FlowTrace ft = new FlowTrace(FlowDisposition.ACCEPTED, hops, "ACCEPTED");
@@ -391,11 +395,6 @@ class CounterExample {
               return new Tuple<>(flow, flowTrace);
             }
           }
-          if (slice.getGraph().isHost(graphEdge.getPeer())) {
-            FlowTrace ft = new FlowTrace(FlowDisposition.ACCEPTED, hops, "ACCEPTED");
-            return new Tuple<>(flow, ft);
-          }
-
           currentRouterName = graphEdge.getPeer();
           found = true;
           break;
@@ -439,15 +438,6 @@ class CounterExample {
       if (!found) {
         BoolExpr permitted = symbolicRoute.getPermitted();
         if (boolVal(permitted)) {
-          // Check if there is an accepting interface
-          for (GraphEdge graphEdge : slice.getGraph().getEdgeMap().get(currentRouterName)) {
-            Interface interf = graphEdge.getStart();
-            if (interf.getAllConcreteAddresses().stream()
-                .anyMatch(a -> a.getIp().equals(flow.getDstIp()))) {
-              FlowTrace ft = new FlowTrace(FlowDisposition.ACCEPTED, hops, "ACCEPTED");
-              return new Tuple<>(flow, ft);
-            }
-          }
           FlowTrace flowTrace =
               new FlowTrace(
                   FlowDisposition.INSUFFICIENT_INFO,

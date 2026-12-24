@@ -241,10 +241,6 @@ class RouterLevelSubspecAnalyzer:
             ),
             history=load_history_enums(self.work_dir),
             device_interfaces=load_interfaces(self.work_dir),
-            destination_ports=(
-                load_interfaces(self.work_dir, util_keyword.DESTINATION_PORTS_FILE)
-                if (self.work_dir / util_keyword.DESTINATION_PORTS_FILE).exists() else {}
-            ),
         )
         self._validate_device_inventory()
         self.target_prefix = self._require_one_target_prefix(
@@ -563,13 +559,34 @@ class RouterLevelSubspecAnalyzer:
         path = self.work_dir / '0_physical_next_hops.txt'
         if not path.exists():
             return {}  # Legacy exports retain their original interface convention.
-        matches = {}
+        matches = defaultdict(list)
         destination = self.namer.name(f'{self.namer.variable_prefix}dst-ip')
         for line in path.read_text().splitlines():
             router, interface, edge, address = line.split('\t')
             if router == device and interface == route.nexthop_interface:
-                matches[edge] = f'(= {destination} (_ bv{int(ipaddress.IPv4Address(address))} 32))'
-        return matches
+                matches[edge].append(f'(= {destination} (_ bv{int(ipaddress.IPv4Address(address))} 32))')
+        if matches:
+            return {
+                edge: tests[0] if len(tests) == 1 else f"(or {' '.join(tests)})"
+                for edge, tests in matches.items()
+            }
+
+        # For a stub or loopback, the connected prefix can include the router's
+        # own IPs. Those packets terminate locally, while others leave the port.
+        local_ips = sorted({
+            int(ipaddress.IPv4Interface(r.network).ip)
+            for r in self.inputs.routes
+            if r.node == device and r.vrf == 'default'
+            and r.nexthop_interface == route.nexthop_interface
+            and r.protocol.lower() in (util_keyword.PROTOCOL_LOCAL, util_keyword.PROTOCOL_CONNECTED)
+            and r.prefix_length == 32
+            and self._route_matches_target(route, r.network)
+        })
+        if not local_ips:
+            return {}
+        tests = [f'(not (= {destination} (_ bv{ip} 32)))' for ip in local_ips]
+        condition = tests[0] if len(tests) == 1 else f"(and {' '.join(tests)})"
+        return {route.nexthop_interface: condition}
 
     def _selected_isis_next_hops(self, device: str, route: Route) -> Set[str]:
         # Match the concrete next-hop IP, not every parallel circuit to its router.
@@ -741,7 +758,6 @@ class RouterLevelSubspecAnalyzer:
             and route.vrf == "default"
             and route.protocol.lower() in (util_keyword.PROTOCOL_LOCAL, util_keyword.PROTOCOL_CONNECTED)
             and route.prefix_length == 32
-            and route.nexthop_interface not in self.inputs.destination_ports.get(device, set())
             and self._route_matches_target(route, target_prefix)
             for route in self.inputs.routes
         )
@@ -777,7 +793,6 @@ class RouterLevelSubspecAnalyzer:
         )
         # BUGFIX: A connected host address is received locally, not forwarded on its interface.
         # Derive ownership from simulation's local/connected host routes, including Juniper lo0.0.
-        # Explicit terminal ports retain the encoder's delivery-edge convention (exported metadata).
         control_state = control_analyzer.analyze(
             device, selected_routes, locally_delivered=self._is_local_destination(device, target_prefix)
         )

@@ -12,7 +12,6 @@ import java.util.Map.Entry;
 import java.util.Set;
 import org.batfish.minesweeper.Graph;
 import org.batfish.minesweeper.GraphEdge;
-import org.batfish.minesweeper.Protocol;
 
 /**
  * Instruments the network model with additional information that is useful for checking other
@@ -108,6 +107,23 @@ class PropertyAdder {
     return slice.mkIf(hasRecursiveRoute, largerIds, ctx.mkEq(id, zero));
   }
 
+  /** Terminate only on local receipt or a permitted exit from the modeled network. */
+  private BoolExpr delivered(List<GraphEdge> edges, Set<GraphEdge> destinations) {
+    BoolExpr result = _encoderSlice.mkFalse();
+    for (GraphEdge edge : edges) {
+      if (edge.isAbstract() || edge.isNullEdge() || !destinations.contains(edge)) {
+        continue;
+      }
+      result = _encoderSlice.mkOr(result, _encoderSlice.receivesLocally(edge));
+      if (edge.getPeer() == null && !_encoderSlice.getGraph().isHost(edge.getRouter())) {
+        result =
+            _encoderSlice.mkOr(
+                result, _encoderSlice.getForwardsAcross().get(edge.getRouter(), edge));
+      }
+    }
+    return result;
+  }
+
   /*
    * Add reachability information to the network for a destination edge.
    * Each router will have a boolean variable determining if it can reach
@@ -129,41 +145,9 @@ class PropertyAdder {
       String router = entry.getKey();
       List<GraphEdge> edges = entry.getValue();
       ArithExpr id = idVars.get(router);
-      // Add the base case, reachable if we forward to a directly connected interface
-      // TODO hasDirectRoute and isAbsorbed ??
-      BoolExpr hasDirectRoute = ctx.mkFalse();
-      BoolExpr isAbsorbed = ctx.mkFalse();
-      // if singleProtocol, call SymbolicDecisions BestNeighbor
-      // else,              call SymbolicDecisions BestNeighborPerProtocol
-      SymbolicRouteBV r = _encoderSlice.getBestNeighborPerProtocol(router, Protocol.CONNECTED);
-
-      for (GraphEdge ge : edges) {
-        if (!ge.isAbstract() && ges.contains(ge)) {
-          // If a host, consider reachable
-          if (g.isHost(router)) {
-            hasDirectRoute = ctx.mkTrue();
-            break;
-          }
-          // Reachable if we leave the network
-          if (ge.getPeer() == null) {
-            // router (outbound acl) <--> (inbound acl) peer router
-            // data_fwd(iface) = control_fwd(iface) and not outbound acl(iface)
-            BoolExpr fwdIface = _encoderSlice.getForwardsAcross().get(ge.getRouter(), ge);
-            assert (fwdIface != null);
-            hasDirectRoute = ctx.mkOr(hasDirectRoute, fwdIface);
-          }
-          // Also reachable if connected route and we use it despite not forwarding
-          if (r != null) {
-            BoolExpr reach =
-                ctx.mkAnd(r.getPermitted(), _encoderSlice.ownsDestination(ge.getStart()));
-            isAbsorbed = ctx.mkOr(isAbsorbed, reach);
-          }
-        }
-      }
-
       // Add the recursive case, where it is reachable through a neighbor
       BoolExpr recursive = recursiveReachability(ctx, slice, edges, idVars, router, id);
-      BoolExpr guard = ctx.mkOr(hasDirectRoute, isAbsorbed);
+      BoolExpr guard = delivered(edges, ges);
       BoolExpr cond = slice.mkIf(guard, ctx.mkEq(id, ctx.mkInt(1)), recursive);
       solver.add(cond);
     }
@@ -353,28 +337,6 @@ class PropertyAdder {
       List<GraphEdge> edges = entry.getValue();
       ArithExpr length = lenVars.get(router);
 
-      // If there is a direct route, then we have length 0
-      BoolExpr hasDirectRoute = ctx.mkFalse();
-      BoolExpr isAbsorbed = ctx.mkFalse();
-      SymbolicRouteBV r = _encoderSlice.getBestNeighborPerProtocol(router, Protocol.CONNECTED);
-
-      for (GraphEdge ge : edges) {
-        if (!ge.isAbstract() && ges.contains(ge)) {
-          // Reachable if we leave the network
-          if (ge.getPeer() == null) {
-            BoolExpr fwdIface = _encoderSlice.getForwardsAcross().get(ge.getRouter(), ge);
-            assert (fwdIface != null);
-            hasDirectRoute = ctx.mkOr(hasDirectRoute, fwdIface);
-          }
-          // Also reachable if connected route and we use it despite not forwarding
-          if (r != null) {
-            BoolExpr reach =
-                ctx.mkAnd(r.getPermitted(), _encoderSlice.ownsDestination(ge.getStart()));
-            isAbsorbed = ctx.mkOr(isAbsorbed, reach);
-          }
-        }
-      }
-
       // Otherwise, we find length recursively
       BoolExpr accNone = ctx.mkTrue();
       BoolExpr accSome = ctx.mkFalse();
@@ -390,7 +352,7 @@ class PropertyAdder {
         }
       }
 
-      BoolExpr guard = _encoderSlice.mkOr(hasDirectRoute, isAbsorbed);
+      BoolExpr guard = delivered(edges, ges);
       BoolExpr cond1 = _encoderSlice.mkIf(accNone, ctx.mkEq(length, minusOne), accSome);
       BoolExpr cond2 = _encoderSlice.mkIf(guard, ctx.mkEq(length, zero), cond1);
       solver.add(cond2);
@@ -429,27 +391,6 @@ class PropertyAdder {
       List<GraphEdge> edges = entry.getValue();
 
       ArithExpr load = loadVars.get(router);
-      BoolExpr hasDirectRoute = ctx.mkFalse();
-      BoolExpr isAbsorbed = ctx.mkFalse();
-      SymbolicRouteBV r = _encoderSlice.getBestNeighborPerProtocol(router, Protocol.CONNECTED);
-
-      for (GraphEdge ge : edges) {
-        if (!ge.isAbstract() && ges.contains(ge)) {
-          // if we leave the network
-          if (ge.getPeer() == null) {
-            BoolExpr fwdIface = _encoderSlice.getForwardsAcross().get(ge.getRouter(), ge);
-            assert (fwdIface != null);
-            hasDirectRoute = ctx.mkOr(hasDirectRoute, fwdIface);
-          }
-          // if connected route and we use it despite not forwarding
-          if (r != null) {
-            BoolExpr reach =
-                ctx.mkAnd(r.getPermitted(), _encoderSlice.ownsDestination(ge.getStart()));
-            isAbsorbed = ctx.mkOr(isAbsorbed, reach);
-          }
-        }
-      }
-
       ArithExpr acc = ctx.mkInt(0);
       for (GraphEdge edge : edges) {
         if (!edge.isAbstract()) {
@@ -462,9 +403,8 @@ class PropertyAdder {
           }
         }
       }
-      solver.add(ctx.mkEq(load, acc));
 
-      BoolExpr guard = _encoderSlice.mkOr(hasDirectRoute, isAbsorbed);
+      BoolExpr guard = delivered(edges, ges);
       BoolExpr cond = _encoderSlice.mkIf(guard, ctx.mkEq(load, one), ctx.mkEq(load, acc));
       solver.add(cond);
     }

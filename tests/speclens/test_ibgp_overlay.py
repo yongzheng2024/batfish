@@ -33,10 +33,6 @@ class OverlayContractTest(unittest.TestCase):
         state = control.analyze('c', [route], locally_delivered=True)
         self.assertFalse(state.active_interfaces)
         self.assertEqual(state.considered_interfaces, ('lo0.0', 'uplink'))
-        analyzer.inputs.destination_ports = {'c': {'lo0.0'}}
-        self.assertFalse(analyzer._is_local_destination('c', '10.255.0.1/32'))
-        self.assertEqual(control.analyze('c', [route]).active_interfaces, frozenset({'lo0.0'}))
-        analyzer.inputs.destination_ports = {}
         route.protocol = 'local'
         self.assertTrue(analyzer._is_local_destination('c', '10.255.0.1/32'))
         route.protocol = 'isisL2'
