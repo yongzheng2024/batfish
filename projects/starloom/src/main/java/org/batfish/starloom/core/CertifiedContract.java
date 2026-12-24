@@ -408,7 +408,7 @@ public final class CertifiedContract {
     private final boolean _fibAcyclic;
     @Nonnull private final ImmutableList<String> _certificationErrors;
 
-    SynthesisBundle(
+    public SynthesisBundle(
         Map<String, CertifiedContract> contractsByDevice,
         CertificationStatus status,
         boolean compositionalDischargeCertified,

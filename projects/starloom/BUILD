@@ -29,6 +29,16 @@ java_binary(
     ],
 )
 
+java_binary(
+    name = "slice_starloom_cli",
+    main_class = "org.batfish.starloom.slice.SliceStarLoom",
+    runtime_deps = [
+        ":starloom",
+        "@maven//:org_apache_logging_log4j_log4j_core",
+        "@maven//:org_apache_logging_log4j_log4j_slf4j_impl",
+    ],
+)
+
 junit_tests(
     name = "starloom_tests",
     size = "medium",
