@@ -2,7 +2,8 @@
   "properties": [
     {
       "description": "USER STUDY TASK 1: ECMP Reachability",
-      "type": "reachability",
+      "type": "load_balancing_new",
+      "numRoutes": 2,
       "ingressNodeRegex": "r3",
       "finalNodeRegex": "isp2",
       "dstIps": ["203.0.113.0/24"]
