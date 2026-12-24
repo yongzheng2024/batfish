@@ -27,7 +27,7 @@ RUNTIME_VAR_RE = re.compile(r'^\|?\d+_')
 PEER_OVERALL_BEST_RE = re.compile(r'^\|?\d+_(?P<device>[^_]+)_OVERALL_BEST_None_(?P<field>[A-Za-z0-9]+)\|?$')
 CTRL_FWD_RE = re.compile(r'^\|?\d+_CONTROL-FORWARDING_(?P<device>[^_]+)_(?P<iface>.+?)\|?$')
 FAILED_NODE_RE = re.compile(r'^\|?\d+_FAILED-NODE_(?P<device>[^_]+)\|?$')
-FAILED_EDGE_RE = re.compile(r'^\|?\d+_FAILED-EDGE_(?P<a>[^_]+)_(?P<b>[^_]+)\|?$')
+FAILED_EDGE_RE = re.compile(r'^\|?\d+_FAILED-EDGE_(?P<a>[^_]+)_(?P<b>.+)\|?$')
 
 
 def split_top_level_sexprs(text):
@@ -126,7 +126,7 @@ def _is_packet_header_var(bare):
     }
 
 
-def _classify_runtime_var(sym, unit_devices, ext_peer_edges, internal_edges):
+def _classify_runtime_var(sym, unit_devices, ext_peer_edges, internal_edges, all_devices=None):
     """Classify a `|0_...|` runtime variable into:
       'header'       : packet header variable (e.g. |0_dst-ip|)
       'local_owned'  : unit device's local routing/forwarding/failure or internal edge
@@ -150,6 +150,9 @@ def _classify_runtime_var(sym, unit_devices, ext_peer_edges, internal_edges):
         for p, _pi, loc, _li in ext_peer_edges:
             if (a == p and b == loc) or (a == loc and b == p):
                 return 'local_owned'
+        # Local non-peer interfaces on a unit device (e.g. null_interface, Loopback0, Loopback100)
+        if a in unit_devices and (all_devices is None or b not in all_devices):
+            return 'local_owned'
         return 'outside'
 
     m_cf = CTRL_FWD_RE.match(bare)
@@ -212,6 +215,7 @@ def slice_global_network(global_smt_text, global_iface, unit_devices, peer_bindi
     Returns (sliced_smt_text, sliced_iface_dict, slice_stats_dict).
     """
     unit_set = set(unit_devices)
+    all_devices = {row['device'] for row in global_iface.get('routing', [])}
     ext_peer_edges = []
     internal_edges = set()
     for b in peer_bindings:
@@ -295,7 +299,7 @@ def slice_global_network(global_smt_text, global_iface, unit_devices, peer_bindi
             continue
 
         classes = {
-            _classify_runtime_var(v, unit_set, ext_peer_edges, internal_edges)
+            _classify_runtime_var(v, unit_set, ext_peer_edges, internal_edges, all_devices)
             for v in runtime_vars
         }
         if 'outside' in classes:
@@ -403,7 +407,7 @@ def slice_global_network(global_smt_text, global_iface, unit_devices, peer_bindi
             continue
         if not RUNTIME_VAR_RE.match(name):
             continue
-        cls = _classify_runtime_var(name, unit_set, ext_peer_edges, internal_edges)
+        cls = _classify_runtime_var(name, unit_set, ext_peer_edges, internal_edges, all_devices)
         bare = name.strip('|')
         if cls in ('header', 'peer_boundary') or FAILED_NODE_RE.match(bare) or FAILED_EDGE_RE.match(bare):
             external_context.append(name)

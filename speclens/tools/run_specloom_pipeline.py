@@ -260,6 +260,8 @@ def main():
     parser.add_argument('--specs', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--scenario', default=None)
+    parser.add_argument('--engine', default='clean', choices=['slice', 'clean', 'legacy'],
+                        help='StarLoom engine backend (slice, clean, or legacy)')
     parser.add_argument('--open-objects', default=None,
                         help='Optional comma-separated device:kind:name list to restrict evaluated objects')
     parser.add_argument('--max-cost', type=int, default=10)
@@ -296,6 +298,7 @@ def main():
         '--configs', str(args.configs.resolve()),
         '--specs', str(args.specs.resolve()),
         '--scenario', scenario,
+        '--engine', args.engine,
         '--max-cost', str(args.max_cost),
         '--output', str(raw_handoff_tmp),
     ]

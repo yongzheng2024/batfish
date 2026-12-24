@@ -66,6 +66,10 @@ import org.batfish.starloom.reactive.StarLoomEngine.StarLoomResult;
 import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.PolicySliceInspector;
+import org.batfish.starloom.slice.SliceModel.SliceAction;
+import org.batfish.starloom.slice.SliceNegotiator.SearchConfig;
+import org.batfish.starloom.slice.SliceStarLoom;
+import org.batfish.starloom.slice.SliceStarLoom.SliceResult;
 import org.junit.rules.TemporaryFolder;
 
 /**
@@ -82,6 +86,7 @@ public final class StarLoomHandoffExporter {
     Path outputDir = null;
     String scenarioName = null;
     String engineMode = "clean";
+    boolean exportAllSlices = false;
     int maxCost = 10;
 
     for (int i = 0; i < args.length; i++) {
@@ -100,6 +105,9 @@ public final class StarLoomHandoffExporter {
           break;
         case "--engine":
           engineMode = args[++i];
+          break;
+        case "--export-all-slices":
+          exportAllSlices = true;
           break;
         case "--max-cost":
           maxCost = Integer.parseInt(args[++i]);
@@ -125,6 +133,11 @@ public final class StarLoomHandoffExporter {
     Files.createDirectories(outputDir);
     Files.createDirectories(Paths.get(smtPrefix));
 
+    if ("slice".equalsIgnoreCase(engineMode)) {
+      runSliceCoreHandoff(
+          configsDir, specsCsv, outputDir, scenarioName, maxCost, smtPrefix, exportAllSlices);
+      return;
+    }
     if ("clean".equalsIgnoreCase(engineMode)) {
       runCleanCoreHandoff(configsDir, specsCsv, outputDir, scenarioName, maxCost, smtPrefix);
       return;
@@ -712,6 +725,123 @@ public final class StarLoomHandoffExporter {
         handoffPath, synthesisUnits.size());
   }
 
+  private static void runSliceCoreHandoff(
+      Path configsDir,
+      Path specsCsv,
+      Path outputDir,
+      String scenarioName,
+      int maxCost,
+      String smtPrefix,
+      boolean exportAllSlices)
+      throws Exception {
+    long t0 = System.nanoTime();
+    List<SpecPredicate> specs = SpecPredicate.loadCornettoCsv(specsCsv);
+    SimulationSnapshot base = BatfishSimulationAdapter.simulateFromConfigsDir(configsDir);
+    SliceResult res =
+        SliceStarLoom.solvePredicates(base, specs, new SearchConfig(Math.max(6, maxCost), 4, 200));
+    long starloomMs = (System.nanoTime() - t0) / 1_000_000L;
+
+    System.out.printf(
+        "[StarLoom SlicePE] scenario=%s solved=%s expansions=%d sims=%d reqs=%d offers=%d replies=%d time=%dms%n",
+        scenarioName,
+        res.solved,
+        res.negotiation.expansions,
+        res.negotiation.simulations,
+        res.negotiation.requestsTrace.size(),
+        res.negotiation.offersTrace.size(),
+        res.negotiation.repliesTrace.size(),
+        starloomMs);
+
+    if (!res.solved || res.contracts == null || res.negotiation.solution == null) {
+      throw new IllegalStateException("StarLoom SlicePE did not find a solution");
+    }
+    for (SliceAction act : res.negotiation.solution.plan.actions) {
+      System.out.println("  SLICE_ACTION: " + act);
+    }
+
+    List<Map<String, Object>> synthesisUnits = new ArrayList<>();
+    List<Map<String, Object>> allSliceUnits = new ArrayList<>();
+    Path unitsDir = outputDir.resolve("units");
+    Files.createDirectories(unitsDir);
+    Set<Prefix> unionPrefixes = new TreeSet<>(res.network.trackedPrefixes);
+
+    for (CertifiedContract cc : res.contracts.getContractsByDevice().values()) {
+      if (!cc.isModified() && !exportAllSlices) {
+        continue;
+      }
+      BehaviorContract bc = cc.getBehaviorContract();
+      String device = bc.getOwner();
+      String vrf = bc.getVrf();
+      String unitId = device + "|" + vrf;
+
+      Set<Prefix> allTargetPrefixes = new TreeSet<>();
+      allTargetPrefixes.addAll(bc.getRepairPrefixes());
+      allTargetPrefixes.addAll(bc.getProtectedPrefixes());
+      if (exportAllSlices) {
+        allTargetPrefixes.addAll(res.network.trackedPrefixes);
+      }
+      unionPrefixes.addAll(allTargetPrefixes);
+
+      Map<String, Object> serializedContract = serializeCleanContract(cc);
+      if (exportAllSlices) {
+        // Ensure all tracked prefixes appear in protectedPrefixes for unchanged-slice Z3 audit.
+        Set<String> repairSet = new TreeSet<>((List<String>) serializedContract.get("repairPrefixes"));
+        Set<String> protSet = new TreeSet<>((List<String>) serializedContract.get("protectedPrefixes"));
+        for (Prefix p : allTargetPrefixes) {
+          if (!repairSet.contains(p.toString())) {
+            protSet.add(p.toString());
+          }
+        }
+        serializedContract.put("protectedPrefixes", new ArrayList<>(protSet));
+      }
+
+      Map<String, Object> unit = new LinkedHashMap<>();
+      unit.put("unitId", unitId);
+      unit.put("mode", "SINGLE_DEVICE");
+      unit.put("modified", cc.isModified());
+      unit.put("devices", Collections.singletonList(device));
+      unit.put("contracts", Collections.singletonList(serializedContract));
+      unit.put(
+          "peerBindings",
+          buildCleanPeerBindings(device, vrf, cc, allTargetPrefixes, base, null));
+      allSliceUnits.add(unit);
+      if (cc.isModified()) {
+        synthesisUnits.add(unit);
+        Path devUnitDir = unitsDir.resolve(device);
+        exportIsolatedDeviceSlice(configsDir, device, allTargetPrefixes, devUnitDir);
+        Files.write(
+            devUnitDir.resolve("contract_summary.txt"),
+            formatCleanContractSummary(cc).getBytes(StandardCharsets.UTF_8));
+      }
+    }
+
+    if (!unionPrefixes.isEmpty()) {
+      exportGlobalNetwork(configsDir, unionPrefixes, outputDir.resolve("global"), smtPrefix);
+    }
+
+    Map<String, Object> handoff = new LinkedHashMap<>();
+    handoff.put("schemaVersion", 2);
+    handoff.put("engine", "starloom_slice_pe");
+    handoff.put("scenario", scenarioName);
+    handoff.put("starloomMs", starloomMs);
+    handoff.put("bestCost", res.negotiation.solution.plan.totalCost());
+    handoff.put("contractsWitnessed", res.contracts.isFullyCertified());
+    handoff.put("dependencyGraphAcyclic", res.contracts.isCompositionalDischargeCertified());
+    handoff.put("fibAcyclic", res.contracts.isFibAcyclic());
+    handoff.put("synthesisUnits", synthesisUnits);
+    if (exportAllSlices) {
+      handoff.put("allSliceUnits", allSliceUnits);
+    }
+    handoff.put("uncoveredConsumerSlices", Collections.emptyList());
+
+    ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    Path handoffPath = outputDir.resolve("handoff.json");
+    mapper.writeValue(handoffPath.toFile(), handoff);
+    System.out.printf(
+        "[Handoff SlicePE] Wrote %s (%d modified unit(s), %d total slice unit(s))%n",
+        handoffPath, synthesisUnits.size(), allSliceUnits.size());
+  }
+
   private static Map<String, Object> serializeCleanContract(CertifiedContract cc) {
     BehaviorContract bc = cc.getBehaviorContract();
     Map<String, Object> out = new LinkedHashMap<>();
@@ -864,7 +994,9 @@ public final class StarLoomHandoffExporter {
         String protoStr = "NONE";
         if (adv && peerDevice != null) {
           ConvergedRoute peerRib =
-              sim.getMainRib().getOrDefault(p, Collections.emptyMap()).get(peerDevice);
+              sim != null
+                  ? sim.getMainRib().getOrDefault(p, Collections.emptyMap()).get(peerDevice)
+                  : null;
           if (peerRib != null) {
             if (peerRib.protocol == RoutingProtocol.CONNECTED) {
               protoStr = "CONNECTED";
