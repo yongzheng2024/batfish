@@ -73,10 +73,15 @@ def make_query(problem, specification, routes):
             guarantees.append(control == problem.expression(imports[row['interface']]['output']['accepted']))
             if 'data' in row:
                 guarantees.append(problem.expression(row['data']) == control)
+    # In cases 05 and 06 distinct route-maps call the same predicate. A policy
+    # attached only to protected, rejected imports can keep rejecting them.
+    accepting = {app['function'] for row in specification['requirements']
+                 if row['required_import']['accepted']
+                 for app in imports[row['peer_interface']]['applications']}
+    modes = problem.repair_modes(True)
     candidates = {}
-    for name, function in problem.functions.items():
-        if name not in problem.repair_modes(True):
-            continue
+    for name in modes:
+        function = problem.functions[name]
         if function.range() == z3.BoolSort():
             if problem.objects[name]['kind'] == 'community_list':
                 literals = {literal for row in routes['rows'] for literal in row['input']['communities']}
@@ -85,19 +90,21 @@ def make_query(problem, specification, routes):
                 body = f'(not (= (bvand argument0 (_ bv{mask} {width})) (_ bv0 {width})))'
             else:
                 body = 'true'
+        elif name not in accepting:
+            body = str(function.range().constructor(0).name())
         else:
             body = '(' + str(function.range().constructor(1).name()) + ' argument2 argument3 100' + (' argument5' if function.arity() == 6 else '') + ')'
         candidates[name] = body
-    return {'modes': problem.repair_modes(True), 'environment': environment.sexpr(),
+    return {'modes': modes, 'environment': environment.sexpr(),
             'guarantee': z3.And(*guarantees).sexpr(),
             'environment_variables': sorted(v.sexpr() for v in scalars(environment)),
             'candidates': candidates}, requirements
 
 
-def compile_case(driver, configs, prefixes, targets, output):
+def compile_case(driver, configs, prefixes, output, *, native=False):
     output.parent.mkdir(parents=True, exist_ok=True)
     request = output.parent / (output.name + '_request.json')
-    request.write_text(json.dumps({'prefixes': prefixes, 'targets': targets, 'nativeBaseline': not targets}, indent=2) + '\n')
+    request.write_text(json.dumps({'prefixes': prefixes, 'nativeBaseline': native}, indent=2) + '\n')
     environment = os.environ.copy()
     environment['SMT_DIRECTORY_PREFIX'] = str(output.parent / (output.name + '_scratch'))
     with (output.parent / (output.name + '_compile.log')).open('w') as log:
@@ -110,9 +117,10 @@ def check_case(source, output, driver):
     specification = json.loads((source / 'spec.json').read_text())
     routes = json.loads((source / 'route_attributes.json').read_text())
     kind = specification['kind'].replace('-', '_')
-    target = {'device': 'r0', 'kind': kind, 'name': specification['object']}
-    native = compile_case(driver, source / 'configs', specification['prefixes'], [], output / 'native')
-    problem = compile_case(driver, source / 'configs', specification['prefixes'], [target], output / 'programmable')
+    native = compile_case(driver, source / 'configs', specification['prefixes'], output / 'native', native=True)
+    problem = compile_case(driver, source / 'configs', specification['prefixes'], output / 'programmable')
+    if not problem.objects or set(problem.repair_modes(True)) != set(problem.objects):
+        raise AssertionError('Expected a repair mode for every encoded object in ' + source.name)
     closed = problem.modes({'modes': problem.repair_modes(False)})
     if solve(z3.Xor(native.base, closed)) != z3.unsat:
         raise AssertionError('Closed native equivalence failed for ' + source.name)
@@ -121,7 +129,10 @@ def check_case(source, output, driver):
     result = run(output / 'programmable/network.smt2', output / 'programmable/interface.json',
                  query_path, output / 'subspec', 60000)
     shared = len({row['peer_interface'] for row in specification['requirements']}) > 1
-    if result['contract_status'] != ('unsat' if shared else 'sat') or result['candidate']['valid'] == shared:
+    # Only 04 shares the entire route-map on equal inputs. In 05 and 06 each
+    # caller can be repaired independently while the list stays shared.
+    conflict = shared and kind == 'route_map'
+    if result['contract_status'] != ('unsat' if conflict else 'sat') or result['candidate']['valid'] == conflict:
         raise AssertionError((source.name, result))
     environment = problem.expression(query['environment'])
     if solve(z3.And(native.base, environment)) != z3.sat:
@@ -143,16 +154,33 @@ def check_case(source, output, driver):
     summary = {'case': source.name, 'closed_native_difference': 'unsat',
                'contract': result['contract_status'], 'candidate': result['candidate'],
                'connection_diagnosis': diagnosis}
-    if not shared:
+    if shared and not conflict:
+        # Reproduce the original list-only conflict with the same network export.
+        modes = {name: obj['kind'] == kind and obj['name'] == specification['object']
+                 for name, obj in problem.objects.items()}
+        selected, = [problem.functions[name] for name, enabled in modes.items() if enabled]
+        restricted = extract(z3.And(problem.modes({'modes': modes}), environment),
+                             problem.expression(query['guarantee']), [selected], scalars(environment), 60000)
+        if solve(restricted.functional) != z3.unsat:
+            raise AssertionError('Expected conflicting equal inputs for the shared list')
+        summary['shared_list_only_contract'] = 'unsat'
+    if not conflict:
         configs = output / 'repaired_configs'; configs.mkdir()
         original = source / 'configs/r0.cfg'
-        repaired = realize(original.read_text(), kind, specification['object'])
+        repair_name = specification['object']
+        if shared:
+            repair_row, = [row for row in specification['requirements'] if row['role'] == 'repair']
+            call, = [c for c in problem.metadata['connections'] if c['direction'] == 'IMPORT'
+                     and c['interface'] == repair_row['peer_interface']]
+            kind = 'route_map'
+            repair_name = call['entryPolicy']
+        repaired = realize(original.read_text(), kind, repair_name)
         if kind == 'community_list':
             literals = sorted({literal for row in routes['rows'] for literal in row['input']['communities']})
             replacement = '\n'.join(f"ip community-list standard {specification['object']} permit {value}" for value in literals)
             repaired = repaired.replace(f"ip community-list standard {specification['object']} permit 65000:100", replacement)
         (configs / 'r0.cfg').write_text(repaired)
-        verified = compile_case(driver, configs, specification['prefixes'], [], output / 'repaired_native')
+        verified = compile_case(driver, configs, specification['prefixes'], output / 'repaired_native', native=True)
         native_query, _ = make_query(verified, specification, routes)
         domain = verified.expression(native_query['environment'])
         guarantee = verified.expression(native_query['guarantee'])

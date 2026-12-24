@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.microsoft.z3.BitVecExpr;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Solver;
@@ -216,6 +217,66 @@ public final class ConfigurationObjectEncodingTest {
   @Test
   public void testCommunityListEncoding() throws Exception {
     verify("community_list");
+  }
+
+  @Test
+  public void testExpandedCommunityListMatchesOtherAndMatchingLiterals() throws Exception {
+    // An isolated router may know only the regex. The whole network also has literal communities.
+    for (boolean withLiterals : new boolean[] {false, true}) {
+      String source =
+          config("community_list")
+              .replace("standard MATCH permit 65000:100", "expanded MATCH permit ^65000:");
+      if (withLiterals) {
+        source =
+            source.replace(
+                " match community MATCH",
+                " match community MATCH\n set community 65000:100 65001:100");
+      }
+      Batfish batfish =
+          BatfishTestUtils.getBatfishFromTestrigText(
+              TestrigText.builder()
+                  .setConfigurationBytes(
+                      ImmutableMap.of("r0.cfg", source.getBytes(StandardCharsets.UTF_8)))
+                  .build(),
+              _temp);
+      Graph graph = new Graph(batfish, batfish.getSnapshot());
+      HeaderQuestion question = new HeaderQuestion();
+      question.setFullEncoding(true);
+      question.setDstIps(ImmutableSet.of(IpWildcard.parse("203.0.113.0/24")));
+      Files.createDirectories(Paths.get(System.getenv("SMT_DIRECTORY_PREFIX")));
+      Encoder.createOutputDirectory();
+      Encoder encoder = new Encoder(graph, question, ImmutableSet.of());
+      try {
+        encoder.enableProgrammableRepair();
+        encoder.computeEncoding();
+        Context ctx = encoder.getCtx();
+        ConfigurationObjectFunctions.ObjectId id =
+            new ConfigurationObjectFunctions.ObjectId(
+                "r0", ConfigurationObjectFunctions.Kind.COMMUNITY_LIST, "MATCH");
+        ConfigurationObjectFunctions.Definition definition =
+            encoder.getObjectFunctions().getDefinitions().get(id);
+        BitVecExpr input = (BitVecExpr) definition.parameters[0];
+        ImmutableMap<CommunityVar, Integer> index = graph.getAllCommunitiesIndex();
+        assertEquals(withLiterals ? 3 : 1, index.size());
+        BoolExpr expected = ctx.mkFalse();
+        for (CommunityVar community : index.keySet()) {
+          if (community.getType() == CommunityVar.Type.OTHER
+              || community.getRegex().equals("65000:100")) {
+            expected =
+                ctx.mkOr(expected, SymbolicRouteBV.communityBitSet(ctx, input, index, community));
+          }
+        }
+        // No input community set may disagree with the union of the matching bits.
+        Solver check = objectSolver(ctx);
+        check.add(encoder.getSolver().getAssertions());
+        assertEquals(Status.SATISFIABLE, check.check());
+        check.add(ctx.mkNot(ctx.mkEq(definition.body, expected)));
+        assertEquals(Status.UNSATISFIABLE, check.check());
+      } finally {
+        encoder._smtWriter.close();
+        encoder.getCtx().close();
+      }
+    }
   }
 
   @Test
@@ -824,7 +885,9 @@ public final class ConfigurationObjectEncodingTest {
     Path output = _temp.newFolder("all-objects").toPath();
     ProgrammableRepair.export(graph, question, ImmutableSet.of(), output);
     JsonNode objects =
-        BatfishObjectMapper.mapper().readTree(output.resolve("interface.json").toFile()).get("objects");
+        BatfishObjectMapper.mapper()
+            .readTree(output.resolve("interface.json").toFile())
+            .get("objects");
     assertEquals(3, objects.size());
     ImmutableSet.Builder<String> modes = ImmutableSet.builder();
     String encoding =

@@ -91,7 +91,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         add_help=False,
         usage=(
-            "%(prog)s [--subspec | --noscope | --fullsym | --all] [-c] "
+            "%(prog)s [--subspec | --noscope | --fullsym | --all | --programmable-repair] [-c] "
             "[--property INDEX] [--benchmark NAME] [--threads THREADS] "
             "[--timeout DURATION] [--internet2] [--full-encoding] [-v] "
             "work_directory [-h]"
@@ -125,6 +125,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--all",
         action="store_true",
         help="run all subspecification workflows",
+    )
+    workflow.add_argument(
+        "--programmable-repair",
+        action="store_true",
+        help=(
+            "export the full SMT network, object interface and repair query "
+            "with all supported objects open, skipping the scalar SpecLens workflows"
+        ),
     )
     parser.add_argument(
         "--check-equivalence",
@@ -199,10 +207,18 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         or options.noscope
         or options.fullsym
         or options.all
+        or options.programmable_repair
     ):
         options.subspec = True
     if options.check_equivalence and not options.all:
         parser.error("--check-equivalence requires --all")
+    if options.programmable_repair:
+        options.full_encoding = True
+        if options.community or options.internet2 or options.threads or options.timeout or options.benchmark:
+            parser.error(
+                "--community, --internet2, --threads, --timeout and --benchmark "
+                "apply only to the subspecification workflows"
+            )
     return options
 
 
@@ -233,6 +249,8 @@ def _format_duration(seconds: float) -> str:
 
 
 def _workflow_name(options: argparse.Namespace) -> str:
+    if options.programmable_repair:
+        return "Programmable repair export (all supported objects open)"
     if options.all:
         return "all (SubSpec + NoScope + FullSym)"
     if options.noscope:
@@ -243,6 +261,11 @@ def _workflow_name(options: argparse.Namespace) -> str:
 
 
 def _report_run_options(options: argparse.Namespace) -> None:
+    if options.programmable_repair:
+        print(f"[!] Note: Workflow: {_workflow_name(options)}")
+        print("[!] Note: Full encoding: true")
+        print(PIPELINE_SEPARATOR)
+        return
     threads = options.threads or DEFAULT_THREADS
     timeout = options.timeout or DEFAULT_TIMEOUT_SECONDS
     print(f"[!] Note: Parallel threads: {threads}")
@@ -390,6 +413,7 @@ def generate_property(
     output_root: Path,
     verbose: bool,
     full_encoding: bool = False,
+    programmable_repair: bool = False,
 ) -> tuple[Path | None, CommandResult]:
     relative_work_directory = work_directory.relative_to(ROOT_DIRECTORY)
     command = (
@@ -404,12 +428,11 @@ def generate_property(
         f"--test_env=SMT_WORK_DIRECTORY={relative_work_directory}",
         f"--test_env=SMT_DIRECTORY_PREFIX={output_root}",
         f"--test_env=SMT_PROPERTY_INDEX={property_index}",
-        f"--test_env=SMT_FULL_ENCODING={str(full_encoding).lower()}",
+        f"--test_env=SMT_FULL_ENCODING={str(full_encoding or programmable_repair).lower()}",
+        f"--test_env=SMT_PROGRAMMABLE_REPAIR={str(programmable_repair).lower()}",
     )
-    description = (
-        f"Running: Property {property_index:02d} "
-        "(Simulation State & Verification Encoding)"
-    )
+    stage = "Programmable repair export" if programmable_repair else "Simulation State & Verification Encoding"
+    description = f"Running: Property {property_index:02d} ({stage})"
     with TerminalSpinner(description, enabled=not verbose):
         result = run_command(
             command,
@@ -499,7 +522,7 @@ def run_speclens(
 
 def run_pipeline(options: argparse.Namespace) -> bool:
     _report_run_options(options)
-    if not SPECLENS_RUNNER.is_file():
+    if not options.programmable_repair and not SPECLENS_RUNNER.is_file():
         raise FileNotFoundError(f"SpecLens runner not found: {SPECLENS_RUNNER}")
     if not build_projects(options.verbose):
         return False
@@ -534,6 +557,7 @@ def run_pipeline(options: argparse.Namespace) -> bool:
             output_root=output_root,
             verbose=options.verbose,
             full_encoding=options.full_encoding,
+            programmable_repair=options.programmable_repair,
         )
         if output_directory is None:
             report_failure(
@@ -542,6 +566,15 @@ def run_pipeline(options: argparse.Namespace) -> bool:
                 output_already_visible=options.verbose,
             )
             all_succeeded = False
+            continue
+
+        if options.programmable_repair:
+            query = json.loads((output_directory / "input_query.json").read_text(encoding="utf-8"))
+            print(
+                f"[✓] Property {property_index:02d} exported with "
+                f"{len(query['modes'])} programmable objects to "
+                f"'{_display_path(output_directory)}'"
+            )
             continue
 
         print(

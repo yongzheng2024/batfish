@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.batfish.common.BatfishException;
 import org.batfish.datamodel.*;
+import org.batfish.datamodel.bgp.community.Community;
 import org.batfish.datamodel.ospf.OspfMetricType;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
 import org.batfish.datamodel.routing_policy.communities.MatchCommunities;
@@ -493,95 +494,42 @@ class TransferSSA {
     }
   }
 
-  /**
-   * Converts a community list to a boolean expression.
-   */
+  /** First matching line determines the action. A list with no match denies. */
   private BoolExpr matchCommunityList(CommunityList cl, SymbolicRouteBV other) {
-    // List<CommunityListLine> lines = new ArrayList<>(cl.getLines());
-    // Collections.reverse(lines);
-    // BoolExpr acc = _enc.mkFalse();
-    //
-    // if (!cl.getEnableSmtVariable()) {
-    //   for (CommunityListLine line : lines) {
-    //     CommunityVar cvar = toCommunityVar(line.getMatchCondition());
-    //     BoolExpr c = matchCommunityExtend(other, cvar);
-    //     boolean action = (line.getAction() == LineAction.PERMIT);
-    //     acc = _enc.mkIf(c, _enc.mkBool(action), acc);
-    //   }
-    // } else {
-    //   for (CommunityListLine line : lines) {
-    //     CommunityVar cvar = toCommunityVar(line.getMatchCondition());
-    //     BoolExpr c = matchCommunityExtend(other, cvar);
-    //
-    //     BoolExpr community = null;
-    //     CommunitySetExpr communitySetExpr = line.getMatchCondition();
-    //     if (communitySetExpr instanceof RegexCommunitySet) {
-    //       RegexCommunitySet rcs = (RegexCommunitySet) communitySetExpr;
-    //       community = rcs.getConfigVarCommunity();
-    //     } else if (communitySetExpr instanceof LiteralCommunity) {
-    //       LiteralCommunity lc = (LiteralCommunity) communitySetExpr;
-    //       community = lc.getConfigVarCommunity();
-    //     } else {
-    //       throw new BatfishException("Unimplemented community condition: " + communitySetExpr);
-    //     }
-    //     BoolExpr matchCommunityLine = _enc.mkEq(community, c);
-    //     BoolExpr action = line.getConfigVarAction();
-    //     // acc = _enc.mkIf(matchCommunityLine, action, acc);
-    //     // NOTE: symbolic encoding for the line enable
-    //     BoolExpr lineEnable = line.getConfigLineEnable();
-    //     acc = _enc.mkIf(_enc.mkAnd(lineEnable, matchCommunityLine), action, acc);
-    //   }
-    // }
-    //
-    // return acc;
-
-    // NOTE: modified match community list (BoolExpr -> BitVecExpr communities)
-
-    List<CommunityListLine> lines = new ArrayList<>(cl.getLines());
-    Collections.reverse(lines);
     BoolExpr acc = _enc.mkFalse();
-
-    for (CommunityListLine line : lines) {
+    List<CommunityListLine> lines = cl.getLines();
+    for (int i = lines.size() - 1; i >= 0; i--) {
+      CommunityListLine line = lines.get(i);
       CommunityVar cvar = toCommunityVar(line.getMatchCondition());
-      List<CommunityVar> comms = new ArrayList<>();
-      if (Type.REGEX == cvar.getType()) {
-        comms = _enc.getGraph().getCommunityDependencies(cvar);
-      } else {
-        comms.add(cvar);
-      }
-
-      if (!cl.getEnableSmtVariable()) {
-        BitVecExpr commsMask = SymbolicRouteBV.communitiesMask(_enc.getCtx(), _commsIndex, comms);
-        BitVecExpr commsMatch = _enc.getCtx().mkBVAND(other.getCommunitiesBitVec(), commsMask);
-        BoolExpr c = SymbolicRouteBV.communitiesMatch(_enc.getCtx(), commsMatch, _commsIndex.size());
-        boolean action = (line.getAction() == LineAction.PERMIT);
-        acc = _enc.mkIf(c, _enc.mkBool(action), acc);
-
-      } else {
-        BitVecExpr commsMask = null;
-        for (CommunityVar ccvar : comms) {
-          if (!ccvar.getLiteralValue().getEnableSmtVariable() ||
-              null == ccvar.getLiteralValue().getConfigVarCommunity()) {
-            throw new BatfishException("matchCommunityList: " +
-                "does not have a config variable for communities");
-          }
-          // TODO: modify constraint (or X1 (or X2 (or X3 X4))) to (or X1 X2 X3 X4)
-          BitVecExpr commMask = ccvar.getLiteralValue().getConfigVarCommunity();
-          if (null == commsMask)  commsMask = commMask;
-          else                    commsMask = _enc.getCtx().mkBVOR(commsMask, commMask);
+      BitVecExpr mask;
+      if (cvar.getType() == Type.REGEX) {
+        // The regex owns no literal config variable. Include both matching EXACT bits and
+        // its OTHER bit, even in an isolated slice with no known matching literals.
+        mask =
+            SymbolicRouteBV.communitiesMask(
+                _enc.getCtx(), _commsIndex, _enc.getGraph().getCommunityDependencies(cvar));
+      } else if (cl.getEnableSmtVariable()) {
+        Community literal = cvar.getLiteralValue();
+        if (literal == null
+            || !literal.getEnableSmtVariable()
+            || literal.getConfigVarCommunity() == null) {
+          throw new BatfishException("Missing config variable for community " + cvar);
         }
-
-        BitVecExpr commsMatch = _enc.getCtx().mkBVAND(other.getCommunitiesBitVec(), commsMask);
-
-        BoolExpr c = SymbolicRouteBV.communitiesMatch(_enc.getCtx(), commsMatch, _commsIndex.size());
-        BoolExpr action = line.getConfigVarAction();
-        acc = _enc.mkIf(c, action, acc);
-        // NOTE: symbolic encoding for the line enable
-        // BoolExpr lineEnable = line.getConfigLineEnable();
-        // acc = _enc.mkIf(_enc.mkAnd(lineEnable, c), action, acc);
+        mask = literal.getConfigVarCommunity();
+      } else {
+        mask =
+            SymbolicRouteBV.communitiesMask(
+                _enc.getCtx(), _commsIndex, Collections.singleton(cvar));
       }
+      BitVecExpr matched = _enc.getCtx().mkBVAND(other.getCommunitiesBitVec(), mask);
+      BoolExpr condition =
+          SymbolicRouteBV.communitiesMatch(_enc.getCtx(), matched, _commsIndex.size());
+      BoolExpr action =
+          cl.getEnableSmtVariable()
+              ? line.getConfigVarAction()
+              : _enc.mkBool(line.getAction() == LineAction.PERMIT);
+      acc = _enc.mkIf(condition, action, acc);
     }
-
     return acc;
   }
 
