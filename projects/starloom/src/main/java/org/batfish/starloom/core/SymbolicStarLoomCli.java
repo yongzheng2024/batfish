@@ -84,17 +84,68 @@ public final class SymbolicStarLoomCli {
         if (!printAll && !cc.isModified()) {
           continue;
         }
-        System.out.println("    BehaviorContract(" + cc.getOwner() + ") [" + cc.getStatus() + "]:");
-        System.out.println("      repairObjects: " + cc.getRepairObjects());
-        System.out.println("      frameConditions: " + cc.getBehaviorContract().getRepairEnvelope().getFrameConditions());
+        System.out.println(
+            "    BehaviorContract("
+                + cc.getOwner()
+                + ") ["
+                + cc.getStatus()
+                + (cc.isModified() ? ", MODIFIED" : ", UNCHANGED")
+                + "]:");
+        if (!cc.getAffectedEdges().isEmpty()) {
+          System.out.println("      affectedEdges (hint): " + cc.getAffectedEdges());
+        }
         System.out.println("      repairPrefixes: " + cc.getRepairPrefixes());
         System.out.println("      protectedPrefixes: " + cc.getProtectedPrefixes());
         System.out.println("      providerDependencies: " + cc.getCertificate().getProviderDependencies());
-        System.out.println("      assume (A_R):");
+        System.out.println("      assume (A_R) — relational & policy constraints:");
         for (AffineConstraint a : cc.getAssumptions()) {
           System.out.println("        " + a);
         }
-        System.out.println("      guarantee (G_R):");
+        System.out.println("      assume (A_R) — complete peer boundary (all peers x all prefixes):");
+        for (CertifiedContract.PeerBoundaryAssumption pba :
+            cc.getBehaviorContract().getPeerBoundaryAssumptions()) {
+          StringBuilder sb = new StringBuilder();
+          sb.append("        peer=")
+              .append(pba.getPeer())
+              .append(" prefix=")
+              .append(pba.getPrefix())
+              .append(" role=")
+              .append(pba.getRole())
+              .append(" CF(")
+              .append(pba.getPeer())
+              .append("->")
+              .append(cc.getOwner())
+              .append(")=")
+              .append(pba.isPeerForwardsToLocal());
+          if (!pba.getPeerRouteCases().isEmpty()) {
+            sb.append(" cases=");
+            for (int ci = 0; ci < pba.getPeerRouteCases().size(); ci++) {
+              if (ci > 0) {
+                sb.append(" OR ");
+              }
+              sb.append(pba.getPeerRouteCases().get(ci));
+            }
+          }
+          System.out.println(sb);
+        }
+        System.out.println("      guarantee (G_R) — multipath best-route cases (OR branches):");
+        for (java.util.Map.Entry<org.batfish.datamodel.Prefix, com.google.common.collect.ImmutableList<CertifiedContract.RouteCase>> e :
+            cc.getBehaviorContract().getGuaranteedRouteCases().entrySet()) {
+          StringBuilder sb = new StringBuilder();
+          sb.append("        ").append(cc.getOwner()).append(".best[").append(e.getKey()).append("]: ");
+          if (e.getValue().isEmpty()) {
+            sb.append("ABSENT (present == false)");
+          } else {
+            for (int ci = 0; ci < e.getValue().size(); ci++) {
+              if (ci > 0) {
+                sb.append(" OR ");
+              }
+              sb.append(e.getValue().get(ci));
+            }
+          }
+          System.out.println(sb);
+        }
+        System.out.println("      guarantee (G_R) — flat transfer & forwarding constraints:");
         for (AffineConstraint g : cc.getGuarantees()) {
           System.out.println("        " + g);
         }

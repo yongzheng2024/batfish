@@ -34,7 +34,7 @@ public final class ObservationRef implements Comparable<ObservationRef> {
      * channel}, distinct from a distance-vector wire advertisement (RFC 2328 §16.1).
      */
     IGP_LOGICAL_DISTANCE,
-    /** Local FIB forwarding decision and inductive loop-free reachability on {@code owner}. */
+    /** Local FIB forwarding decision (pure controlForwarding, orthogonal to future ACL dataForwarding). */
     FORWARDING
   }
 
@@ -228,6 +228,7 @@ public final class ObservationRef implements Comparable<ObservationRef> {
     RR_CLUSTER_LIST(ValueType.LONG_SET, true, true, false),
     NEXT_HOPS(ValueType.STRING_SET, false, false, true),
     NEXT_HOP_COUNT(ValueType.LONG, false, false, true),
+    LOCALLY_ACCEPTED(ValueType.BOOLEAN, false, false, true),
     WAYPOINT_ALL_PATHS(ValueType.BOOLEAN, false, false, true);
 
     @Nonnull private final ValueType _valueType;

@@ -21,7 +21,6 @@ import javax.annotation.Nullable;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
 import org.batfish.starloom.core.CapabilityProfile.CertificationStatus;
-import org.batfish.starloom.core.CertifiedContract.FrameCondition;
 import org.batfish.starloom.core.DeviceSemantics.FibStatus;
 import org.batfish.starloom.core.DeviceSemantics.ResolvedFibEntry;
 import org.batfish.starloom.core.ObservationRef.Field;
@@ -133,27 +132,29 @@ public final class ContractVerifier {
           "Simulation reports unsatisfied intents (" + sim.getViolatedIntents().size() + ")");
     }
 
-    // 2. Verify FrameConditions & witness consistency on every contract (reject contradictory frames!).
+    // 2. Verify witness slice ownership and modified-flag consistency on every contract.
     for (CertifiedContract cc : contracts.values()) {
-      verifyFramesAndWitness(cc, errors);
+      verifyWitnessSliceConsistency(cc, sim, errors);
     }
 
-    // 3. Build ONE UNIFIED dependency DAG covering ALL assumption types & operators
+    // 3. Build ONE UNIFIED cross-prefix dependency DAG covering ALL assumption types & operators
     //    (EQ, GE, LE, GT, LT, NE, PRESENT, COMMUNITIES) AND ALL transfer guarantees!
-    //    First identify machine-verified UNCONDITIONAL base facts (in-degree 0: verified protocol
-    //    invariants + guarantees from assumption-free originators). Any assumption discharged
-    //    purely by unconditional base facts (for its referenced owners, excluding self!) needs NO
-    //    conditional dependency edge from the provider's DECISION node; ALL other assumptions add
-    //    a strict edge DECISION|provider -> DECISION|consumer in the unified DAG!
+    //    R3-06 fix: a guarantee `g` is unconditional ONLY if `dev` has NO assumptions on `gp` AND
+    //    no cross-prefix assumptions, OR `g` is explicitly verified by `verifyUnconditionalProtocolInvariant`!
     Map<String, List<AffineConstraint>> uncondByOwnerAndPfx = new TreeMap<>();
     Map<String, List<AffineConstraint>> allGuaranteesByOwnerAndPfx = new TreeMap<>();
     for (CertifiedContract cc : contracts.values()) {
       String dev = cc.getOwner();
       Set<AffineConstraint> uncondTag = cc.getUnconditionalGuarantees();
       Set<Prefix> prefixesWithAssumptions = new HashSet<>();
+      Set<Prefix> guaranteedPrefixes = new HashSet<>();
       for (AffineConstraint a : cc.getAssumptions()) {
         prefixesWithAssumptions.add(a.getLhs().getPrefix());
       }
+      for (AffineConstraint g : cc.getGuarantees()) {
+        guaranteedPrefixes.add(g.getLhs().getPrefix());
+      }
+      boolean hasCrossPrefixAssumption = !guaranteedPrefixes.containsAll(prefixesWithAssumptions);
       for (AffineConstraint g : cc.getGuarantees()) {
         if (!dev.equals(g.getLhs().getOwner())) {
           errors.add(
@@ -168,7 +169,8 @@ public final class ContractVerifier {
         Prefix gp = g.getLhs().getPrefix();
         String key = dev + "|" + gp;
         allGuaranteesByOwnerAndPfx.computeIfAbsent(key, k -> new ArrayList<>()).add(g);
-        boolean assumptionFreeForPrefix = !prefixesWithAssumptions.contains(gp);
+        boolean assumptionFreeForPrefix =
+            !prefixesWithAssumptions.contains(gp) && !hasCrossPrefixAssumption;
         if (assumptionFreeForPrefix
             || (uncondTag.contains(g) && verifyUnconditionalProtocolInvariant(dev, g, sim))) {
           uncondByOwnerAndPfx.computeIfAbsent(key, k -> new ArrayList<>()).add(g);
@@ -181,6 +183,10 @@ public final class ContractVerifier {
 
     for (CertifiedContract cc : contracts.values()) {
       String dev = cc.getOwner();
+      Set<Prefix> guaranteedPrefixes = new TreeSet<>();
+      for (AffineConstraint g : cc.getGuarantees()) {
+        guaranteedPrefixes.add(g.getLhs().getPrefix());
+      }
       for (AffineConstraint a : cc.getAssumptions()) {
         Prefix p = a.getLhs().getPrefix();
         String decNode = decisionNode(dev, p);
@@ -208,16 +214,26 @@ public final class ContractVerifier {
           String provNode = decisionNode(prov, p);
           dagNodes.add(provNode);
           dagProviders.computeIfAbsent(decNode, k -> new TreeSet<>()).add(provNode);
+          // R3-06: if `a` is a cross-prefix assumption (e.g. underlay prefix Q needed to guarantee
+          // prefix P), link `DECISION|prov|Q -> DECISION|dev|P` so cross-prefix cycles are caught!
+          if (!guaranteedPrefixes.contains(p)) {
+            for (Prefix gp : guaranteedPrefixes) {
+              String gpNode = decisionNode(dev, gp);
+              dagNodes.add(gpNode);
+              dagProviders.computeIfAbsent(gpNode, k -> new TreeSet<>()).add(provNode);
+            }
+          }
         }
       }
-      // Also link transfer guarantees `dev.adv == upstream.adv + d` into the SAME unified DAG!
+      // Also link transfer guarantees `dev.best == upstream.best + d` into the SAME unified DAG!
       for (AffineConstraint g : cc.getGuarantees()) {
         if (g.getRhs().getKind() == Value.Kind.RELATIVE_REF && g.getRhs().getRefObs() != null) {
           String refOwner = g.getRhs().getRefObs().getOwner();
           if (!dev.equals(refOwner)) {
             Prefix p = g.getLhs().getPrefix();
+            Prefix refP = g.getRhs().getRefObs().getPrefix();
             String decNode = decisionNode(dev, p);
-            String provNode = decisionNode(refOwner, p);
+            String provNode = decisionNode(refOwner, refP);
             dagNodes.add(decNode);
             dagNodes.add(provNode);
             dagProviders.computeIfAbsent(decNode, k -> new TreeSet<>()).add(provNode);
@@ -363,22 +379,26 @@ public final class ContractVerifier {
       }
     }
 
-    // 5. Independent FIB acyclicity AND accepted-sink reachability verification!
+    // 5. Independent FIB acyclicity, accepted-sink reachability, ECMP count & local-accept check (R3-07)!
     boolean fibValid = sim.isFibAcyclic();
     if (!fibValid) {
       errors.addAll(sim.getFibCycleErrors());
     }
     for (CertifiedContract cc : contracts.values()) {
+      DeviceState ds = sim.getNetworkState().getDeviceState(cc.getOwner());
       for (AffineConstraint g : cc.getGuarantees()) {
-        if (g.getLhs().getStage() == ObservationRef.Stage.FORWARDING
-            && g.getLhs().getField() == Field.PRESENT
+        if (g.getLhs().getStage() != ObservationRef.Stage.FORWARDING) {
+          continue;
+        }
+        Prefix p = g.getLhs().getPrefix();
+        Set<String> accepted = sim.getAcceptedByPrefix().getOrDefault(p, Collections.emptySet());
+        if (g.getLhs().getField() == Field.PRESENT
             && g.getRhs().getKind() == Value.Kind.BOOLEAN
             && g.getRhs().getBoolValue() != null
             && (g.getOp() == Op.EQ || g.getOp() == Op.NE)) {
           boolean claimedReach = (g.getOp() == Op.EQ) == g.getRhs().getBoolValue();
-          Prefix p = g.getLhs().getPrefix();
-          Set<String> accepted = sim.getAcceptedByPrefix().getOrDefault(p, Collections.emptySet());
-          boolean actuallyReaches = independentlyReachesAcceptedSink(cc.getOwner(), p, sim, accepted);
+          boolean actuallyReaches =
+              independentlyReachesAcceptedSink(cc.getOwner(), p, sim, accepted);
           if (claimedReach != actuallyReaches) {
             errors.add(
                 "FIB reachability mismatch on "
@@ -391,6 +411,125 @@ public final class ContractVerifier {
                     + actuallyReaches);
             fibValid = false;
           }
+        } else if (g.getLhs().getField() == Field.NEXT_HOP_COUNT
+            && g.getRhs().getKind() == Value.Kind.LONG
+            && g.getRhs().getLongValue() != null) {
+          ResolvedFibEntry fib = ds == null ? null : ds.resolveFibLpm(p);
+          long actualCnt =
+              fib == null || fib.status != FibStatus.FORWARDING
+                  ? 0L
+                  : ProofBundle.deduplicatedFibNextHopCount(fib.adjacencies);
+          if (!numericWitnessSatisfies(actualCnt, g.getOp(), g.getRhs().getLongValue())) {
+            errors.add(
+                "FIB next_hop_count mismatch on "
+                    + cc.getOwner()
+                    + " for "
+                    + p
+                    + ": guaranteed "
+                    + g
+                    + " but resolved FIB has count="
+                    + actualCnt);
+            fibValid = false;
+          }
+        } else if (g.getLhs().getField() == Field.LOCALLY_ACCEPTED
+            && g.getRhs().getKind() == Value.Kind.BOOLEAN
+            && g.getRhs().getBoolValue() != null
+            && (g.getOp() == Op.EQ || g.getOp() == Op.NE)) {
+          boolean claimedLocal = (g.getOp() == Op.EQ) == g.getRhs().getBoolValue();
+          ResolvedFibEntry fib = ds == null ? null : ds.resolveFibLpm(p);
+          boolean actualLocal =
+              accepted.contains(cc.getOwner())
+                  || (fib != null && fib.status == FibStatus.LOCAL_ACCEPT);
+          if (claimedLocal != actualLocal) {
+            errors.add(
+                "FIB locally_accepted mismatch on "
+                    + cc.getOwner()
+                    + " for "
+                    + p
+                    + ": guaranteed "
+                    + claimedLocal
+                    + " but actual is "
+                    + actualLocal);
+            fibValid = false;
+          }
+        } else if (g.getLhs().getField() == Field.NEXT_HOPS
+            && g.getOp() == Op.EQ
+            && g.getRhs().getKind() == Value.Kind.STRING_SET) {
+          ResolvedFibEntry fib = ds == null ? null : ds.resolveFibLpm(p);
+          Set<String> actualNh = new TreeSet<>();
+          if (fib != null && fib.status == FibStatus.FORWARDING) {
+            for (LocalDeviceView.ForwardingAdjacency adj : fib.adjacencies) {
+              if (adj.getNextHopDevice() != null) {
+                actualNh.add(adj.getNextHopDevice());
+              }
+            }
+          }
+          if (!actualNh.equals(g.getRhs().getStringSet())) {
+            errors.add(
+                "FIB next_hops mismatch on "
+                    + cc.getOwner()
+                    + " for "
+                    + p
+                    + ": guaranteed "
+                    + g.getRhs().getStringSet()
+                    + " but actual is "
+                    + actualNh);
+            fibValid = false;
+          }
+        }
+      }
+      // Verify complete PeerBoundaryAssumption consistency AND strict 1-hop encapsulation!
+      for (CertifiedContract.PeerBoundaryAssumption pba :
+          cc.getBehaviorContract().getPeerBoundaryAssumptions()) {
+        for (CertifiedContract.RouteCase rc : pba.getPeerRouteCases()) {
+          for (AffineConstraint c : rc.getRouteConstraints()) {
+            if (!pba.getPeer().equals(c.getLhs().getOwner())
+                || c.getRhs().getKind() == Value.Kind.RELATIVE_REF) {
+              errors.add(
+                  "PeerBoundaryAssumption on "
+                      + cc.getOwner()
+                      + " leaks non-1-hop constraint for peer "
+                      + pba.getPeer()
+                      + ": "
+                      + c);
+              dischargeValid = false;
+            }
+          }
+        }
+        CertifiedContract peerC = contracts.get(pba.getPeer());
+        if (peerC == null) {
+          continue;
+        }
+        Prefix p = pba.getPrefix();
+        boolean peerHasRoute =
+            !peerC.getBehaviorContract().getGuaranteedRouteCases().getOrDefault(p, com.google.common.collect.ImmutableList.of()).isEmpty();
+        if (pba.getRole() == CertifiedContract.PeerBoundaryAssumption.Role.ABSENT && peerHasRoute) {
+          errors.add(
+              "PeerBoundaryAssumption on "
+                  + cc.getOwner()
+                  + " claims "
+                  + pba.getPeer()
+                  + " is ABSENT on "
+                  + p
+                  + " but G_"
+                  + pba.getPeer()
+                  + " guarantees route cases");
+          dischargeValid = false;
+        } else if (pba.getRole() != CertifiedContract.PeerBoundaryAssumption.Role.ABSENT
+            && !peerHasRoute) {
+          errors.add(
+              "PeerBoundaryAssumption on "
+                  + cc.getOwner()
+                  + " claims "
+                  + pba.getPeer()
+                  + " has route on "
+                  + p
+                  + " ("
+                  + pba.getRole()
+                  + ") but G_"
+                  + pba.getPeer()
+                  + " has no route cases");
+          dischargeValid = false;
         }
       }
     }
@@ -450,39 +589,99 @@ public final class ContractVerifier {
   /**
    * Machine-checks whether a guarantee claimed to be an unconditional protocol invariant actually
    * holds unconditionally from protocol rules + static baseline topology (without depending on any
-   * consumer assumption!).
+   * consumer assumption!) on the 2-stage {@code OVERALL_BEST} boundary.
    */
   private static boolean verifyUnconditionalProtocolInvariant(
       String owner, AffineConstraint g, SimulationResult sim) {
     ObservationRef obs = g.getLhs();
     Prefix p = obs.getPrefix();
-    // 1. Originator root guarantee (`EQ`, `LE`, `GE`, `LT`, `GT` verified against sim witness!).
-    if (obs.getStage() == ObservationRef.Stage.BEST_ROUTE
-        && g.getRhs().getKind() == Value.Kind.LONG
-        && g.getRhs().getLongValue() != null) {
-      long bound = g.getRhs().getLongValue();
-      if (obs.getField() == Field.AS_PATH_LEN) {
-        BgpAttributeRules.BgpRouteAttrs best =
-            sim.getBgpBest().getOrDefault(p, Collections.emptyMap()).get(owner);
-        if (best == null || !best.isOriginatedLocally()) {
+
+    // 1. BEST_ROUTE invariants (originator roots, pure-eBGP non-originator `>= 1`, absent `false`,
+    //    originator presence / communities / iBGP default attrs).
+    if (obs.getStage() == ObservationRef.Stage.BEST_ROUTE) {
+      BgpAttributeRules.BgpRouteAttrs bestBgp =
+          sim.getBgpBest().getOrDefault(p, Collections.emptyMap()).get(owner);
+      SymbolicRouteSimulator.ConvergedRoute rib =
+          sim.getMainRib().getOrDefault(p, Collections.emptyMap()).get(owner);
+      boolean isLocallyAccepted =
+          sim.getAcceptedByPrefix().getOrDefault(p, Collections.emptySet()).contains(owner)
+              || (rib != null && rib.locallyAccepted);
+      boolean isBgpOriginator = bestBgp != null && bestBgp.isOriginatedLocally();
+
+      if (obs.getField() == Field.PRESENT
+          && g.getRhs().getKind() == Value.Kind.BOOLEAN
+          && g.getRhs().getBoolValue() != null
+          && (g.getOp() == Op.EQ || g.getOp() == Op.NE)) {
+        boolean want = (g.getOp() == Op.EQ) == g.getRhs().getBoolValue();
+        if (want) {
+          return isLocallyAccepted || isBgpOriginator;
+        }
+        // Unconditional absence: owner does NOT originate P, has NO Main RIB / BGP route for P,
+        // and received NO permitted BGP input for P!
+        if (isLocallyAccepted || isBgpOriginator || (rib != null && !rib.discard) || bestBgp != null) {
           return false;
         }
-        return numericWitnessSatisfies(best.getAsPathLen().getConcreteWitness(), g.getOp(), bound);
+        DeviceState ds = sim.getNetworkState().getDeviceState(owner);
+        if (ds != null) {
+          for (DeviceState.PreImportBgpAd ad : ds.getPreImportBgpAds(p).values()) {
+            if (ad.acceptedByImport) {
+              return false;
+            }
+          }
+        }
+        return true;
       }
-      if (obs.getField() == Field.METRIC) {
-        if (!sim.getAcceptedByPrefix().getOrDefault(p, Collections.emptySet()).contains(owner)) {
+
+      if (obs.getField() == Field.COMMUNITIES
+          && g.getRhs().getCommunityValue() != null
+          && (g.getOp() == Op.CONTAINS || g.getOp() == Op.NOT_CONTAINS)) {
+        if (!isBgpOriginator) {
           return false;
         }
-        return numericWitnessSatisfies(0L, g.getOp(), bound);
+        boolean has = bestBgp.getCommunities().contains(g.getRhs().getCommunityValue());
+        return g.getOp() == Op.CONTAINS ? has : !has;
+      }
+
+      if (g.getRhs().getKind() == Value.Kind.LONG && g.getRhs().getLongValue() != null) {
+        long bound = g.getRhs().getLongValue();
+        if (obs.getField() == Field.AS_PATH_LEN) {
+          if (isBgpOriginator) {
+            return numericWitnessSatisfies(
+                bestBgp.getAsPathLen().getConcreteWitness(), g.getOp(), bound);
+          }
+          // Non-originator pure-eBGP lower bound: any non-originator with NO active iBGP peers
+          // receiving via eBGP has `owner.best[p].as_path_len >= 1` unconditionally!
+          boolean hasIbgpPeer =
+              sim.getActiveBgpPeers(owner).values().stream()
+                  .anyMatch(ck -> ck == ObservationRef.ChannelKind.IBGP);
+          return !hasIbgpPeer
+              && bestBgp != null
+              && !bestBgp.isOriginatedLocally()
+              && g.getOp() == Op.GE
+              && bound <= 1L
+              && bestBgp.getAsPathLen().getConcreteWitness() >= 1L;
+        }
+        if (obs.getField() == Field.METRIC) {
+          if (!isLocallyAccepted) {
+            return false;
+          }
+          return numericWitnessSatisfies(0L, g.getOp(), bound);
+        }
+        if (obs.getField() == Field.LOCAL_PREF && isBgpOriginator && bestBgp.getLocalPref() != null) {
+          return numericWitnessSatisfies(
+              bestBgp.getLocalPref().getConcreteWitness(), g.getOp(), bound);
+        }
+        if (obs.getField() == Field.MED && isBgpOriginator) {
+          return numericWitnessSatisfies(bestBgp.getMed().getConcreteWitness(), g.getOp(), bound);
+        }
       }
       return false;
     }
+
+    // Legacy / internal ADVERTISEMENT invariants (preserved for unit-level ContractVerifier tests).
     if (obs.getStage() != ObservationRef.Stage.ADVERTISEMENT || obs.getChannel() == null) {
       return false;
     }
-    // 2. Non-originator eBGP hop-inflation lower bound: any non-originator with NO active iBGP
-    //    peers advertising over eBGP must have received an eBGP route of len >= 1 and prepended
-    //    its own ASN (+1) => len >= 2 unconditionally!
     if (obs.getChannel().getKind() == ObservationRef.ChannelKind.EBGP
         && obs.getField() == Field.AS_PATH_LEN
         && g.getOp() == Op.GE
@@ -499,9 +698,6 @@ public final class ContractVerifier {
           && !best.isOriginatedLocally()
           && best.getAsPathLen().getConcreteWitness() >= 1L;
     }
-    // 3. Leaf / AS-loop / blocked negative presence invariant: owner does NOT originate P, does not
-    //    emit a permitted ad for P to remotePeer, and has no other active BGP peer with P (except
-    //    possibly remotePeer itself on eBGP via AS-loop prevention or peers whose import is denied).
     if (obs.getField() == Field.PRESENT
         && g.getOp() == Op.EQ
         && g.getRhs().getKind() == Value.Kind.BOOLEAN
@@ -521,8 +717,6 @@ public final class ContractVerifier {
           return false;
         }
       }
-      // Check if owner actually received a permitted non-remotePeer BGP route for P: if so,
-      // non-emission is only unconditional if export to `remote` explicitly denied it!
       boolean hasOtherPermittedInput = false;
       for (DeviceState.PreImportBgpAd ad : ds.getPreImportBgpAds(p).values()) {
         if (!remote.equals(ad.sender) && ad.acceptedByImport) {
@@ -566,30 +760,25 @@ public final class ContractVerifier {
     }
   }
 
-  private static void verifyFramesAndWitness(CertifiedContract cc, List<String> errors) {
-    Map<String, FrameCondition> frameByObj = new TreeMap<>();
-    for (FrameCondition fc : cc.getBehaviorContract().getRepairEnvelope().getStructuredFrames()) {
-      if (frameByObj.putIfAbsent(fc.getObjectId(), fc) != null) {
-        errors.add(
-            "Duplicate/conflicting FrameCondition on " + cc.getOwner() + " for " + fc.getObjectId());
-      }
+  private static void verifyWitnessSliceConsistency(
+      CertifiedContract cc, SimulationResult sim, List<String> errors) {
+    Set<String> directPeers = sim.getActiveBgpPeers(cc.getOwner()).keySet();
+    List<TransferRouteDiff> diffs = cc.getCertificate().getRealizationDiffs();
+    if (cc.isModified() != !diffs.isEmpty()) {
+      errors.add(
+          "Modified flag mismatch on "
+              + cc.getOwner()
+              + ": modified="
+              + cc.isModified()
+              + " but realizationDiffs.size="
+              + diffs.size());
     }
-    for (TransferRouteDiff d : cc.getCertificate().getRealizationDiffs()) {
-      if (!cc.getOwner().equals(d.getTarget().getOwner())) {
+    for (TransferRouteDiff d : diffs) {
+      String cfgOwner = d.getTarget().getOwner();
+      boolean valid2StageStageA =
+          "out".equalsIgnoreCase(d.getTarget().getDirection()) && directPeers.contains(cfgOwner);
+      if (!cc.getOwner().equals(cfgOwner) && !valid2StageStageA) {
         errors.add("Witness diff on " + cc.getOwner() + " owned by wrong device: " + d);
-      }
-      if (!cc.getRepairObjects().contains(d.getTarget())) {
-        errors.add("Witness diff target missing from repairObjects on " + cc.getOwner() + ": " + d);
-      }
-      FrameCondition fc = frameByObj.get(d.getTarget().objectId());
-      if (fc != null && d.getGuardPrefix() != null && !fc.allowsModificationOf(d.getGuardPrefix())) {
-        errors.add(
-            "Witness diff contradicts FrameCondition on "
-                + cc.getOwner()
-                + ": "
-                + d
-                + " vs "
-                + fc);
       }
     }
   }

@@ -994,6 +994,126 @@ public final class SymbolicNegotiator {
     return null;
   }
 
+  /** Factory constructing a protocol-edge {@link TransferRouteDiff} for a resolved policy binding. */
+  @FunctionalInterface
+  private interface PeerDiffFactory {
+    TransferRouteDiff build(RepairObject obj, @Nullable LogicalPolicy logicalPolicy);
+  }
+
+  /** Outcome of a 1-hop reverse-wave pullback to a direct upstream peer. */
+  private static final class PullbackStats {
+    boolean sawTransientUnknown;
+    boolean sawPartialCoverage;
+  }
+
+  /**
+   * Unified PE local-absorption primitive: resolves a direct peer's policy binding via {@link
+   * ProtocolAdapter#resolvePeerPolicy}, emits the primary local option, and optionally emits an
+   * isolated {@code CLONE} option when the policy is shared across multiple peers.
+   */
+  private void emitPeerPolicyOptions(
+      LocalDeviceView view,
+      String peer,
+      ChannelKind ck,
+      String direction,
+      String tag,
+      List<AffineConstraint> assumptions,
+      AffineConstraint claim,
+      PeerDiffFactory factory,
+      boolean allowSharedClone,
+      List<LocalOption> out) {
+    String dev = view.getDevice();
+    ControlPeer cp = view.getControlPeer(peer);
+    ProtocolAdapter.PolicyBindingSpec spec =
+        ProtocolAdapter.resolvePeerPolicy(dev, peer, cp, ck, direction);
+    out.add(
+        register(
+            new LocalOption(
+                nextOptionId(dev, tag),
+                dev,
+                ImmutableList.of(factory.build(spec.repairObject, spec.logicalPolicy)),
+                assumptions,
+                ImmutableList.of(claim),
+                ImmutableList.of(),
+                ImmutableList.of(spec.repairObject.objectId()))));
+
+    boolean isOut = "out".equalsIgnoreCase(direction);
+    String existingRm =
+        cp == null ? null : (isOut ? cp.getExportRouteMap() : cp.getImportRouteMap());
+    if (allowSharedClone && existingRm != null && view.isRouteMapSharedAcrossPeers(existingRm)) {
+      RepairObject cloneObj = RepairObject.clonedPeerPolicy(dev, peer, ck, direction);
+      LogicalPolicy cloneLp =
+          new LogicalPolicy(
+              dev,
+              "peer(" + peer + "," + direction + ")",
+              CreationMode.CLONE,
+              BaselineBehavior.EXISTING_POLICY_TRANSFER,
+              (isOut ? "SL_CLONE_OUT_" : "SL_CLONE_IN_") + peer,
+              existingRm,
+              ImmutableList.of(peer));
+      out.add(
+          register(
+              new LocalOption(
+                  nextOptionId(dev, tag + "_clone"),
+                  dev,
+                  ImmutableList.of(factory.build(cloneObj, cloneLp)),
+                  assumptions,
+                  ImmutableList.of(claim),
+                  ImmutableList.of(),
+                  ImmutableList.of(cloneObj.objectId()))));
+    }
+  }
+
+  /**
+   * Unified PE 1-hop reverse-wave primitive: sends a single encapsulated {@code REQUEST} to direct
+   * neighbor {@code upstreamPeer}, propagates {@link LocalOption.Coverage#PARTIAL} honestly, and
+   * wraps returned upstream options with 0 local diffs and strictly 1-hop {@code assumptions}.
+   */
+  private void pullBackToPeer(
+      String dev,
+      String upstreamPeer,
+      int currentHopDepth,
+      Prefix prefix,
+      DeltaRequirement upstreamReq,
+      List<AffineConstraint> assumptions,
+      @Nullable AffineConstraint claim,
+      String tag,
+      List<LocalOption> out,
+      @Nullable PullbackStats stats) {
+    NegotiationRequest subReq =
+        new NegotiationRequest(
+            nextQueryId(),
+            dev,
+            upstreamPeer,
+            currentHopDepth + 1,
+            prefix,
+            ImmutableList.of(upstreamReq));
+    NegotiationReply subReply = dispatchRequest(subReq);
+    if (stats != null && subReply.getCoverage() == LocalOption.Coverage.PARTIAL) {
+      stats.sawPartialCoverage = true;
+    }
+    if (subReply.getStatus() == ReplyStatus.OPTIONS) {
+      List<AffineConstraint> claims =
+          claim == null ? ImmutableList.of() : ImmutableList.of(claim);
+      String footprint = upstreamReq.getTarget().canonicalKey();
+      for (LocalOption subOpt : subReply.getOptions()) {
+        out.add(
+            register(
+                new LocalOption(
+                    nextOptionId(dev, tag),
+                    dev,
+                    ImmutableList.of(),
+                    assumptions,
+                    claims,
+                    ImmutableList.of(subOpt.getOptionId()),
+                    ImmutableList.of(footprint))));
+      }
+    } else if (stats != null && subReply.getStatus() == ReplyStatus.UNKNOWN) {
+      stats.sawTransientUnknown = true;
+      stats.sawPartialCoverage = true;
+    }
+  }
+
   private NegotiationReply handleBlockRequirement(
       LocalDeviceView view, NegotiationRequest req, DeltaRequirement r) {
     String dev = view.getDevice();
@@ -1015,57 +1135,17 @@ public final class SymbolicNegotiator {
       ChannelKind ck = target.getChannel().getKind();
       ControlPeer cp = view.getControlPeer(peer);
       if (cp != null && (ck == ChannelKind.EBGP || ck == ChannelKind.IBGP)) {
-        // 1a. Local export policy block on (dev -> peer).
-        RepairObject expObj =
-            cp.getExportRouteMap() != null
-                ? RepairObject.existingRouteMap(dev, cp.getExportRouteMap(), ck, "out")
-                : RepairObject.newPeerPolicy(dev, peer, ck, "out");
-        LogicalPolicy lp =
-            cp.getExportRouteMap() == null
-                ? new LogicalPolicy(
-                    dev,
-                    "peer(" + peer + ",out)",
-                    CreationMode.CREATE,
-                    BaselineBehavior.PERMIT_ALL_IDENTITY,
-                    "SL_OUT_" + peer,
-                    null,
-                    ImmutableList.of(peer))
-                : null;
-        options.add(
-            register(
-                new LocalOption(
-                    nextOptionId(dev, "block_export"),
-                    dev,
-                    ImmutableList.of(TransferRouteDiff.bgpFilter(expObj, prefix, false, lp)),
-                    ImmutableList.of(),
-                    ImmutableList.of(claim),
-                    ImmutableList.of(),
-                    ImmutableList.of(expObj.objectId()))));
-        // 1a-split: If export route-map is shared across peers, also offer a dedicated CLONE!
-        if (cp.getExportRouteMap() != null
-            && view.isRouteMapSharedAcrossPeers(cp.getExportRouteMap())) {
-          RepairObject cloneObj = RepairObject.clonedPeerPolicy(dev, peer, ck, "out");
-          LogicalPolicy cloneLp =
-              new LogicalPolicy(
-                  dev,
-                  "peer(" + peer + ",out)",
-                  CreationMode.CLONE,
-                  BaselineBehavior.EXISTING_POLICY_TRANSFER,
-                  "SL_CLONE_OUT_" + peer,
-                  cp.getExportRouteMap(),
-                  ImmutableList.of(peer));
-          options.add(
-              register(
-                  new LocalOption(
-                      nextOptionId(dev, "block_export_clone"),
-                      dev,
-                      ImmutableList.of(
-                          TransferRouteDiff.bgpFilter(cloneObj, prefix, false, cloneLp)),
-                      ImmutableList.of(),
-                      ImmutableList.of(claim),
-                      ImmutableList.of(),
-                      ImmutableList.of(cloneObj.objectId()))));
-        }
+        emitPeerPolicyOptions(
+            view,
+            peer,
+            ck,
+            "out",
+            "block_export",
+            ImmutableList.of(),
+            claim,
+            (obj, lp) -> TransferRouteDiff.bgpFilter(obj, prefix, false, lp),
+            true,
+            options);
       }
       // 1b. If dev originates prefix in BGP, withdrawing origination stops advertising cleanly!
       if (view.hasBgpNetworkOrigination(prefix)) {
@@ -1093,22 +1173,10 @@ public final class SymbolicNegotiator {
       for (String srcPeer : bgpSources) {
         ControlPeer cp = view.getControlPeer(srcPeer);
         ChannelKind ck = cp != null ? cp.getChannelKind() : ChannelKind.EBGP;
-        RepairObject impObj =
-            cp != null && cp.getImportRouteMap() != null
-                ? RepairObject.existingRouteMap(dev, cp.getImportRouteMap(), ck, "in")
-                : RepairObject.newPeerPolicy(dev, srcPeer, ck, "in");
-        LogicalPolicy lp =
-            cp == null || cp.getImportRouteMap() == null
-                ? new LogicalPolicy(
-                    dev,
-                    "peer(" + srcPeer + ",in)",
-                    CreationMode.CREATE,
-                    BaselineBehavior.PERMIT_ALL_IDENTITY,
-                    "SL_IN_" + srcPeer,
-                    null,
-                    ImmutableList.of(srcPeer))
-                : null;
-        allImportBlocks.add(TransferRouteDiff.bgpFilter(impObj, prefix, false, lp));
+        ProtocolAdapter.PolicyBindingSpec spec =
+            ProtocolAdapter.resolvePeerPolicy(dev, srcPeer, cp, ck, "in");
+        allImportBlocks.add(
+            TransferRouteDiff.bgpFilter(spec.repairObject, prefix, false, spec.logicalPolicy));
       }
       // Assume non-advertising active peers remain absent.
       List<AffineConstraint> otherAbsent = new ArrayList<>();
@@ -1131,50 +1199,36 @@ public final class SymbolicNegotiator {
                   ImmutableList.of(),
                   ImmutableList.of())));
 
-      // 2b. 0-cost upstream REQUEST delegation to each advertising BGP peer!
+      // 2b. 0-cost 1-hop reverse-wave REQUEST delegation to each advertising BGP peer!
       for (String srcPeer : bgpSources) {
         ControlPeer cp = view.getControlPeer(srcPeer);
         ChannelKind ck = cp != null ? cp.getChannelKind() : ChannelKind.EBGP;
         ObservationRef peerAdv =
             ObservationRef.advertisement(srcPeer, ck, dev, prefix, Field.PRESENT);
-        NegotiationRequest subReq =
-            new NegotiationRequest(
-                nextQueryId(),
-                dev,
-                srcPeer,
-                req.getHopDepth() + 1,
-                prefix,
-                ImmutableList.of(
-                    DeltaRequirement.explicitValue(peerAdv, Op.EQ, Value.ofBool(false))));
-        NegotiationReply subReply = dispatchRequest(subReq);
-        if (subReply.getStatus() == ReplyStatus.OPTIONS) {
-          // Single-hop assumption on srcPeer (plus absence of any other advertising peers).
-          List<AffineConstraint> delAssumes = new ArrayList<>(otherAbsent);
-          delAssumes.add(new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(false)));
-          for (String otherSrc : bgpSources) {
-            if (!otherSrc.equals(srcPeer)) {
-              ControlPeer ocp = view.getControlPeer(otherSrc);
-              ChannelKind ock = ocp != null ? ocp.getChannelKind() : ChannelKind.EBGP;
-              delAssumes.add(
-                  new AffineConstraint(
-                      ObservationRef.advertisement(otherSrc, ock, dev, prefix, Field.PRESENT),
-                      Op.EQ,
-                      Value.ofBool(false)));
-            }
-          }
-          for (LocalOption subOpt : subReply.getOptions()) {
-            options.add(
-                register(
-                    new LocalOption(
-                        nextOptionId(dev, "delegate_block"),
-                        dev,
-                        ImmutableList.of(), // 0 local diffs!
-                        delAssumes,
-                        ImmutableList.of(claim),
-                        ImmutableList.of(subOpt.getOptionId()),
-                        ImmutableList.of(peerAdv.canonicalKey()))));
+        List<AffineConstraint> delAssumes = new ArrayList<>(otherAbsent);
+        delAssumes.add(new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(false)));
+        for (String otherSrc : bgpSources) {
+          if (!otherSrc.equals(srcPeer)) {
+            ControlPeer ocp = view.getControlPeer(otherSrc);
+            ChannelKind ock = ocp != null ? ocp.getChannelKind() : ChannelKind.EBGP;
+            delAssumes.add(
+                new AffineConstraint(
+                    ObservationRef.advertisement(otherSrc, ock, dev, prefix, Field.PRESENT),
+                    Op.EQ,
+                    Value.ofBool(false)));
           }
         }
+        pullBackToPeer(
+            dev,
+            srcPeer,
+            req.getHopDepth(),
+            prefix,
+            DeltaRequirement.explicitValue(peerAdv, Op.EQ, Value.ofBool(false)),
+            delAssumes,
+            claim,
+            "delegate_block",
+            options,
+            null);
       }
     }
 
@@ -1251,41 +1305,17 @@ public final class SymbolicNegotiator {
       String peer = target.getChannel().getRemotePeer();
       ControlPeer cp = view.getControlPeer(peer);
       if (cp != null && cp.getExportRouteMap() != null) {
-        RepairObject expRm =
-            RepairObject.existingRouteMap(dev, cp.getExportRouteMap(), cp.getChannelKind(), "out");
-        options.add(
-            register(
-                new LocalOption(
-                    nextOptionId(dev, "allow_export"),
-                    dev,
-                    ImmutableList.of(TransferRouteDiff.bgpFilter(expRm, prefix, true, null)),
-                    ImmutableList.of(),
-                    ImmutableList.of(claim),
-                    ImmutableList.of(),
-                    ImmutableList.of(expRm.objectId()))));
-        if (view.isRouteMapSharedAcrossPeers(cp.getExportRouteMap())) {
-          RepairObject cloneObj =
-              RepairObject.clonedPeerPolicy(dev, peer, cp.getChannelKind(), "out");
-          LogicalPolicy cloneLp =
-              new LogicalPolicy(
-                  dev,
-                  "peer(" + peer + ",out)",
-                  CreationMode.CLONE,
-                  BaselineBehavior.EXISTING_POLICY_TRANSFER,
-                  "SL_CLONE_OUT_" + peer,
-                  cp.getExportRouteMap(),
-                  ImmutableList.of(peer));
-          options.add(
-              register(
-                  new LocalOption(
-                      nextOptionId(dev, "allow_export_clone"),
-                      dev,
-                      ImmutableList.of(TransferRouteDiff.bgpFilter(cloneObj, prefix, true, cloneLp)),
-                      ImmutableList.of(),
-                      ImmutableList.of(claim),
-                      ImmutableList.of(),
-                      ImmutableList.of(cloneObj.objectId()))));
-        }
+        emitPeerPolicyOptions(
+            view,
+            peer,
+            cp.getChannelKind(),
+            "out",
+            "allow_export",
+            ImmutableList.of(),
+            claim,
+            (obj, lp) -> TransferRouteDiff.bgpFilter(obj, prefix, true, lp),
+            true,
+            options);
       }
     }
 
@@ -1305,48 +1335,34 @@ public final class SymbolicNegotiator {
           && !view.isIpLpmReachableLocally(route.getNextHopIp())) {
         Prefix nhHostPrefix = Prefix.create(route.getNextHopIp(), Prefix.MAX_PREFIX_LENGTH);
         ObservationRef nhGoal = ObservationRef.bestRoute(dev, nhHostPrefix, Field.PRESENT);
-        NegotiationRequest underlayReq =
-            new NegotiationRequest(
-                nextQueryId(),
-                dev,
-                dev,
-                req.getHopDepth() + 1,
-                nhHostPrefix,
-                ImmutableList.of(
-                    DeltaRequirement.explicitValue(nhGoal, Op.EQ, Value.ofBool(true))));
-        NegotiationReply underlayReply = dispatchRequest(underlayReq);
-        if (underlayReply.getStatus() == ReplyStatus.OPTIONS) {
-          for (LocalOption uOpt : underlayReply.getOptions()) {
-            options.add(
-                register(
-                    new LocalOption(
-                        nextOptionId(dev, "ibgp_underlay"),
-                        dev,
-                        ImmutableList.of(),
-                        ImmutableList.of(
-                            new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(true)),
-                            new AffineConstraint(nhGoal, Op.EQ, Value.ofBool(true))),
-                        ImmutableList.of(claim),
-                        ImmutableList.of(uOpt.getOptionId()),
-                        ImmutableList.of(peerAdv.canonicalKey()))));
-          }
-        }
+        pullBackToPeer(
+            dev,
+            dev,
+            req.getHopDepth(),
+            nhHostPrefix,
+            DeltaRequirement.explicitValue(nhGoal, Op.EQ, Value.ofBool(true)),
+            ImmutableList.of(
+                new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(true)),
+                new AffineConstraint(nhGoal, Op.EQ, Value.ofBool(true))),
+            claim,
+            "ibgp_underlay",
+            options,
+            null);
       }
 
       // 3b. Local import policy ALLOW if dev has an import route-map blocking prefix.
       if (cp != null && cp.getImportRouteMap() != null) {
-        RepairObject impRm =
-            RepairObject.existingRouteMap(dev, cp.getImportRouteMap(), ck, "in");
-        options.add(
-            register(
-                new LocalOption(
-                    nextOptionId(dev, "allow_import"),
-                    dev,
-                    ImmutableList.of(TransferRouteDiff.bgpFilter(impRm, prefix, true, null)),
-                    ImmutableList.of(new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(true))),
-                    ImmutableList.of(claim),
-                    ImmutableList.of(),
-                    ImmutableList.of(impRm.objectId()))));
+        emitPeerPolicyOptions(
+            view,
+            srcPeer,
+            ck,
+            "in",
+            "allow_import",
+            ImmutableList.of(new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(true))),
+            claim,
+            (obj, lp) -> TransferRouteDiff.bgpFilter(obj, prefix, true, lp),
+            false,
+            options);
       }
     }
 
@@ -1380,7 +1396,7 @@ public final class SymbolicNegotiator {
       }
     }
 
-    // 5. 0-cost upstream REQUEST to active BGP peers & direct IGP neighbors.
+    // 5. 0-cost 1-hop reverse-wave REQUEST to active BGP peers & direct IGP neighbors.
     for (ControlPeer cp : view.getControlPeers()) {
       if (view.getAdjRibIn(prefix).containsKey(cp.getPeerDevice())) {
         continue;
@@ -1388,60 +1404,34 @@ public final class SymbolicNegotiator {
       ObservationRef peerAdv =
           ObservationRef.advertisement(
               cp.getPeerDevice(), cp.getChannelKind(), dev, prefix, Field.PRESENT);
-      NegotiationRequest subReq =
-          new NegotiationRequest(
-              nextQueryId(),
-              dev,
-              cp.getPeerDevice(),
-              req.getHopDepth() + 1,
-              prefix,
-              ImmutableList.of(
-                  DeltaRequirement.explicitValue(peerAdv, Op.EQ, Value.ofBool(true))));
-      NegotiationReply subReply = dispatchRequest(subReq);
-      if (subReply.getStatus() == ReplyStatus.OPTIONS) {
-        for (LocalOption subOpt : subReply.getOptions()) {
-          options.add(
-              register(
-                  new LocalOption(
-                      nextOptionId(dev, "delegate_reach"),
-                      dev,
-                      ImmutableList.of(),
-                      ImmutableList.of(new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(true))),
-                      ImmutableList.of(claim),
-                      ImmutableList.of(subOpt.getOptionId()),
-                      ImmutableList.of(peerAdv.canonicalKey()))));
-        }
-      }
+      pullBackToPeer(
+          dev,
+          cp.getPeerDevice(),
+          req.getHopDepth(),
+          prefix,
+          DeltaRequirement.explicitValue(peerAdv, Op.EQ, Value.ofBool(true)),
+          ImmutableList.of(new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(true))),
+          claim,
+          "delegate_reach",
+          options,
+          null);
     }
 
-    // Also probe direct L3 IGP neighbors if dev runs OSPF/IS-IS (e.g. underlay passive on peer!).
     if (!view.getIgpInterfaces().isEmpty()) {
       for (DiscoveryCandidate cand : view.getDiscoveryCandidates()) {
-        ObservationRef nbrBest = ObservationRef.bestRoute(cand.getNeighborDevice(), prefix, Field.PRESENT);
-        NegotiationRequest subReq =
-            new NegotiationRequest(
-                nextQueryId(),
-                dev,
-                cand.getNeighborDevice(),
-                req.getHopDepth() + 1,
-                prefix,
-                ImmutableList.of(
-                    DeltaRequirement.explicitValue(nbrBest, Op.EQ, Value.ofBool(true))));
-        NegotiationReply subReply = dispatchRequest(subReq);
-        if (subReply.getStatus() == ReplyStatus.OPTIONS) {
-          for (LocalOption subOpt : subReply.getOptions()) {
-            options.add(
-                register(
-                    new LocalOption(
-                        nextOptionId(dev, "delegate_igp_reach"),
-                        dev,
-                        ImmutableList.of(),
-                        ImmutableList.of(new AffineConstraint(nbrBest, Op.EQ, Value.ofBool(true))),
-                        ImmutableList.of(claim),
-                        ImmutableList.of(subOpt.getOptionId()),
-                        ImmutableList.of(nbrBest.canonicalKey()))));
-          }
-        }
+        ObservationRef nbrBest =
+            ObservationRef.bestRoute(cand.getNeighborDevice(), prefix, Field.PRESENT);
+        pullBackToPeer(
+            dev,
+            cand.getNeighborDevice(),
+            req.getHopDepth(),
+            prefix,
+            DeltaRequirement.explicitValue(nbrBest, Op.EQ, Value.ofBool(true)),
+            ImmutableList.of(new AffineConstraint(nbrBest, Op.EQ, Value.ofBool(true))),
+            claim,
+            "delegate_igp_reach",
+            options,
+            null);
       }
     }
 
@@ -1507,42 +1497,28 @@ public final class SymbolicNegotiator {
         String peer = e.getKey();
         ControlPeer cp = view.getControlPeer(peer);
         ChannelKind ck = cp != null ? cp.getChannelKind() : ChannelKind.EBGP;
-        String impRm = cp != null ? cp.getImportRouteMap() : null;
-        RepairObject impObj =
-            impRm != null
-                ? RepairObject.existingRouteMap(dev, impRm, ck, "in")
-                : RepairObject.newPeerPolicy(dev, peer, ck, "in");
-        LogicalPolicy lp =
-            impRm == null
-                ? new LogicalPolicy(
-                    dev,
-                    "peer(" + peer + ",in)",
-                    CreationMode.CREATE,
-                    BaselineBehavior.PERMIT_ALL_IDENTITY,
-                    "SL_IN_" + peer,
-                    null,
-                    ImmutableList.of(peer))
-                : null;
-        breakOpts.add(
-            register(
-                new LocalOption(
-                    nextOptionId(dev, "lb_break_prepend"),
-                    dev,
-                    ImmutableList.of(TransferRouteDiff.bgpPrepend(impObj, prefix, 1L, 1L, 16L, lp)),
-                    ImmutableList.of(),
-                    ImmutableList.of(claim),
-                    ImmutableList.of(),
-                    ImmutableList.of(impObj.objectId()))));
-        breakOpts.add(
-            register(
-                new LocalOption(
-                    nextOptionId(dev, "lb_break_block"),
-                    dev,
-                    ImmutableList.of(TransferRouteDiff.bgpFilter(impObj, prefix, false, lp)),
-                    ImmutableList.of(),
-                    ImmutableList.of(claim),
-                    ImmutableList.of(),
-                    ImmutableList.of(impObj.objectId()))));
+        emitPeerPolicyOptions(
+            view,
+            peer,
+            ck,
+            "in",
+            "lb_break_prepend",
+            ImmutableList.of(),
+            claim,
+            (obj, lp) -> TransferRouteDiff.bgpPrepend(obj, prefix, 1L, 1L, 16L, lp),
+            false,
+            breakOpts);
+        emitPeerPolicyOptions(
+            view,
+            peer,
+            ck,
+            "in",
+            "lb_break_block",
+            ImmutableList.of(),
+            claim,
+            (obj, lp) -> TransferRouteDiff.bgpFilter(obj, prefix, false, lp),
+            false,
+            breakOpts);
       }
       for (LocalIgpInterface li : view.getIgpInterfaces()) {
         if (!li.isPassive()) {
@@ -1624,30 +1600,17 @@ public final class SymbolicNegotiator {
       ObservationRef peerAdv =
           ObservationRef.advertisement(
               cp.getPeerDevice(), cp.getChannelKind(), dev, prefix, Field.PRESENT);
-      NegotiationRequest subReq =
-          new NegotiationRequest(
-              nextQueryId(),
-              dev,
-              cp.getPeerDevice(),
-              req.getHopDepth() + 1,
-              prefix,
-              ImmutableList.of(
-                  DeltaRequirement.explicitValue(peerAdv, Op.EQ, Value.ofBool(true))));
-      NegotiationReply subReply = dispatchRequest(subReq);
-      if (subReply.getStatus() == ReplyStatus.OPTIONS) {
-        for (LocalOption subOpt : subReply.getOptions()) {
-          options.add(
-              register(
-                  new LocalOption(
-                      nextOptionId(dev, "lb_unblock_peer"),
-                      dev,
-                      ImmutableList.of(),
-                      ImmutableList.of(new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(true))),
-                      ImmutableList.of(claim),
-                      ImmutableList.of(subOpt.getOptionId()),
-                      ImmutableList.of(peerAdv.canonicalKey()))));
-        }
-      }
+      pullBackToPeer(
+          dev,
+          cp.getPeerDevice(),
+          req.getHopDepth(),
+          prefix,
+          DeltaRequirement.explicitValue(peerAdv, Op.EQ, Value.ofBool(true)),
+          ImmutableList.of(new AffineConstraint(peerAdv, Op.EQ, Value.ofBool(true))),
+          claim,
+          "lb_unblock_peer",
+          options,
+          null);
     }
 
     // 2. IGP (OSPF / IS-IS) ECMP via single-router multi-prefix Bellman-Ford!
@@ -1702,34 +1665,16 @@ public final class SymbolicNegotiator {
     ObservationRef advAAs = ObservationRef.advertisement(pA, ckA, dev, prefix, Field.AS_PATH_LEN);
     ObservationRef advBAs = ObservationRef.advertisement(pB, ckB, dev, prefix, Field.AS_PATH_LEN);
 
-    // 1. Local AS-Path prepend, LP tie, or MED tie (including CLONE when import RM is shared!).
+    // 1. Local AS-Path prepend, LP tie, or MED tie (unified via emitPeerPolicyOptions + pullBackToPeer!).
     long gap = Math.abs(asA - asB);
     if (gap > 0 && lpA == lpB && medA == medB) {
       String shorterPeer = asA < asB ? pA : pB;
-      ControlPeer shortCp = asA < asB ? cpA : cpB;
       ChannelKind shortCk = asA < asB ? ckA : ckB;
-      String shortImpRm = shortCp != null ? shortCp.getImportRouteMap() : null;
-      RepairObject impObj =
-          shortImpRm != null
-              ? RepairObject.existingRouteMap(dev, shortImpRm, shortCk, "in")
-              : RepairObject.newPeerPolicy(dev, shorterPeer, shortCk, "in");
-      LogicalPolicy lp =
-          shortImpRm == null
-              ? new LogicalPolicy(
-                  dev,
-                  "peer(" + shorterPeer + ",in)",
-                  CreationMode.CREATE,
-                  BaselineBehavior.PERMIT_ALL_IDENTITY,
-                  "SL_IN_" + shorterPeer,
-                  null,
-                  ImmutableList.of(shorterPeer))
-              : null;
 
       List<AffineConstraint> assumes = new ArrayList<>();
       assumes.add(new AffineConstraint(advAPres, Op.EQ, Value.ofBool(true)));
       assumes.add(new AffineConstraint(advBPres, Op.EQ, Value.ofBool(true)));
-      long offsetBMinusA = asB - asA;
-      assumes.add(new AffineConstraint(advBAs, Op.EQ, Value.relativeRef(advAAs, offsetBMinusA)));
+      assumes.add(new AffineConstraint(advBAs, Op.EQ, Value.relativeRef(advAAs, asB - asA)));
       if (ckA == ChannelKind.IBGP && ckB == ChannelKind.IBGP) {
         ObservationRef lpRefA = ObservationRef.advertisement(pA, ckA, dev, prefix, Field.LOCAL_PREF);
         ObservationRef lpRefB = ObservationRef.advertisement(pB, ckB, dev, prefix, Field.LOCAL_PREF);
@@ -1739,220 +1684,93 @@ public final class SymbolicNegotiator {
       ObservationRef medRefB = ObservationRef.advertisement(pB, ckB, dev, prefix, Field.MED);
       assumes.add(new AffineConstraint(medRefB, Op.EQ, Value.relativeRef(medRefA, 0L)));
 
-      out.add(
-          register(
-              new LocalOption(
-                  nextOptionId(dev, "bgp_ecmp_prepend"),
-                  dev,
-                  ImmutableList.of(TransferRouteDiff.bgpPrepend(impObj, prefix, gap, gap, gap, lp)),
-                  assumes,
-                  ImmutableList.of(claim),
-                  ImmutableList.of(),
-                  ImmutableList.of(impObj.objectId()))));
+      emitPeerPolicyOptions(
+          view,
+          shorterPeer,
+          shortCk,
+          "in",
+          "bgp_ecmp_prepend",
+          assumes,
+          claim,
+          (obj, lp) -> TransferRouteDiff.bgpPrepend(obj, prefix, gap, gap, gap, lp),
+          true,
+          out);
 
-      // If import RM is shared across peers, also propose isolated CLONE to protect sibling peers!
-      if (shortImpRm != null && view.isRouteMapSharedAcrossPeers(shortImpRm)) {
-        RepairObject cloneImp = RepairObject.clonedPeerPolicy(dev, shorterPeer, shortCk, "in");
-        LogicalPolicy cloneLp =
-            new LogicalPolicy(
-                dev,
-                "peer(" + shorterPeer + ",in)",
-                CreationMode.CLONE,
-                BaselineBehavior.EXISTING_POLICY_TRANSFER,
-                "SL_CLONE_IN_" + shorterPeer,
-                shortImpRm,
-                ImmutableList.of(shorterPeer));
-        out.add(
-            register(
-                new LocalOption(
-                    nextOptionId(dev, "bgp_ecmp_prepend_clone"),
-                    dev,
-                    ImmutableList.of(
-                        TransferRouteDiff.bgpPrepend(cloneImp, prefix, gap, gap, gap, cloneLp)),
-                    assumes,
-                    ImmutableList.of(claim),
-                    ImmutableList.of(),
-                    ImmutableList.of(cloneImp.objectId()))));
-      }
-
-      // 2. 0-cost attribute-level DELTA REQUEST to shorterPeer (+gap) and longerPeer (-gap).
+      // 2. 0-cost 1-hop attribute-level DELTA reverse wave: shorterPeer (+gap) and longerPeer (-gap).
+      List<AffineConstraint> tieAssumes =
+          ImmutableList.of(
+              new AffineConstraint(advAPres, Op.EQ, Value.ofBool(true)),
+              new AffineConstraint(advBPres, Op.EQ, Value.ofBool(true)),
+              new AffineConstraint(advBAs, Op.EQ, Value.relativeRef(advAAs, 0L)));
       ObservationRef shortAdvAs =
           ObservationRef.advertisement(shorterPeer, shortCk, dev, prefix, Field.AS_PATH_LEN);
-      NegotiationRequest reqLengthen =
-          new NegotiationRequest(
-              nextQueryId(),
-              dev,
-              shorterPeer,
-              req.getHopDepth() + 1,
-              prefix,
-              ImmutableList.of(DeltaRequirement.deltaFromBaseline(shortAdvAs, Op.EQ, gap)));
-      NegotiationReply repLen = dispatchRequest(reqLengthen);
-      if (repLen.getStatus() == ReplyStatus.OPTIONS) {
-        List<AffineConstraint> delAssumes = new ArrayList<>();
-        delAssumes.add(new AffineConstraint(advAPres, Op.EQ, Value.ofBool(true)));
-        delAssumes.add(new AffineConstraint(advBPres, Op.EQ, Value.ofBool(true)));
-        delAssumes.add(new AffineConstraint(advBAs, Op.EQ, Value.relativeRef(advAAs, 0L)));
-        for (LocalOption subOpt : repLen.getOptions()) {
-          out.add(
-              register(
-                  new LocalOption(
-                      nextOptionId(dev, "bgp_ecmp_del_len"),
-                      dev,
-                      ImmutableList.of(),
-                      delAssumes,
-                      ImmutableList.of(claim),
-                      ImmutableList.of(subOpt.getOptionId()),
-                      ImmutableList.of(shortAdvAs.canonicalKey()))));
-        }
-      }
+      pullBackToPeer(
+          dev,
+          shorterPeer,
+          req.getHopDepth(),
+          prefix,
+          DeltaRequirement.deltaFromBaseline(shortAdvAs, Op.EQ, gap),
+          tieAssumes,
+          claim,
+          "bgp_ecmp_del_len",
+          out,
+          null);
 
       String longerPeer = asA > asB ? pA : pB;
       ChannelKind longCk = asA > asB ? ckA : ckB;
       ObservationRef longAdvAs =
           ObservationRef.advertisement(longerPeer, longCk, dev, prefix, Field.AS_PATH_LEN);
-      NegotiationRequest reqShorten =
-          new NegotiationRequest(
-              nextQueryId(),
-              dev,
-              longerPeer,
-              req.getHopDepth() + 1,
-              prefix,
-              ImmutableList.of(DeltaRequirement.deltaFromBaseline(longAdvAs, Op.EQ, -gap)));
-      NegotiationReply repShort = dispatchRequest(reqShorten);
-      if (repShort.getStatus() == ReplyStatus.OPTIONS) {
-        List<AffineConstraint> delAssumes = new ArrayList<>();
-        delAssumes.add(new AffineConstraint(advAPres, Op.EQ, Value.ofBool(true)));
-        delAssumes.add(new AffineConstraint(advBPres, Op.EQ, Value.ofBool(true)));
-        delAssumes.add(new AffineConstraint(advBAs, Op.EQ, Value.relativeRef(advAAs, 0L)));
-        for (LocalOption subOpt : repShort.getOptions()) {
-          out.add(
-              register(
-                  new LocalOption(
-                      nextOptionId(dev, "bgp_ecmp_del_short"),
-                      dev,
-                      ImmutableList.of(),
-                      delAssumes,
-                      ImmutableList.of(claim),
-                      ImmutableList.of(subOpt.getOptionId()),
-                      ImmutableList.of(longAdvAs.canonicalKey()))));
-        }
-      }
+      pullBackToPeer(
+          dev,
+          longerPeer,
+          req.getHopDepth(),
+          prefix,
+          DeltaRequirement.deltaFromBaseline(longAdvAs, Op.EQ, -gap),
+          tieAssumes,
+          claim,
+          "bgp_ecmp_del_short",
+          out,
+          null);
     } else if (lpA != lpB) {
-      // Equalize LOCAL_PREF on import so both peers tie on LP (with optional shared-RM CLONE!).
       String lowerPeer = lpA < lpB ? pA : pB;
       long targetLp = Math.max(lpA, lpB);
-      ControlPeer lowCp = lpA < lpB ? cpA : cpB;
       ChannelKind lowCk = lpA < lpB ? ckA : ckB;
-      String lowImpRm = lowCp != null ? lowCp.getImportRouteMap() : null;
-      RepairObject impObj =
-          lowImpRm != null
-              ? RepairObject.existingRouteMap(dev, lowImpRm, lowCk, "in")
-              : RepairObject.newPeerPolicy(dev, lowerPeer, lowCk, "in");
-      LogicalPolicy createLp =
-          lowImpRm == null
-              ? new LogicalPolicy(
-                  dev,
-                  "peer(" + lowerPeer + ",in)",
-                  CreationMode.CREATE,
-                  BaselineBehavior.PERMIT_ALL_IDENTITY,
-                  "SL_IN_" + lowerPeer,
-                  null,
-                  ImmutableList.of(lowerPeer))
-              : null;
       List<AffineConstraint> lpAssumes =
           ImmutableList.of(
               new AffineConstraint(advAPres, Op.EQ, Value.ofBool(true)),
               new AffineConstraint(advBPres, Op.EQ, Value.ofBool(true)));
-      out.add(
-          register(
-              new LocalOption(
-                  nextOptionId(dev, "bgp_ecmp_lp_tie"),
-                  dev,
-                  ImmutableList.of(
-                      TransferRouteDiff.bgpSetAttr(
-                          impObj,
-                          OperationKind.SET_LOCAL_PREF,
-                          prefix,
-                          targetLp,
-                          targetLp,
-                          targetLp,
-                          createLp)),
-                  lpAssumes,
-                  ImmutableList.of(claim),
-                  ImmutableList.of(),
-                  ImmutableList.of(impObj.objectId()))));
-      if (lowImpRm != null && view.isRouteMapSharedAcrossPeers(lowImpRm)) {
-        RepairObject cloneImp = RepairObject.clonedPeerPolicy(dev, lowerPeer, lowCk, "in");
-        LogicalPolicy cloneLp =
-            new LogicalPolicy(
-                dev,
-                "peer(" + lowerPeer + ",in)",
-                CreationMode.CLONE,
-                BaselineBehavior.EXISTING_POLICY_TRANSFER,
-                "SL_CLONE_IN_" + lowerPeer,
-                lowImpRm,
-                ImmutableList.of(lowerPeer));
-        out.add(
-            register(
-                new LocalOption(
-                    nextOptionId(dev, "bgp_ecmp_lp_tie_clone"),
-                    dev,
-                    ImmutableList.of(
-                        TransferRouteDiff.bgpSetAttr(
-                            cloneImp,
-                            OperationKind.SET_LOCAL_PREF,
-                            prefix,
-                            targetLp,
-                            targetLp,
-                            targetLp,
-                            cloneLp)),
-                    lpAssumes,
-                    ImmutableList.of(claim),
-                    ImmutableList.of(),
-                    ImmutableList.of(cloneImp.objectId()))));
-      }
+      emitPeerPolicyOptions(
+          view,
+          lowerPeer,
+          lowCk,
+          "in",
+          "bgp_ecmp_lp_tie",
+          lpAssumes,
+          claim,
+          (obj, lp) ->
+              TransferRouteDiff.bgpSetAttr(
+                  obj, OperationKind.SET_LOCAL_PREF, prefix, targetLp, targetLp, targetLp, lp),
+          true,
+          out);
     } else if (medA != medB) {
-      // Equalize MED on import so both peers tie on MED.
       String higherMedPeer = medA > medB ? pA : pB;
       long targetMed = Math.min(medA, medB);
-      ControlPeer hiCp = medA > medB ? cpA : cpB;
       ChannelKind hiCk = medA > medB ? ckA : ckB;
-      String hiImpRm = hiCp != null ? hiCp.getImportRouteMap() : null;
-      RepairObject impObj =
-          hiImpRm != null
-              ? RepairObject.existingRouteMap(dev, hiImpRm, hiCk, "in")
-              : RepairObject.newPeerPolicy(dev, higherMedPeer, hiCk, "in");
-      LogicalPolicy createLp =
-          hiImpRm == null
-              ? new LogicalPolicy(
-                  dev,
-                  "peer(" + higherMedPeer + ",in)",
-                  CreationMode.CREATE,
-                  BaselineBehavior.PERMIT_ALL_IDENTITY,
-                  "SL_IN_" + higherMedPeer,
-                  null,
-                  ImmutableList.of(higherMedPeer))
-              : null;
-      out.add(
-          register(
-              new LocalOption(
-                  nextOptionId(dev, "bgp_ecmp_med_tie"),
-                  dev,
-                  ImmutableList.of(
-                      TransferRouteDiff.bgpSetAttr(
-                          impObj,
-                          OperationKind.SET_MED,
-                          prefix,
-                          targetMed,
-                          targetMed,
-                          targetMed,
-                          createLp)),
-                  ImmutableList.of(
-                      new AffineConstraint(advAPres, Op.EQ, Value.ofBool(true)),
-                      new AffineConstraint(advBPres, Op.EQ, Value.ofBool(true))),
-                  ImmutableList.of(claim),
-                  ImmutableList.of(),
-                  ImmutableList.of(impObj.objectId()))));
+      emitPeerPolicyOptions(
+          view,
+          higherMedPeer,
+          hiCk,
+          "in",
+          "bgp_ecmp_med_tie",
+          ImmutableList.of(
+              new AffineConstraint(advAPres, Op.EQ, Value.ofBool(true)),
+              new AffineConstraint(advBPres, Op.EQ, Value.ofBool(true))),
+          claim,
+          (obj, lp) ->
+              TransferRouteDiff.bgpSetAttr(
+                  obj, OperationKind.SET_MED, prefix, targetMed, targetMed, targetMed, lp),
+          false,
+          out);
     }
   }
 
@@ -2087,41 +1905,28 @@ public final class SymbolicNegotiator {
         }
       }
       long targetLp = maxCompLp + 50L;
-      RepairObject impObj =
-          wpCp != null && wpCp.getImportRouteMap() != null
-              ? RepairObject.existingRouteMap(dev, wpCp.getImportRouteMap(), wpCk, "in")
-              : RepairObject.newPeerPolicy(dev, waypoint, wpCk, "in");
-      LogicalPolicy lp =
-          wpCp == null || wpCp.getImportRouteMap() == null
-              ? new LogicalPolicy(
-                  dev,
-                  "peer(" + waypoint + ",in)",
-                  CreationMode.CREATE,
-                  BaselineBehavior.PERMIT_ALL_IDENTITY,
-                  "SL_IN_" + waypoint,
-                  null,
-                  ImmutableList.of(waypoint))
-              : null;
+      long minLp = maxCompLp + 1L;
       ObservationRef wpAdv = ObservationRef.advertisement(waypoint, wpCk, dev, prefix, Field.PRESENT);
       // Note: witness = targetLp, widened symbolic range = [maxCompLp + 1, Integer.MAX_VALUE]!
-      options.add(
-          register(
-              new LocalOption(
-                  nextOptionId(dev, "bgp_wp_lp"),
-                  dev,
-                  ImmutableList.of(
-                      TransferRouteDiff.bgpSetAttr(
-                          impObj,
-                          OperationKind.SET_LOCAL_PREF,
-                          prefix,
-                          targetLp,
-                          maxCompLp + 1L,
-                          Integer.MAX_VALUE,
-                          lp)),
-                  ImmutableList.of(new AffineConstraint(wpAdv, Op.EQ, Value.ofBool(true))),
-                  ImmutableList.of(claim),
-                  ImmutableList.of(),
-                  ImmutableList.of(impObj.objectId()))));
+      emitPeerPolicyOptions(
+          view,
+          waypoint,
+          wpCk,
+          "in",
+          "bgp_wp_lp",
+          ImmutableList.of(new AffineConstraint(wpAdv, Op.EQ, Value.ofBool(true))),
+          claim,
+          (obj, lp) ->
+              TransferRouteDiff.bgpSetAttr(
+                  obj,
+                  OperationKind.SET_LOCAL_PREF,
+                  prefix,
+                  targetLp,
+                  minLp,
+                  Integer.MAX_VALUE,
+                  lp),
+          false,
+          options);
     }
 
     if (options.isEmpty()) {
@@ -2142,17 +1947,22 @@ public final class SymbolicNegotiator {
         sortByTransitiveCost(options));
   }
 
-  /** Handles encapsulated attribute-level {@code DELTA(AS_PATH_LEN, EQ, delta)} requests. */
+  /**
+   * Unified PE attribute-level {@code DELTA} handler driven by {@link ProtocolAdapter}: supports
+   * {@code AS_PATH_LEN}, {@code LOCAL_PREF} (iBGP only per RFC 4271), and {@code MED} (eBGP
+   * direct-export-only / iBGP passthrough) with overflow-safe local absorption + 1-hop pullback!
+   */
   private NegotiationReply handleDeltaRequirement(
       LocalDeviceView view, NegotiationRequest req, DeltaRequirement r) {
     String dev = view.getDevice();
     ObservationRef target = r.getTarget();
     Prefix prefix = target.getPrefix();
     long delta = requireNonNull(r.getValue().getLongValue(), "delta");
+    Field field = target.getField();
 
-    if (target.getField() != Field.AS_PATH_LEN
-        || target.getStage() != Stage.ADVERTISEMENT
-        || target.getChannel() == null) {
+    if (target.getStage() != Stage.ADVERTISEMENT
+        || target.getChannel() == null
+        || (field != Field.AS_PATH_LEN && field != Field.LOCAL_PREF && field != Field.MED)) {
       return new NegotiationReply(
           req.getQueryId(),
           dev,
@@ -2164,179 +1974,139 @@ public final class SymbolicNegotiator {
 
     String peer = target.getChannel().getRemotePeer();
     ChannelKind ck = target.getChannel().getKind();
+    ProtocolAdapter.ProtocolKind outProto = ProtocolAdapter.ProtocolKind.fromChannelKind(ck);
+    ProtocolAdapter.PullbackDisposition outDisp = ProtocolAdapter.pullbackDisposition(outProto, field);
+
+    // RFC 4271 gate: LOCAL_PREF cannot cross an eBGP boundary at all!
+    if (outDisp == ProtocolAdapter.PullbackDisposition.BLOCKED_AT_BOUNDARY) {
+      return new NegotiationReply(
+          req.getQueryId(), dev, req.getFrom(), ReplyStatus.PROVEN_UNSAT, null, ImmutableList.of());
+    }
+
     ControlPeer cp = view.getControlPeer(peer);
     List<LocalOption> options = new ArrayList<>();
-
-    // Compute ACTUAL baseline export prepend from this router's own export policy (NOT hardcoded 0!),
-    // honor ALL relational operators (`EQ / GE / GT / LE / LT / NE`), and express the output claim
-    // in actual wire AS_PATH_LEN coordinates (NOT raw prepend count!).
-    long cur = computeBaselineExportPrepend(view, cp, prefix);
-    long baseBestAsLen = 0L;
     List<Bgpv4Route> ownBgp = view.getBgpRibRoutes(prefix);
-    if (!ownBgp.isEmpty()) {
-      baseBestAsLen = ownBgp.get(0).getAsPath().length();
-    }
-    long ebgpHop = ck == ChannelKind.EBGP ? 1L : 0L;
+    boolean localFeasible = false;
 
-    boolean localFeasible;
-    boolean zeroEditSatisfies = false;
-    long chosenPrepend = cur;
-    long loPrepend = cur;
-    long hiPrepend = cur;
-    switch (r.getOp()) {
-      case EQ:
-        localFeasible = (cur + delta) >= 0L;
-        if (localFeasible) {
-          chosenPrepend = cur + delta;
-          loPrepend = chosenPrepend;
-          hiPrepend = chosenPrepend;
-          zeroEditSatisfies = (delta == 0L);
+    if (field == Field.AS_PATH_LEN) {
+      long cur = computeBaselineExportPrepend(view, cp, prefix);
+      long baseBestAsLen = ownBgp.isEmpty() ? 0L : ownBgp.get(0).getAsPath().length();
+      long ebgpHop = ck == ChannelKind.EBGP ? 1L : 0L;
+      ProtocolAdapter.PrependWindow win =
+          ProtocolAdapter.computePrependWindow(cur, r.getOp(), delta);
+      localFeasible = win.feasible;
+      long resultingWireAsLen = baseBestAsLen + ebgpHop + win.chosenPrepend;
+      AffineConstraint wireClaim =
+          new AffineConstraint(
+              target, Op.EQ, Value.ofLong(resultingWireAsLen, ConstantSource.REPAIR_WITNESS));
+      if (win.feasible && cp != null) {
+        if (win.zeroEditSatisfies) {
+          options.add(
+              register(
+                  new LocalOption(
+                      nextOptionId(dev, "delta_zero"),
+                      dev,
+                      ImmutableList.of(),
+                      ImmutableList.of(),
+                      ImmutableList.of(wireClaim),
+                      ImmutableList.of(),
+                      ImmutableList.of(target.canonicalKey()))));
+        } else {
+          emitPeerPolicyOptions(
+              view,
+              peer,
+              ck,
+              "out",
+              "delta_prepend",
+              ImmutableList.of(),
+              wireClaim,
+              (obj, lp) ->
+                  TransferRouteDiff.bgpPrepend(
+                      obj, prefix, win.chosenPrepend, win.loPrepend, win.hiPrepend, lp),
+              false,
+              options);
         }
-        break;
-      case GE:
+      }
+    } else {
+      // LOCAL_PREF (iBGP) or MED (eBGP/iBGP): compute bounded non-negative target value!
+      long curVal =
+          field == Field.LOCAL_PREF
+              ? (ownBgp.isEmpty() ? BgpAttributeRules.DEFAULT_LOCAL_PREF : ownBgp.get(0).getLocalPreference())
+              : (ownBgp.isEmpty() ? 0L : ownBgp.get(0).getMetric());
+      long targetVal = curVal + delta;
+      if (r.getOp() == Op.GT) {
+        targetVal = Math.max(curVal + 1L, targetVal + 1L);
+      } else if (r.getOp() == Op.LT) {
+        targetVal = targetVal - 1L;
+      }
+      if (targetVal >= 0L && targetVal <= Integer.MAX_VALUE && cp != null) {
         localFeasible = true;
-        loPrepend = Math.max(0L, cur + delta);
-        hiPrepend = 16L;
-        zeroEditSatisfies = (cur >= cur + delta);
-        chosenPrepend = zeroEditSatisfies ? cur : loPrepend;
-        break;
-      case GT:
-        localFeasible = true;
-        loPrepend = Math.max(0L, cur + delta + 1L);
-        hiPrepend = 16L;
-        zeroEditSatisfies = (cur >= cur + delta + 1L);
-        chosenPrepend = zeroEditSatisfies ? cur : loPrepend;
-        break;
-      case LE:
-        localFeasible = (cur + delta) >= 0L;
-        if (localFeasible) {
-          loPrepend = 0L;
-          hiPrepend = cur + delta;
-          zeroEditSatisfies = (cur <= cur + delta);
-          chosenPrepend = zeroEditSatisfies ? cur : hiPrepend;
-        }
-        break;
-      case LT:
-        localFeasible = (cur + delta - 1L) >= 0L;
-        if (localFeasible) {
-          loPrepend = 0L;
-          hiPrepend = cur + delta - 1L;
-          zeroEditSatisfies = (cur <= cur + delta - 1L);
-          chosenPrepend = zeroEditSatisfies ? cur : hiPrepend;
-        }
-        break;
-      case NE:
-        localFeasible = true;
-        zeroEditSatisfies = (delta != 0L);
-        chosenPrepend = zeroEditSatisfies ? cur : (cur + 1L);
-        loPrepend = chosenPrepend;
-        hiPrepend = 16L;
-        break;
-      default:
-        localFeasible = false;
-        break;
-    }
-
-    long resultingWireAsLen = baseBestAsLen + ebgpHop + chosenPrepend;
-    AffineConstraint wireClaim =
-        new AffineConstraint(
-            target,
-            r.getOp() == Op.NE ? Op.EQ : r.getOp(),
-            Value.ofLong(resultingWireAsLen, ConstantSource.REPAIR_WITNESS));
-
-    if (localFeasible && cp != null) {
-      if (zeroEditSatisfies) {
-        options.add(
-            register(
-                new LocalOption(
-                    nextOptionId(dev, "delta_zero"),
-                    dev,
-                    ImmutableList.of(),
-                    ImmutableList.of(),
-                    ImmutableList.of(wireClaim),
-                    ImmutableList.of(),
-                    ImmutableList.of(target.canonicalKey()))));
-      } else {
-        RepairObject expObj =
-            cp.getExportRouteMap() != null
-                ? RepairObject.existingRouteMap(dev, cp.getExportRouteMap(), ck, "out")
-                : RepairObject.newPeerPolicy(dev, peer, ck, "out");
-        LogicalPolicy lp =
-            cp.getExportRouteMap() == null
-                ? new LogicalPolicy(
-                    dev,
-                    "peer(" + peer + ",out)",
-                    CreationMode.CREATE,
-                    BaselineBehavior.PERMIT_ALL_IDENTITY,
-                    "SL_OUT_" + peer,
-                    null,
-                    ImmutableList.of(peer))
-                : null;
-        options.add(
-            register(
-                new LocalOption(
-                    nextOptionId(dev, "delta_prepend"),
-                    dev,
-                    ImmutableList.of(
-                        TransferRouteDiff.bgpPrepend(
-                            expObj, prefix, chosenPrepend, loPrepend, hiPrepend, lp)),
-                    ImmutableList.of(),
-                    ImmutableList.of(wireClaim),
-                    ImmutableList.of(),
-                    ImmutableList.of(expObj.objectId()))));
+        long lo = (r.getOp() == Op.GE || r.getOp() == Op.GT) ? targetVal : (r.getOp() == Op.EQ ? targetVal : 0L);
+        long hi = (r.getOp() == Op.LE || r.getOp() == Op.LT) ? targetVal : (r.getOp() == Op.EQ ? targetVal : Integer.MAX_VALUE);
+        long chosen = targetVal;
+        OperationKind opKind =
+            field == Field.LOCAL_PREF ? OperationKind.SET_LOCAL_PREF : OperationKind.SET_MED;
+        AffineConstraint wireClaim =
+            new AffineConstraint(
+                target, Op.EQ, Value.ofLong(chosen, ConstantSource.REPAIR_WITNESS));
+        emitPeerPolicyOptions(
+            view,
+            peer,
+            ck,
+            "out",
+            field == Field.LOCAL_PREF ? "delta_lp" : "delta_med",
+            ImmutableList.of(),
+            wireClaim,
+            (obj, lp) -> TransferRouteDiff.bgpSetAttr(obj, opKind, prefix, chosen, lo, hi, lp),
+            false,
+            options);
       }
     }
 
-    // 0-cost upstream DELTA propagation to active BGP source peers.
+    // 0-cost 1-hop upstream DELTA pullback via ProtocolAdapter pullback table!
+    // (For DIRECT_EXPORT_ONLY like eBGP MED, do NOT pull past the eBGP boundary!)
     Map<String, Bgpv4Route> adjIn = view.getAdjRibIn(prefix);
     if (!localFeasible && adjIn.isEmpty() && view.hasBgpNetworkOrigination(prefix)) {
       return new NegotiationReply(
           req.getQueryId(), dev, req.getFrom(), ReplyStatus.PROVEN_UNSAT, null, ImmutableList.of());
     }
-    boolean sawTransientUnknown = false;
-    for (String srcPeer : adjIn.keySet()) {
-      if (srcPeer.equals(peer)) {
-        continue;
-      }
-      ControlPeer scp = view.getControlPeer(srcPeer);
-      ChannelKind sck = scp != null ? scp.getChannelKind() : ChannelKind.EBGP;
-      ObservationRef srcAdv =
-          ObservationRef.advertisement(srcPeer, sck, dev, prefix, Field.AS_PATH_LEN);
-      NegotiationRequest subReq =
-          new NegotiationRequest(
-              nextQueryId(),
-              dev,
-              srcPeer,
-              req.getHopDepth() + 1,
-              prefix,
-              ImmutableList.of(DeltaRequirement.deltaFromBaseline(srcAdv, r.getOp(), delta)));
-      NegotiationReply subReply = dispatchRequest(subReq);
-      if (subReply.getStatus() == ReplyStatus.OPTIONS) {
-        for (LocalOption subOpt : subReply.getOptions()) {
-          options.add(
-              register(
-                  new LocalOption(
-                      nextOptionId(dev, "delegate_delta"),
-                      dev,
-                      ImmutableList.of(),
-                      ImmutableList.of(),
-                      ImmutableList.of(),
-                      ImmutableList.of(subOpt.getOptionId()),
-                      ImmutableList.of(srcAdv.canonicalKey()))));
+    PullbackStats stats = new PullbackStats();
+    if (outDisp == ProtocolAdapter.PullbackDisposition.PASSES_THROUGH) {
+      for (String srcPeer : adjIn.keySet()) {
+        if (srcPeer.equals(peer)) {
+          continue;
         }
-      } else if (subReply.getStatus() == ReplyStatus.UNKNOWN) {
-        sawTransientUnknown = true;
+        ControlPeer scp = view.getControlPeer(srcPeer);
+        ChannelKind sck = scp != null ? scp.getChannelKind() : ChannelKind.EBGP;
+        DeltaRequirement pulled =
+            ProtocolAdapter.pullbackDelta(
+                ProtocolAdapter.ProtocolKind.fromChannelKind(sck), dev, srcPeer, sck, prefix, r);
+        if (pulled == null) {
+          continue;
+        }
+        pullBackToPeer(
+            dev,
+            srcPeer,
+            req.getHopDepth(),
+            prefix,
+            pulled,
+            ImmutableList.of(),
+            null,
+            "delegate_delta",
+            options,
+            stats);
       }
     }
 
     if (options.isEmpty()) {
-      // Never downgrade a transient budget/depth/cycle UNKNOWN into PROVEN_UNSAT!
-      boolean provablyUnsat = !localFeasible && !sawTransientUnknown;
+      boolean provablyUnsat =
+          !localFeasible && !stats.sawTransientUnknown && !stats.sawPartialCoverage;
       return new NegotiationReply(
           req.getQueryId(),
           dev,
           req.getFrom(),
           provablyUnsat ? ReplyStatus.PROVEN_UNSAT : ReplyStatus.UNKNOWN,
+          provablyUnsat ? LocalOption.Coverage.COMPLETE : LocalOption.Coverage.PARTIAL,
           provablyUnsat ? null : FailureReason.NO_WITNESS,
           ImmutableList.of());
     }
@@ -2345,6 +2115,7 @@ public final class SymbolicNegotiator {
         dev,
         req.getFrom(),
         ReplyStatus.OPTIONS,
+        stats.sawPartialCoverage ? LocalOption.Coverage.PARTIAL : LocalOption.Coverage.COMPLETE,
         null,
         sortByTransitiveCost(options));
   }

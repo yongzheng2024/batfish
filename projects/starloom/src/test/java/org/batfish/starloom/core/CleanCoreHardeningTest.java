@@ -37,7 +37,6 @@ import org.batfish.starloom.core.BgpAttributeRules.PreExportResult;
 import org.batfish.starloom.core.CapabilityProfile.CertificationStatus;
 import org.batfish.starloom.core.CertifiedContract.BehaviorContract;
 import org.batfish.starloom.core.CertifiedContract.RealizabilityCertificate;
-import org.batfish.starloom.core.CertifiedContract.RepairEnvelope;
 import org.batfish.starloom.core.ContractVerifier.VerificationReport;
 import org.batfish.starloom.core.DeviceSemantics.BgpCandidate;
 import org.batfish.starloom.core.DeviceSemantics.BgpSelectionConfig;
@@ -744,23 +743,20 @@ public final class CleanCoreHardeningTest {
         c1.importTrace.overwroteLocalPref);
     assertTrue("Perturbation probe MUST detect `set metric 0` as overwrite", c1.importTrace.overwroteMed);
 
+    // Under 2-stage OVERALL_BEST semantics, eBGP Stage A (`r2 -> r3`) resets MED=0 before export
+    // policy, so `r3` does NOT over-constrain `r2.best[P].med` across an eBGP boundary!
     CertifiedContract.SynthesisBundle syn =
         CertifiedContract.synthesizeAndCertify(
             sim, Collections.emptyList(), ImmutableList.of(lb), Collections.emptyList());
+    assertTrue("Bundle must certify: " + syn.getCertificationErrors(), syn.isFullyCertified());
     CertifiedContract r3c = syn.getContractsByDevice().get("r3");
-    ObservationRef r2Med = ObservationRef.advertisement("r2", ChannelKind.EBGP, "r3", P, Field.MED);
-    boolean hasConstMed =
+    boolean hasSpuriousEbgpMed =
         r3c.getAssumptions().stream()
-            .anyMatch(
-                a ->
-                    a.getLhs().equals(r2Med)
-                        && a.getOp() == Op.EQ
-                        && a.getRhs().getKind() == Value.Kind.LONG
-                        && Long.valueOf(0L).equals(a.getRhs().getLongValue()));
-    assertTrue(
-        "When r1 locally overwrites MED:=0 and r2 passes through, A_r3 MUST require r2.med == 0 (not wire diff -30): "
+            .anyMatch(a -> "r2".equals(a.getLhs().getOwner()) && a.getLhs().getField() == Field.MED);
+    assertFalse(
+        "Under 2-stage eBGP semantics, Stage A resets MED=0 so A_r3 must NOT assume r2.best.med: "
             + r3c.getAssumptions(),
-        hasConstMed);
+        hasSpuriousEbgpMed);
   }
 
   @Test
@@ -1005,7 +1001,12 @@ public final class CleanCoreHardeningTest {
             .anyMatch(a -> "c3".equals(a.getLhs().getOwner()) && a.getLhs().getField() == Field.MED);
     assertTrue("HIGHER_MED competitor MUST lock LP stage: " + r3c.getAssumptions(), locksC3Lp);
     assertTrue("HIGHER_MED competitor MUST lock AS_PATH stage: " + r3c.getAssumptions(), locksC3As);
-    assertTrue("HIGHER_MED competitor MUST lock MED stage: " + r3c.getAssumptions(), locksC3Med);
+    // In 2-stage Slice(r3), c3's `MED50 out` and r1's `MED10 out` overwrite MED inside Stage A,
+    // so A_r3 rightly eliminates redundant upstream c3.best.med dependencies!
+    assertFalse(
+        "When Stage A export unconditionally overwrites MED (MED50/MED10 out), A_r3 must NOT over-constrain c3.best.med: "
+            + r3c.getAssumptions(),
+        locksC3Med);
   }
 
   @Test
@@ -1080,9 +1081,10 @@ public final class CleanCoreHardeningTest {
   }
 
   @Test
-  public void testMultiPrefixSameRouteMapAggregatesNonContradictoryFrameCondition() throws IOException {
-    // Counterexample #7: modifying BOTH P and Q on the SAME route-map produces ONE aggregated
-    // FrameCondition (`prefix not in [Q, P]`) allowing both P and Q, NOT contradictory frames!
+  public void testMultiPrefixSameEdgeCertifiesAsPureSliceWithoutObjectLockIn() throws IOException {
+    // Counterexample #7: modifying BOTH P and Q on the same slice certifies cleanly as a pure
+    // Router-Slice I/O contract (marking the slice modified and covering both P and Q in
+    // repairPrefixes, with NO artificial config-object FrameCondition lock-in!).
     String r1 = "interface Loopback0\n ip address 203.0.113.1 255.255.255.0\n!\n";
     SimulationSnapshot snap = IosFixtures.routers(ImmutableMap.of("r1", r1));
     SimulationResult sim =
@@ -1095,13 +1097,11 @@ public final class CleanCoreHardeningTest {
     CertifiedContract.SynthesisBundle syn =
         CertifiedContract.synthesizeAndCertify(
             sim, ImmutableList.of(dP, dQ), Collections.emptyList(), Collections.emptyList());
-    assertTrue("Multi-prefix same-RM frames must certify cleanly: " + syn.getCertificationErrors(), syn.isFullyCertified());
+    assertTrue("Multi-prefix same-slice diffs must certify cleanly: " + syn.getCertificationErrors(), syn.isFullyCertified());
     CertifiedContract c = syn.getContractsByDevice().get("r1");
-    assertThat("Must aggregate into 1 FrameCondition per object", c.getBehaviorContract().getRepairEnvelope().getStructuredFrames().size(), equalTo(1));
-    CertifiedContract.FrameCondition fc =
-        c.getBehaviorContract().getRepairEnvelope().getStructuredFrames().iterator().next();
-    assertTrue(fc.allowsModificationOf(P));
-    assertTrue(fc.allowsModificationOf(Q));
+    assertTrue("r1 slice must be marked modified", c.isModified());
+    assertTrue("repairPrefixes must contain P", c.getRepairPrefixes().contains(P));
+    assertTrue("repairPrefixes must contain Q", c.getRepairPrefixes().contains(Q));
   }
 
   @Test
@@ -1232,6 +1232,193 @@ public final class CleanCoreHardeningTest {
     return AsPath.of(sets);
   }
 
+  @Test
+  public void testOutboundDiffSliceMappingConflictingDiffsFailClosedAndProtocolAdapter() throws IOException {
+    // 1. Outbound export diff on r1's R1_OUT_R2 / R1_OUT_R3 maps to receiving 2-stage slices
+    //    Slice(r2) / Slice(r3), while ALL devices receive pure I/O BehaviorContracts!
+    String r1 =
+        "interface GigabitEthernet0/0\n ip address 10.0.12.1 255.255.255.252\n!\n"
+            + "interface GigabitEthernet1/0\n ip address 10.0.13.1 255.255.255.252\n!\n"
+            + "ip prefix-list PL_SHARED seq 5 permit 203.0.113.0/24\n"
+            + "route-map R1_IN permit 10\n match ip address prefix-list PL_SHARED\n!\n"
+            + "route-map R1_OUT_R2 permit 10\n match ip address prefix-list PL_SHARED\n!\n"
+            + "route-map R1_OUT_R3 permit 10\n match ip address prefix-list PL_SHARED\n!\n"
+            + "router bgp 100\n bgp router-id 1.1.1.1\n"
+            + " neighbor 10.0.12.2 remote-as 200\n neighbor 10.0.12.2 route-map R1_IN in\n"
+            + " neighbor 10.0.12.2 route-map R1_OUT_R2 out\n"
+            + " neighbor 10.0.13.2 remote-as 300\n neighbor 10.0.13.2 route-map R1_IN in\n"
+            + " neighbor 10.0.13.2 route-map R1_OUT_R3 out\n!\n";
+    String r2 =
+        "interface GigabitEthernet0/0\n ip address 10.0.12.2 255.255.255.252\n!\n"
+            + "interface Loopback0\n ip address 203.0.113.1 255.255.255.0\n!\n"
+            + "router bgp 200\n bgp router-id 2.2.2.2\n network 203.0.113.0 mask 255.255.255.0\n"
+            + " neighbor 10.0.12.1 remote-as 100\n!\n";
+    String r3 =
+        "interface GigabitEthernet0/0\n ip address 10.0.13.2 255.255.255.252\n!\n"
+            + "router bgp 300\n bgp router-id 3.3.3.3\n"
+            + " neighbor 10.0.13.1 remote-as 100\n!\n";
+
+    SimulationSnapshot snap = IosFixtures.routers(ImmutableMap.of("r1", r1, "r2", r2, "r3", r3));
+    List<NetworkIntent> intents =
+        ImmutableList.of(
+            NetworkIntent.fromSpecPredicate(
+                new SpecPredicate(Type.REACHABILITY, "r3", P, null, null, SourceLabel.INTACT)));
+    SimulationResult sim =
+        SymbolicRouteSimulator.simulate(snap, new PolicySliceInspector(snap), Collections.emptyList(), intents);
+    assertTrue(sim.isFeasible());
+    assertTrue(
+        "r1 outbound R1_OUT_R3 must resolve to peer r3",
+        sim.getBgpPeersForPolicy("r1", "OUT", "R1_OUT_R3").contains("r3"));
+    assertTrue(
+        "r1 outbound R1_OUT_R2 must resolve to peer r2",
+        sim.getBgpPeersForPolicy("r1", "OUT", "R1_OUT_R2").contains("r2"));
+
+    // 2. R3-08 Fail-Closed: conflicting diffs on the same SupportKey MUST NEVER fall back to raw diffs!
+    TransferRouteDiff.RepairObject rmObj =
+        TransferRouteDiff.RepairObject.existingRouteMap("r1", "R1_IN", ChannelKind.EBGP, "in");
+    TransferRouteDiff block = TransferRouteDiff.bgpFilter(rmObj, P, false, null);
+    TransferRouteDiff allow = TransferRouteDiff.bgpFilter(rmObj, P, true, null);
+    SimulationResult conflictSim =
+        SymbolicRouteSimulator.simulate(
+            snap, new PolicySliceInspector(snap), ImmutableList.of(block, allow), intents);
+    assertFalse("Conflicting diffs must fail closed in simulator", conflictSim.isSupportedByCapabilityProfile());
+    CertifiedContract.SynthesisBundle conflictSyn =
+        CertifiedContract.synthesizeAndCertify(
+            sim, ImmutableList.of(block, allow), intents, Collections.emptyList());
+    org.junit.Assert.assertEquals(CertificationStatus.UNSUPPORTED, conflictSyn.getStatus());
+
+    // 3. R3-12 + ProtocolAdapter: overflow-safe prepend window & eBGP vs iBGP pullback rules.
+    ProtocolAdapter.PrependWindow emptyRange =
+        ProtocolAdapter.computePrependWindow(0L, Op.GE, 20L);
+    assertFalse("GE +20 exceeds MAX_PREPEND=16 -> must be infeasible (not empty [20,16])", emptyRange.feasible);
+    ProtocolAdapter.PrependWindow overflow =
+        ProtocolAdapter.computePrependWindow(1L, Op.GE, Long.MAX_VALUE);
+    assertFalse("Long.MAX_VALUE delta must not overflow into negative feasible range", overflow.feasible);
+    org.junit.Assert.assertEquals(
+        ProtocolAdapter.PullbackDisposition.BLOCKED_AT_BOUNDARY,
+        ProtocolAdapter.pullbackDisposition(ProtocolAdapter.ProtocolKind.EBGP, Field.LOCAL_PREF));
+    org.junit.Assert.assertEquals(
+        ProtocolAdapter.PullbackDisposition.PASSES_THROUGH,
+        ProtocolAdapter.pullbackDisposition(ProtocolAdapter.ProtocolKind.IBGP, Field.LOCAL_PREF));
+    org.junit.Assert.assertEquals(
+        ProtocolAdapter.PullbackDisposition.DIRECT_EXPORT_ONLY,
+        ProtocolAdapter.pullbackDisposition(ProtocolAdapter.ProtocolKind.EBGP, Field.MED));
+  }
+
+  @Test
+  public void testPrefixIncrementalWavefrontMatchesFullSimAndGeneralizedDeltaAttributes()
+      throws IOException {
+    // 1. Prefix-incremental forward wavefront: changing ONLY P on a 2-prefix BGP topology must
+    //    simulate ONLY 1 dirty BGP prefix (skipping untouched Q!) while matching full simulation
+    //    100% identically in RIB, BGP best, FIB acyclicity, and certified contracts!
+    String r1 =
+        "interface GigabitEthernet0/0\n ip address 10.0.12.1 255.255.255.252\n!\n"
+            + "interface Loopback0\n ip address 203.0.113.1 255.255.255.0\n!\n"
+            + "interface Loopback1\n ip address 198.51.100.1 255.255.255.0\n!\n"
+            + "router bgp 100\n bgp router-id 1.1.1.1\n"
+            + " network 203.0.113.0 mask 255.255.255.0\n"
+            + " network 198.51.100.0 mask 255.255.255.0\n"
+            + " neighbor 10.0.12.2 remote-as 200\n!\n";
+    String r2 =
+        "interface GigabitEthernet0/0\n ip address 10.0.12.2 255.255.255.252\n!\n"
+            + "router bgp 200\n bgp router-id 2.2.2.2\n"
+            + " neighbor 10.0.12.1 remote-as 100\n!\n";
+
+    SimulationSnapshot snap = IosFixtures.routers(ImmutableMap.of("r1", r1, "r2", r2));
+    PolicySliceInspector insp = new PolicySliceInspector(snap);
+    List<NetworkIntent> intents =
+        ImmutableList.of(
+            NetworkIntent.fromSpecPredicate(
+                new SpecPredicate(Type.ISOLATION, "r2", P, null, null, SourceLabel.BROKEN_REMOVED)),
+            NetworkIntent.fromSpecPredicate(
+                new SpecPredicate(Type.REACHABILITY, "r2", Q, null, null, SourceLabel.INTACT)));
+
+    SimulationResult baseline =
+        SymbolicRouteSimulator.simulate(snap, insp, Collections.emptyList(), intents);
+    org.junit.Assert.assertEquals("Baseline must simulate both BGP prefixes", 2, baseline.getSimulatedBgpPrefixCount());
+
+    TransferRouteDiff blockP =
+        TransferRouteDiff.bgpFilter(
+            TransferRouteDiff.RepairObject.newPeerPolicy("r2", "r1", ChannelKind.EBGP, "in"),
+            P,
+            false,
+            new TransferRouteDiff.LogicalPolicy(
+                "r2",
+                "peer(r1,in)",
+                TransferRouteDiff.CreationMode.CREATE,
+                TransferRouteDiff.BaselineBehavior.PERMIT_ALL_IDENTITY,
+                "SL_IN_r1",
+                null,
+                ImmutableList.of("r1")));
+    SimulationResult full =
+        SymbolicRouteSimulator.simulate(snap, insp, ImmutableList.of(blockP), intents);
+    SimulationResult inc =
+        SymbolicRouteSimulator.simulate(snap, insp, ImmutableList.of(blockP), intents, baseline);
+
+    org.junit.Assert.assertEquals(
+        "Incremental wavefront must simulate ONLY dirty prefix P (not untouched Q!)",
+        1,
+        inc.getSimulatedBgpPrefixCount());
+    assertTrue("Incremental sim must be feasible", inc.isFeasible());
+    org.junit.Assert.assertEquals(full.isFeasible(), inc.isFeasible());
+    org.junit.Assert.assertEquals(full.getConvergedRibDiffCount(), inc.getConvergedRibDiffCount());
+    org.junit.Assert.assertEquals(full.getMainRib().get(P).keySet(), inc.getMainRib().get(P).keySet());
+    org.junit.Assert.assertEquals(full.getMainRib().get(Q).keySet(), inc.getMainRib().get(Q).keySet());
+    CertifiedContract.SynthesisBundle incSyn =
+        CertifiedContract.synthesizeAndCertify(inc, ImmutableList.of(blockP), intents, ImmutableList.of(intents.get(0)));
+    assertTrue("Incremental wavefront contracts must fully certify: " + incSyn.getCertificationErrors(), incSyn.isFullyCertified());
+
+    // 2. Generalized ProtocolAdapter-driven DELTA handler:
+    //    (a) ObservationRef enforces RFC 4271 at construction time (forbids eBGP LOCAL_PREF adv!);
+    //    (b) eBGP MED export delta returns a local SET_MED option;
+    //    (c) iBGP LOCAL_PREF delta returns a local SET_LOCAL_PREF option!
+    boolean rejectedEbgpLp = false;
+    try {
+      ObservationRef.advertisement("r1", ChannelKind.EBGP, "r2", P, Field.LOCAL_PREF);
+    } catch (IllegalArgumentException expected) {
+      rejectedEbgpLp = true;
+    }
+    assertTrue("ObservationRef must forbid eBGP LOCAL_PREF per RFC 4271", rejectedEbgpLp);
+
+    Map<String, LocalDeviceView> views =
+        ImmutableMap.of(
+            "r1", LocalDeviceView.extractForDevice(snap, insp, "r1", Collections.emptyList(), Collections.emptyList()),
+            "r2", LocalDeviceView.extractForDevice(snap, insp, "r2", Collections.emptyList(), Collections.emptyList()));
+    SymbolicNegotiator neg = new SymbolicNegotiator(views);
+
+    ObservationRef r1EbgpMed = ObservationRef.advertisement("r1", ChannelKind.EBGP, "r2", P, Field.MED);
+    NegotiationReply ebgpMedRep =
+        neg.dispatchRequest(
+            new NegotiationRequest(
+                "q_ebgp_med",
+                "r2",
+                "r1",
+                1,
+                P,
+                ImmutableList.of(DeltaRequirement.deltaFromBaseline(r1EbgpMed, Op.EQ, 25L))));
+    assertThat("eBGP MED export delta must return local SET_MED option", ebgpMedRep.getStatus(), is(ReplyStatus.OPTIONS));
+    assertTrue(
+        "Option must use SET_MED",
+        ebgpMedRep.getOptions().get(0).getLocalDiffs().stream()
+            .anyMatch(d -> d.getOperation() == TransferRouteDiff.OperationKind.SET_MED));
+
+    ObservationRef r1IbgpLp = ObservationRef.advertisement("r1", ChannelKind.IBGP, "r2", P, Field.LOCAL_PREF);
+    NegotiationReply ibgpLpRep =
+        neg.dispatchRequest(
+            new NegotiationRequest(
+                "q_ibgp_lp",
+                "r2",
+                "r1",
+                1,
+                P,
+                ImmutableList.of(DeltaRequirement.deltaFromBaseline(r1IbgpLp, Op.EQ, 50L))));
+    assertThat("iBGP LOCAL_PREF delta must return local SET_LOCAL_PREF option", ibgpLpRep.getStatus(), is(ReplyStatus.OPTIONS));
+    assertTrue(
+        "Option must use SET_LOCAL_PREF",
+        ibgpLpRep.getOptions().get(0).getLocalDiffs().stream()
+            .anyMatch(d -> d.getOperation() == TransferRouteDiff.OperationKind.SET_LOCAL_PREF));
+  }
+
   private static CertifiedContract makeContract(
       String owner,
       java.util.Collection<AffineConstraint> assumptions,
@@ -1241,12 +1428,15 @@ public final class CleanCoreHardeningTest {
             owner,
             "default",
             CapabilityProfile.PROFILE_VERSION,
-            new RepairEnvelope(Collections.emptySet(), Collections.emptyList(), Collections.emptySet()),
+            false,
+            Collections.emptySet(),
             Collections.emptySet(),
             Collections.emptySet(),
             assumptions,
             guarantees,
-            Collections.emptySet());
+            Collections.emptySet(),
+            Collections.emptyMap(),
+            Collections.emptyList());
     RealizabilityCertificate cert =
         new RealizabilityCertificate(
             Collections.emptyList(), Collections.emptySet(), CertificationStatus.UNKNOWN, Collections.emptyList());

@@ -42,71 +42,93 @@ import org.batfish.starloom.core.SymbolicExpr.AffineConstraint;
 import org.batfish.starloom.core.SymbolicExpr.ConstantSource;
 import org.batfish.starloom.core.SymbolicExpr.Op;
 import org.batfish.starloom.core.SymbolicExpr.Value;
-import org.batfish.starloom.core.SymbolicRouteSimulator.BgpImportedCandidate;
 import org.batfish.starloom.core.SymbolicRouteSimulator.ConvergedRoute;
 import org.batfish.starloom.core.SymbolicRouteSimulator.IgpCandidate;
 import org.batfish.starloom.core.SymbolicRouteSimulator.SimulationResult;
-import org.batfish.starloom.core.TransferRouteDiff.LogicalPolicy;
 import org.batfish.starloom.core.TransferRouteDiff.RepairObject;
 import org.batfish.starloom.model.NetworkIntent;
 import org.batfish.starloom.model.SpecPredicate;
 
 /**
- * Two-layer certified per-device symbolic Assume-Guarantee contract ({@link BehaviorContract} +
- * {@link RealizabilityCertificate}), synthesized via Bidirectional Phase A/B/C closure over {@link
- * DeviceState} / {@link DeviceSemantics} and independently audited by {@link ContractVerifier}.
+ * Two-layer certified per-slice symbolic Assume-Guarantee contract ({@link BehaviorContract} +
+ * {@link RealizabilityCertificate}), synthesized via Bidirectional Phase A/B/C closure +
+ * demand-driven pruning over {@link DeviceState} / {@link DeviceSemantics} and independently
+ * audited by {@link ContractVerifier}.
  *
  * <ul>
- *   <li><b>Layer 1 — {@link BehaviorContract}</b> (normative SpecLoom specification): pure I/O
- *       symbolic boundary {@code A_R => G_R}, {@link RepairEnvelope} (allowed objects, logical
- *       policy descriptors, baseline frame conditions), per-device repair &amp; protected
- *       obligations, and covered intent IDs — preserving full downstream synthesis freedom.
- *   <li><b>Layer 2 — {@link RealizabilityCertificate}</b> (constructive proof evidence): a
- *       verified normalized {@link TransferRouteDiff} witness realization, upstream provider
- *       dependency edges, {@link CertificationStatus}, and proof justifications.
+ *   <li><b>Layer 1 — {@link BehaviorContract}</b> (normative SpecLoom specification): pure
+ *       router-slice I/O symbolic boundary {@code A_R => G_R} over 2-stage {@code OVERALL_BEST}
+ *       slices ({@code Slice(R) = {peer.export(->R)} U {R.import, R.best, R.fib}}), multipath
+ *       {@link RouteCase} disjunctions, exhaustive 1-hop {@link PeerBoundaryAssumption}s, a
+ *       {@code modified} slice indicator, and optional protocol-level {@code affectedEdges} hints
+ *       — completely free of configuration-object lock-in so SpecLoom retains full object-level
+ *       programmable repair freedom.
+ *   <li><b>Layer 2 — {@link RealizabilityCertificate}</b> (internal constructive proof evidence):
+ *       a verified normalized protocol-level {@link TransferRouteDiff} witness realization,
+ *       upstream provider dependency edges, {@link CertificationStatus}, and proof justifications.
  * </ul>
  */
 public final class CertifiedContract {
 
   /**
-   * Structured baseline-preservation frame condition aggregated per modified object: preserves
-   * baseline transfer behavior for every prefix OUTSIDE {@link #getModifiedPrefixes()}.
+   * One branch of a device's {@code OVERALL_BEST} route for a prefix (single-path has 1 case;
+   * {@code k}-way multipath has {@code k} cases combined by disjunction {@code Case_1 OR ... OR
+   * Case_k}, matching SpecLens's {@code RouteAssumptionCase} semantics).
    */
-  public static final class FrameCondition implements Comparable<FrameCondition> {
-    @Nonnull private final String _objectId;
-    @Nonnull private final ImmutableSortedSet<Prefix> _modifiedPrefixes;
-    private final boolean _interfaceWide;
+  public static final class RouteCase implements Comparable<RouteCase> {
+    @Nonnull private final String _device;
+    @Nonnull private final Prefix _prefix;
+    @Nullable private final String _viaPeer;
+    @Nonnull private final ImmutableSortedSet<AffineConstraint> _routeConstraints;
+    @Nonnull private final ImmutableSortedSet<String> _routeOrigins;
 
-    public FrameCondition(
-        @Nonnull String objectId,
-        @Nonnull Collection<Prefix> modifiedPrefixes,
-        boolean interfaceWide) {
-      _objectId = requireNonNull(objectId, "objectId");
-      _modifiedPrefixes = ImmutableSortedSet.copyOf(modifiedPrefixes);
-      _interfaceWide = interfaceWide;
+    public RouteCase(
+        @Nonnull String device,
+        @Nonnull Prefix prefix,
+        @Nullable String viaPeer,
+        @Nonnull Collection<AffineConstraint> routeConstraints,
+        @Nonnull Collection<String> routeOrigins) {
+      _device = requireNonNull(device, "device");
+      _prefix = requireNonNull(prefix, "prefix");
+      _viaPeer = viaPeer;
+      _routeConstraints = ImmutableSortedSet.copyOf(routeConstraints);
+      _routeOrigins = ImmutableSortedSet.copyOf(routeOrigins);
     }
 
     @Nonnull
-    public String getObjectId() {
-      return _objectId;
+    public String getDevice() {
+      return _device;
     }
 
     @Nonnull
-    public SortedSet<Prefix> getModifiedPrefixes() {
-      return _modifiedPrefixes;
+    public Prefix getPrefix() {
+      return _prefix;
     }
 
-    public boolean isInterfaceWide() {
-      return _interfaceWide;
+    @Nullable
+    public String getViaPeer() {
+      return _viaPeer;
     }
 
-    public boolean allowsModificationOf(@Nonnull Prefix prefix) {
-      return _interfaceWide || _modifiedPrefixes.contains(prefix);
+    @Nonnull
+    public SortedSet<AffineConstraint> getRouteConstraints() {
+      return _routeConstraints;
+    }
+
+    /** Routers already on this route's AS-path/origin chain (for per-branch BGP loop prevention). */
+    @Nonnull
+    public SortedSet<String> getRouteOrigins() {
+      return _routeOrigins;
+    }
+
+    @Nonnull
+    public String canonicalKey() {
+      return _device + "|" + _prefix + "|" + (_viaPeer == null ? "<LOCAL>" : _viaPeer) + "|" + _routeConstraints;
     }
 
     @Override
-    public int compareTo(@Nonnull FrameCondition other) {
-      return _objectId.compareTo(other._objectId);
+    public int compareTo(@Nonnull RouteCase other) {
+      return canonicalKey().compareTo(other.canonicalKey());
     }
 
     @Override
@@ -114,111 +136,172 @@ public final class CertifiedContract {
       if (this == o) {
         return true;
       }
-      if (!(o instanceof FrameCondition)) {
+      if (!(o instanceof RouteCase)) {
         return false;
       }
-      FrameCondition that = (FrameCondition) o;
-      return _interfaceWide == that._interfaceWide
-          && _objectId.equals(that._objectId)
-          && _modifiedPrefixes.equals(that._modifiedPrefixes);
+      RouteCase that = (RouteCase) o;
+      return _device.equals(that._device)
+          && _prefix.equals(that._prefix)
+          && Objects.equals(_viaPeer, that._viaPeer)
+          && _routeConstraints.equals(that._routeConstraints)
+          && _routeOrigins.equals(that._routeOrigins);
     }
 
     @Override
     public int hashCode() {
-      return Objects.hash(_objectId, _modifiedPrefixes, _interfaceWide);
+      return Objects.hash(_device, _prefix, _viaPeer, _routeConstraints, _routeOrigins);
     }
 
     @Override
     public String toString() {
-      if (_interfaceWide) {
-        return "PRESERVE_NON_MODIFIED_OBJECTS(" + _objectId + ", scope=INTERFACE_WIDE)";
-      }
-      return "PRESERVE_BASELINE(" + _objectId + ", prefix not in " + _modifiedPrefixes + ")";
+      String src = _viaPeer == null ? "local" : "via " + _viaPeer;
+      return "(" + src + ": " + _routeConstraints + ", origins=" + _routeOrigins + ")";
     }
   }
 
-  /** Normative modification envelope telling SpecLoom what may change and what must preserve baseline. */
-  public static final class RepairEnvelope {
-    @Nonnull private final ImmutableSortedSet<RepairObject> _repairObjects;
-    @Nonnull private final ImmutableList<LogicalPolicy> _logicalPolicies;
-    @Nonnull private final ImmutableSortedSet<FrameCondition> _structuredFrames;
-    @Nonnull private final ImmutableSortedSet<String> _frameConditions;
-
-    public RepairEnvelope(
-        @Nonnull Collection<RepairObject> repairObjects,
-        @Nonnull Collection<LogicalPolicy> logicalPolicies,
-        @Nonnull Collection<String> frameConditions) {
-      this(repairObjects, logicalPolicies, Collections.emptyList(), frameConditions);
+  /**
+   * Exhaustive per-(direct peer, prefix) boundary assumption entering a 2-stage slice {@code
+   * Slice(R)}, coupling the peer's {@code OVERALL_BEST} {@link RouteCase}(s) (disjunctive when
+   * multipath) with its boundary {@code CONTROL-FORWARDING(peer -> R)} state.
+   */
+  public static final class PeerBoundaryAssumption implements Comparable<PeerBoundaryAssumption> {
+    public enum Role {
+      UPSTREAM_ADVERTISES,
+      DOWNSTREAM_LOOP_BLOCKED,
+      ABSENT
     }
 
-    public RepairEnvelope(
-        @Nonnull Collection<RepairObject> repairObjects,
-        @Nonnull Collection<LogicalPolicy> logicalPolicies,
-        @Nonnull Collection<FrameCondition> structuredFrames,
-        @Nonnull Collection<String> legacyFrameStrings) {
-      _repairObjects = ImmutableSortedSet.copyOf(repairObjects);
-      _logicalPolicies = ImmutableList.copyOf(logicalPolicies);
-      _structuredFrames = ImmutableSortedSet.copyOf(structuredFrames);
-      Set<String> rendered = new TreeSet<>(legacyFrameStrings);
-      for (FrameCondition fc : _structuredFrames) {
-        rendered.add(fc.toString());
+    @Nonnull private final String _peer;
+    @Nonnull private final Prefix _prefix;
+    @Nonnull private final Role _role;
+    private final boolean _peerForwardsToLocal;
+    @Nonnull private final ImmutableList<RouteCase> _peerRouteCases;
+
+    public PeerBoundaryAssumption(
+        @Nonnull String peer,
+        @Nonnull Prefix prefix,
+        @Nonnull Role role,
+        boolean peerForwardsToLocal,
+        @Nonnull List<RouteCase> peerRouteCases) {
+      _peer = requireNonNull(peer, "peer");
+      _prefix = requireNonNull(prefix, "prefix");
+      _role = requireNonNull(role, "role");
+      _peerForwardsToLocal = peerForwardsToLocal;
+      _peerRouteCases = ImmutableList.copyOf(peerRouteCases);
+    }
+
+    @Nonnull
+    public String getPeer() {
+      return _peer;
+    }
+
+    @Nonnull
+    public Prefix getPrefix() {
+      return _prefix;
+    }
+
+    @Nonnull
+    public Role getRole() {
+      return _role;
+    }
+
+    public boolean isPeerForwardsToLocal() {
+      return _peerForwardsToLocal;
+    }
+
+    @Nonnull
+    public List<RouteCase> getPeerRouteCases() {
+      return _peerRouteCases;
+    }
+
+    @Override
+    public int compareTo(@Nonnull PeerBoundaryAssumption other) {
+      int c = _peer.compareTo(other._peer);
+      if (c != 0) {
+        return c;
       }
-      _frameConditions = ImmutableSortedSet.copyOf(rendered);
+      return _prefix.compareTo(other._prefix);
     }
 
-    @Nonnull
-    public SortedSet<RepairObject> getRepairObjects() {
-      return _repairObjects;
+    @Override
+    public boolean equals(Object o) {
+      if (this == o) {
+        return true;
+      }
+      if (!(o instanceof PeerBoundaryAssumption)) {
+        return false;
+      }
+      PeerBoundaryAssumption that = (PeerBoundaryAssumption) o;
+      return _peerForwardsToLocal == that._peerForwardsToLocal
+          && _peer.equals(that._peer)
+          && _prefix.equals(that._prefix)
+          && _role == that._role
+          && _peerRouteCases.equals(that._peerRouteCases);
     }
 
-    @Nonnull
-    public List<LogicalPolicy> getLogicalPolicies() {
-      return _logicalPolicies;
-    }
-
-    @Nonnull
-    public SortedSet<FrameCondition> getStructuredFrames() {
-      return _structuredFrames;
-    }
-
-    /** Human-readable rendering of all baseline-preservation frame obligations. */
-    @Nonnull
-    public SortedSet<String> getFrameConditions() {
-      return _frameConditions;
+    @Override
+    public int hashCode() {
+      return Objects.hash(_peer, _prefix, _role, _peerForwardsToLocal, _peerRouteCases);
     }
   }
 
-  /** Layer 1 (Normative): pure I/O symbolic behavior contract delivered to SpecLoom. */
+  /** Layer 1 (Normative): pure router-slice I/O symbolic behavior contract delivered to SpecLoom. */
   public static final class BehaviorContract {
     @Nonnull private final String _owner;
     @Nonnull private final String _vrf;
     @Nonnull private final String _semanticsProfile;
-    @Nonnull private final RepairEnvelope _repairEnvelope;
+    private final boolean _modified;
+    @Nonnull private final ImmutableSortedSet<String> _affectedEdges;
     @Nonnull private final ImmutableSortedSet<Prefix> _repairPrefixes;
     @Nonnull private final ImmutableSortedSet<Prefix> _protectedPrefixes;
     @Nonnull private final ImmutableSortedSet<AffineConstraint> _assumptions;
     @Nonnull private final ImmutableSortedSet<AffineConstraint> _guarantees;
     @Nonnull private final ImmutableSortedSet<String> _coveredIntentIds;
+    @Nonnull private final ImmutableSortedMap<Prefix, ImmutableList<RouteCase>> _guaranteedRouteCases;
+    @Nonnull private final ImmutableList<PeerBoundaryAssumption> _peerBoundaryAssumptions;
 
     public BehaviorContract(
         @Nonnull String owner,
         @Nonnull String vrf,
         @Nonnull String semanticsProfile,
-        @Nonnull RepairEnvelope repairEnvelope,
+        boolean modified,
+        @Nonnull Collection<String> affectedEdges,
         @Nonnull Collection<Prefix> repairPrefixes,
         @Nonnull Collection<Prefix> protectedPrefixes,
         @Nonnull Collection<AffineConstraint> assumptions,
         @Nonnull Collection<AffineConstraint> guarantees,
-        @Nonnull Collection<String> coveredIntentIds) {
+        @Nonnull Collection<String> coveredIntentIds,
+        @Nonnull Map<Prefix, ? extends List<RouteCase>> guaranteedRouteCases,
+        @Nonnull Collection<PeerBoundaryAssumption> peerBoundaryAssumptions) {
       _owner = requireNonNull(owner, "owner");
       _vrf = requireNonNull(vrf, "vrf");
       _semanticsProfile = requireNonNull(semanticsProfile, "semanticsProfile");
-      _repairEnvelope = requireNonNull(repairEnvelope, "repairEnvelope");
+      _modified = modified;
+      _affectedEdges = ImmutableSortedSet.copyOf(affectedEdges);
       _repairPrefixes = ImmutableSortedSet.copyOf(repairPrefixes);
       _protectedPrefixes = ImmutableSortedSet.copyOf(protectedPrefixes);
       _assumptions = ImmutableSortedSet.copyOf(assumptions);
       _guarantees = ImmutableSortedSet.copyOf(guarantees);
       _coveredIntentIds = ImmutableSortedSet.copyOf(coveredIntentIds);
+      ImmutableSortedMap.Builder<Prefix, ImmutableList<RouteCase>> rcB =
+          ImmutableSortedMap.naturalOrder();
+      for (Map.Entry<Prefix, ? extends List<RouteCase>> e : guaranteedRouteCases.entrySet()) {
+        rcB.put(e.getKey(), ImmutableList.copyOf(e.getValue()));
+      }
+      _guaranteedRouteCases = rcB.build();
+      List<PeerBoundaryAssumption> sortedPeers = new ArrayList<>(peerBoundaryAssumptions);
+      Collections.sort(sortedPeers);
+      _peerBoundaryAssumptions = ImmutableList.copyOf(sortedPeers);
+    }
+
+    @Nonnull
+    public SortedMap<Prefix, ImmutableList<RouteCase>> getGuaranteedRouteCases() {
+      return _guaranteedRouteCases;
+    }
+
+    @Nonnull
+    public List<PeerBoundaryAssumption> getPeerBoundaryAssumptions() {
+      return _peerBoundaryAssumptions;
     }
 
     @Nonnull
@@ -236,9 +319,18 @@ public final class CertifiedContract {
       return _semanticsProfile;
     }
 
+    /** True iff this slice requires configuration changes relative to the baseline snapshot. */
+    public boolean isModified() {
+      return _modified;
+    }
+
+    /**
+     * Optional, purely protocol-level affected control-plane edge/hook hints (e.g. {@code
+     * "r2->r3 (EBGP)"}), never locking SpecLoom to specific configuration objects.
+     */
     @Nonnull
-    public RepairEnvelope getRepairEnvelope() {
-      return _repairEnvelope;
+    public SortedSet<String> getAffectedEdges() {
+      return _affectedEdges;
     }
 
     @Nonnull
@@ -308,7 +400,7 @@ public final class CertifiedContract {
     }
   }
 
-  /** Aggregated synthesis and independent verification bundle across all participating routers. */
+  /** Aggregated synthesis and independent verification bundle across all router slices. */
   public static final class SynthesisBundle {
     @Nonnull private final ImmutableSortedMap<String, CertifiedContract> _contractsByDevice;
     @Nonnull private final CertificationStatus _status;
@@ -332,6 +424,18 @@ public final class CertifiedContract {
     @Nonnull
     public SortedMap<String, CertifiedContract> getContractsByDevice() {
       return _contractsByDevice;
+    }
+
+    /** Returns the subset of slices that require repair relative to the baseline configuration. */
+    @Nonnull
+    public SortedSet<String> getModifiedSlices() {
+      Set<String> modified = new TreeSet<>();
+      for (Map.Entry<String, CertifiedContract> e : _contractsByDevice.entrySet()) {
+        if (e.getValue().isModified()) {
+          modified.add(e.getKey());
+        }
+      }
+      return ImmutableSortedSet.copyOf(modified);
     }
 
     @Nonnull
@@ -408,18 +512,13 @@ public final class CertifiedContract {
     return _behaviorContract.getOwner();
   }
 
-  @Nonnull
-  public SortedSet<RepairObject> getRepairObjects() {
-    return _behaviorContract.getRepairEnvelope().getRepairObjects();
-  }
-
   public boolean isModified() {
-    return !getRepairObjects().isEmpty();
+    return _behaviorContract.isModified();
   }
 
   @Nonnull
-  public List<LogicalPolicy> getLogicalPolicies() {
-    return _behaviorContract.getRepairEnvelope().getLogicalPolicies();
+  public SortedSet<String> getAffectedEdges() {
+    return _behaviorContract.getAffectedEdges();
   }
 
   @Nonnull
@@ -444,10 +543,8 @@ public final class CertifiedContract {
 
   private static final class Builder {
     final String owner;
-    final Set<RepairObject> repairObjects = new TreeSet<>();
-    final List<LogicalPolicy> logicalPolicies = new ArrayList<>();
-    final Map<String, Set<Prefix>> modifiedPrefixesByObject = new TreeMap<>();
-    final Set<String> interfaceWideObjects = new TreeSet<>();
+    boolean modified;
+    final Set<String> affectedEdges = new TreeSet<>();
     final Set<Prefix> repairPrefixes = new TreeSet<>();
     final Set<Prefix> protectedPrefixes = new TreeSet<>();
     final Set<AffineConstraint> assumptions = new LinkedHashSet<>();
@@ -456,6 +553,8 @@ public final class CertifiedContract {
     final Set<String> coveredIntentIds = new TreeSet<>();
     final List<TransferRouteDiff> realizationDiffs = new ArrayList<>();
     final List<String> proofNotes = new ArrayList<>();
+    final Map<Prefix, List<RouteCase>> guaranteedRouteCases = new TreeMap<>();
+    final List<PeerBoundaryAssumption> peerBoundaryAssumptions = new ArrayList<>();
 
     Builder(String owner) {
       this.owner = owner;
@@ -474,30 +573,20 @@ public final class CertifiedContract {
           }
         }
       }
-      List<FrameCondition> frames = new ArrayList<>();
-      for (Map.Entry<String, Set<Prefix>> fe : modifiedPrefixesByObject.entrySet()) {
-        frames.add(
-            new FrameCondition(
-                fe.getKey(), fe.getValue(), interfaceWideObjects.contains(fe.getKey())));
-      }
-      for (String iw : interfaceWideObjects) {
-        if (!modifiedPrefixesByObject.containsKey(iw)) {
-          frames.add(new FrameCondition(iw, Collections.emptySet(), true));
-        }
-      }
-      RepairEnvelope env =
-          new RepairEnvelope(repairObjects, logicalPolicies, frames, Collections.emptyList());
       BehaviorContract bc =
           new BehaviorContract(
               owner,
               "default",
               CapabilityProfile.PROFILE_VERSION,
-              env,
+              modified,
+              affectedEdges,
               repairPrefixes,
               protectedPrefixes,
               assumptions,
               guarantees,
-              coveredIntentIds);
+              coveredIntentIds,
+              guaranteedRouteCases,
+              peerBoundaryAssumptions);
       RealizabilityCertificate cert =
           new RealizabilityCertificate(realizationDiffs, providers, status, proofNotes);
       return new CertifiedContract(bc, cert, unconditionalGuarantees);
@@ -505,8 +594,10 @@ public final class CertifiedContract {
   }
 
   /**
-   * Synthesizes two-layer per-device symbolic contracts via Bidirectional Phase A/B/C closure over
-   * {@link DeviceState} and audits them independently via {@link ContractVerifier}.
+   * Synthesizes two-layer per-device 2-stage {@code OVERALL_BEST} symbolic contracts
+   * ({@code Slice(R) = {peer.export(->R)} U {R.import, R.best, R.fib}}) via Bidirectional Phase
+   * A/B/C closure over {@link DeviceState} and audits them independently via {@link
+   * ContractVerifier}.
    */
   @Nonnull
   public static SynthesisBundle synthesizeAndCertify(
@@ -521,30 +612,33 @@ public final class CertifiedContract {
 
     Map<String, Builder> builders = new TreeMap<>();
     TransferRouteDiff.MergeResult mergedDiffs = TransferRouteDiff.mergeAndNormalize(appliedDiffs);
-    Collection<TransferRouteDiff> normDiffs =
-        mergedDiffs.isCompatible() ? mergedDiffs.getNormalizedDiffs() : appliedDiffs;
+    // R3-08 Fail-Closed: NEVER fall back to raw conflicting diffs!
+    if (!mergedDiffs.isCompatible()) {
+      return new SynthesisBundle(
+          Collections.emptyMap(),
+          CertificationStatus.UNSUPPORTED,
+          false,
+          false,
+          mergedDiffs.getConflicts());
+    }
+    Collection<TransferRouteDiff> normDiffs = mergedDiffs.getNormalizedDiffs();
 
-    // 1. Seed localized repair objects, LogicalPolicy descriptors, realization diffs, and
-    //    object-aggregated structured FrameConditions (`prefix not in {P, Q}` — never contradicting!).
+    // 1. Mark which 2-stage behavioral slices need repair (plus optional pure-protocol edge hints),
+    //    and attach internal realizability witness diffs to Layer 2 (RealizabilityCertificate).
+    //    Outbound export diffs on `sender -> receiver` execute inside `Slice(receiver)` (Stage A).
     for (TransferRouteDiff d : normDiffs) {
-      Builder b = getOrCreate(builders, d.getTarget().getOwner());
-      b.repairObjects.add(d.getTarget());
-      b.realizationDiffs.add(d);
-      if (d.getLogicalPolicy() != null && !b.logicalPolicies.contains(d.getLogicalPolicy())) {
-        b.logicalPolicies.add(d.getLogicalPolicy());
-      }
-      if (d.getGuardPrefix() != null) {
-        b.repairPrefixes.add(d.getGuardPrefix());
-        b.modifiedPrefixesByObject
-            .computeIfAbsent(d.getTarget().objectId(), k -> new TreeSet<>())
-            .add(d.getGuardPrefix());
-      } else {
-        b.interfaceWideObjects.add(d.getTarget().objectId());
+      for (String sliceDev : resolveBehavioralSlicesForDiff(d, sim)) {
+        Builder b = getOrCreate(builders, sliceDev);
+        b.modified = true;
+        b.realizationDiffs.add(d);
+        b.affectedEdges.addAll(formatAffectedEdgeHints(d, sliceDev, sim));
+        if (d.getGuardPrefix() != null) {
+          b.repairPrefixes.add(d.getGuardPrefix());
+        }
       }
     }
 
     // 2. Seed per-device repair & protected prefixes WITHOUT cross-device prefix erasure!
-    //    (If device A has intact reach(P) while device R has violated LB(P), A keeps P protected!)
     Set<NetworkIntent> violatedSet = new HashSet<>(initiallyViolated);
     for (NetworkIntent intent : allIntents) {
       Builder b = getOrCreate(builders, intent.getDevice());
@@ -556,224 +650,185 @@ public final class CertifiedContract {
       }
     }
 
-    // 3. Phase A (Forward 1-hop transfer guarantees G_S + Complete local consumer assumptions A_R).
+    // Ensure every simulated device has a Builder so ALL devices receive certified contracts
+    // (required for sound Per-Slice Conjunction in SpecLoom!).
+    for (String dev : sim.getNetworkState().getAllDeviceStates().keySet()) {
+      getOrCreate(builders, dev);
+    }
+
+    // Check if any route/policy in the network uses NO_EXPORT / NO_ADVERTISE (R3-04).
+    boolean networkUsesNonExportComms = hasNonExportWellKnownCommunities(sim);
+
+    // 3. Phase A: 2-stage OVERALL_BEST guarantees G_R (`R.best[P]` + `R.fib[P]`) and
+    //    consumer assumptions A_R (`peer.best[P]` pulled back across Stage A ; Stage B!).
     for (Map.Entry<Prefix, Map<String, ConvergedRoute>> pe : sim.getMainRib().entrySet()) {
       Prefix p = pe.getKey();
       Map<String, ConvergedRoute> rib = pe.getValue();
-      Map<String, Map<String, BgpImportedCandidate>> bgpImpForP =
-          sim.getBgpImported().getOrDefault(p, Collections.emptyMap());
       Map<String, List<IgpCandidate>> igpCandsForP =
           sim.getIgpCandidates().getOrDefault(p, Collections.emptyMap());
       Set<String> accepted = sim.getAcceptedByPrefix().getOrDefault(p, Collections.emptySet());
 
-      // 3a. Forward 1-hop BGP ADVERTISEMENT transfer guarantees (both permitted AND denied import
-      //     edges, plus export community path conditions!).
+      // 3a. Stage A ; Stage B community pullback & import-denied presence alignment across ALL
+      //     active BGP edges (both export-denied, import-denied, and permitted!).
       for (Map.Entry<String, DeviceState> dse : sim.getNetworkState().getAllDeviceStates().entrySet()) {
-        String receiver = dse.getKey();
-        DeviceState recvState = dse.getValue();
-        for (PreImportBgpAd ad : recvState.getPreImportBgpAds(p).values()) {
-          String sender = ad.sender;
-          Builder senderB = getOrCreate(builders, sender);
-          Builder recvB = getOrCreate(builders, receiver);
-          ObservationRef advPres =
-              ObservationRef.advertisement(sender, ad.channelKind, receiver, p, Field.PRESENT);
-          ObservationRef advAs =
-              ObservationRef.advertisement(sender, ad.channelKind, receiver, p, Field.AS_PATH_LEN);
-          ObservationRef advMed =
-              ObservationRef.advertisement(sender, ad.channelKind, receiver, p, Field.MED);
-          senderB.guarantees.add(new AffineConstraint(advPres, Op.EQ, Value.ofBool(true)));
-
-          // Strictly 1-hop local transfer law on sender (referencing sender's direct upstream input).
-          Map<String, BgpImportedCandidate> senderInputs =
-              bgpImpForP.getOrDefault(sender, Collections.emptyMap());
-          BgpImportedCandidate senderChosenIn = null;
-          ConvergedRoute senderRib = rib.get(sender);
-          if (senderRib != null) {
-            for (String sp : senderRib.selectedControlPeers) {
-              if (senderInputs.containsKey(sp)) {
-                senderChosenIn = senderInputs.get(sp);
-                break;
-              }
-            }
-          }
-          if (senderChosenIn != null) {
-            ObservationRef inAs =
-                ObservationRef.advertisement(
-                    senderChosenIn.sender, senderChosenIn.channelKind, sender, p, Field.AS_PATH_LEN);
-            long hopAndPrepend =
-                ad.wireAdv.getAsPathLen().getConcreteWitness()
-                    - senderChosenIn.wireAdv.getAsPathLen().getConcreteWitness();
-            senderB.guarantees.add(
-                new AffineConstraint(advAs, Op.EQ, Value.relativeRef(inAs, hopAndPrepend)));
-            // Also emit unconditional non-originator eBGP hop-inflation lower bound (`>= 2`) so
-            // mutual eBGP competitors (e.g. r1 <-> r2) discharge WITHOUT circular dependencies!
-            if (ad.channelKind == ChannelKind.EBGP
-                && ad.wireAdv.getAsPathLen().getConcreteWitness() >= 2L) {
-              AffineConstraint hopLb =
-                  new AffineConstraint(
-                      advAs, Op.GE, Value.ofLong(2L, ConstantSource.PROTOCOL_SEMANTICS));
-              senderB.guarantees.add(hopLb);
-              senderB.unconditionalGuarantees.add(hopLb);
-            }
-            // Also record sender's assumption on its chosen upstream input so dependency DAG is linked!
-            senderB.assumptions.add(
-                new AffineConstraint(
-                    ObservationRef.advertisement(
-                        senderChosenIn.sender, senderChosenIn.channelKind, sender, p, Field.PRESENT),
-                    Op.EQ,
-                    Value.ofBool(true)));
-          } else {
-            AffineConstraint origTransfer =
-                ad.wireAdv
-                    .getAsPathLen()
-                    .toTransferGuarantee(advAs, ConstantSource.PROTOCOL_SEMANTICS);
-            senderB.guarantees.add(origTransfer);
-          }
-
-          // MED transfer guarantee (distinguishing local overwrite vs passthrough).
-          senderB.guarantees.add(
-              ad.wireAdv.getMed().toTransferGuarantee(advMed, ConstantSource.PROTOCOL_SEMANTICS));
-
-          // RFC 4271: LP transfer guarantee ONLY on iBGP wire (illegal on eBGP!).
-          // If a non-point TransferRouteDiff range [lo, hi] exists for LP on this (sender, p),
-          // emit the widened symbolic interval instead of pinning to a single concrete witness!
-          if (ad.channelKind == ChannelKind.IBGP && ad.wireAdv.getLocalPref() != null) {
-            ObservationRef advLp =
-                ObservationRef.advertisement(
-                    sender, ad.channelKind, receiver, p, Field.LOCAL_PREF);
-            TransferRouteDiff widenedLpDiff =
-                findWidenedParamDiff(normDiffs, sender, p, TransferRouteDiff.OperationKind.SET_LOCAL_PREF);
-            if (widenedLpDiff != null
-                && widenedLpDiff.getParamMin() != null
-                && widenedLpDiff.getParamMax() != null
-                && widenedLpDiff.getParamMin() < widenedLpDiff.getParamMax()) {
-              senderB.guarantees.add(
-                  new AffineConstraint(
-                      advLp,
-                      Op.GE,
-                      Value.ofLong(widenedLpDiff.getParamMin(), ConstantSource.REPAIR_WITNESS)));
-              if (widenedLpDiff.getParamMax() < Integer.MAX_VALUE) {
-                senderB.guarantees.add(
-                    new AffineConstraint(
-                        advLp,
-                        Op.LE,
-                        Value.ofLong(widenedLpDiff.getParamMax(), ConstantSource.REPAIR_WITNESS)));
-              }
-            } else {
-              senderB.guarantees.add(
-                  ad.wireAdv
-                      .getLocalPref()
-                      .toTransferGuarantee(advLp, ConstantSource.PROTOCOL_SEMANTICS));
-            }
-          }
-
-          // Import community path conditions (for BOTH accepted AND denied import routes!).
-          ObservationRef advComms =
-              ObservationRef.advertisement(sender, ad.channelKind, receiver, p, Field.COMMUNITIES);
-          for (StandardCommunity c : ad.importTrace.matchedCommunities) {
-            recvB.assumptions.add(new AffineConstraint(advComms, Op.CONTAINS, Value.ofCommunity(c)));
-          }
-          for (StandardCommunity c : ad.importTrace.excludedBypassedCommunities) {
-            recvB.assumptions.add(
-                new AffineConstraint(advComms, Op.NOT_CONTAINS, Value.ofCommunity(c)));
-          }
-          // For import-denied incoming advertisements (e.g. customer2 sending isolated 192.168.129.0/24
-          // blocked by r3), explicitly record `sender.adv[ck->receiver, p].present == true` on A_receiver
-          // whenever receiver is not upstream of sender on `p`, keeping G_sender and A_receiver 1-to-1!
-          if (!ad.acceptedByImport && !emitsPermittedTo(recvState, sender, p)) {
-            recvB.assumptions.add(new AffineConstraint(advPres, Op.EQ, Value.ofBool(true)));
-          }
+        String sender = dse.getKey();
+        DeviceState senderState = dse.getValue();
+        BgpRouteAttrs senderBest = sim.getBgpBest().getOrDefault(p, Collections.emptyMap()).get(sender);
+        if (senderBest == null) {
+          continue;
         }
+        for (EmittedBgpAd em : senderState.getEmittedBgpAds(p)) {
+          String receiver = em.receiver;
+          Builder recvB = getOrCreate(builders, receiver);
+          DeviceState recvState = sim.getNetworkState().getDeviceState(receiver);
+          ObservationRef senderBestComms = ObservationRef.bestRoute(sender, p, Field.COMMUNITIES);
+          ObservationRef senderBestPres = ObservationRef.bestRoute(sender, p, Field.PRESENT);
 
-        // Export policy community path conditions on sender's own emitted ads!
-        for (EmittedBgpAd em : recvState.getEmittedBgpAds(p)) {
-          if (em.exportTrace.matchedCommunities.isEmpty()
-              && em.exportTrace.excludedBypassedCommunities.isEmpty()) {
+          // Stage A (peer.export -> receiver) community path conditions pull directly back to sender.best!
+          for (StandardCommunity c : em.exportTrace.matchedCommunities) {
+            recvB.assumptions.add(
+                new AffineConstraint(senderBestComms, Op.CONTAINS, Value.ofCommunity(c)));
+          }
+          for (StandardCommunity c : em.exportTrace.excludedBypassedCommunities) {
+            recvB.assumptions.add(
+                new AffineConstraint(senderBestComms, Op.NOT_CONTAINS, Value.ofCommunity(c)));
+          }
+
+          if (!em.permitted) {
+            // Stage A denied export (e.g. R1_OUT_TO_ISP1 blocking 203.0.113.0/24 on 500:200).
+            // Never emit `sender.best.present == false` here (sender DOES have best!).
+            // If Stage A relied on community guards, record `sender.best.present == true` too.
+            if (!em.exportTrace.matchedCommunities.isEmpty()
+                || !em.exportTrace.excludedBypassedCommunities.isEmpty()) {
+              recvB.assumptions.add(
+                  new AffineConstraint(senderBestPres, Op.EQ, Value.ofBool(true)));
+            }
             continue;
           }
-          BgpSelectionResult sel = recvState.getBgpSelection(p);
-          if (sel != null && !sel.multipathWinners.isEmpty()) {
-            BgpCandidate chosenIn = sel.multipathWinners.get(0);
-            ObservationRef inComms =
-                ObservationRef.advertisement(
-                    chosenIn.sender, chosenIn.channelKind, recvState.getDevice(), p, Field.COMMUNITIES);
-            Builder senderB = getOrCreate(builders, recvState.getDevice());
-            for (StandardCommunity c : em.exportTrace.matchedCommunities) {
-              // Only assume `c` on the upstream wire if `c` actually arrived from upstream
-              // (NOT if this router itself added `c` on its own import policy!).
-              if (chosenIn.wireAdv.getCommunities().contains(c)) {
-                senderB.assumptions.add(
-                    new AffineConstraint(inComms, Op.CONTAINS, Value.ofCommunity(c)));
-              }
+
+          // Stage A permitted -> pull Stage B (`receiver` import) community path conditions back
+          // through Stage A using EXACT provenance (`addedCommunities / removedCommunities / replacedAll`).
+          PreImportBgpAd ad = recvState == null ? null : recvState.getPreImportBgpAds(p).get(sender);
+          if (ad == null) {
+            continue;
+          }
+          for (StandardCommunity c : ad.importTrace.matchedCommunities) {
+            if (!em.exportTrace.addedCommunities.contains(c)
+                && !em.exportTrace.replacedAllCommunities) {
+              recvB.assumptions.add(
+                  new AffineConstraint(senderBestComms, Op.CONTAINS, Value.ofCommunity(c)));
             }
-            for (StandardCommunity c : em.exportTrace.excludedBypassedCommunities) {
-              if (!chosenIn.wireAdv.getCommunities().contains(c)) {
-                senderB.assumptions.add(
-                    new AffineConstraint(inComms, Op.NOT_CONTAINS, Value.ofCommunity(c)));
-              }
+          }
+          for (StandardCommunity c : ad.importTrace.excludedBypassedCommunities) {
+            boolean strippedByExport =
+                em.exportTrace.removedCommunities.contains(c)
+                    || (em.exportTrace.replacedAllCommunities
+                        && !em.exportTrace.addedCommunities.contains(c));
+            if (!strippedByExport) {
+              recvB.assumptions.add(
+                  new AffineConstraint(senderBestComms, Op.NOT_CONTAINS, Value.ofCommunity(c)));
             }
+          }
+          // Import-denied incoming route (e.g. customer2 -> r3 on 192.168.129.0/24): keep
+          // `sender.best.present == true` on A_receiver so G_sender <-> A_receiver align 1-to-1
+          // while G_receiver stays purely on `r3.best/r3.fib` (allowing export OR import repair!).
+          if (!ad.acceptedByImport && !isDownstreamConsumerOf(sender, receiver, p, sim)) {
+            recvB.assumptions.add(new AffineConstraint(senderBestPres, Op.EQ, Value.ofBool(true)));
           }
         }
       }
 
-      // 3b. Forward IGP distance guarantees from every IGP neighbor.
-      for (Map.Entry<String, List<IgpCandidate>> ie : igpCandsForP.entrySet()) {
-        String receiver = ie.getKey();
-        for (IgpCandidate cand : ie.getValue()) {
-          Builder nbrB = getOrCreate(builders, cand.neighborDevice);
-          ObservationRef advPres =
-              ObservationRef.advertisement(
-                  cand.neighborDevice, cand.channelKind, receiver, p, Field.PRESENT);
-          ObservationRef advMetric =
-              ObservationRef.advertisement(
-                  cand.neighborDevice, cand.channelKind, receiver, p, Field.METRIC);
-          nbrB.guarantees.add(new AffineConstraint(advPres, Op.EQ, Value.ofBool(true)));
-          nbrB.guarantees.add(
-              cand.neighborDistance.toTransferGuarantee(
-                  advMetric, ConstantSource.PROTOCOL_SEMANTICS));
-        }
-      }
-
-      // 3c. Per-device forwarding guarantees (ONLY when truly reaching an accepted sink!) &
-      //     complete BGP / IGP consumer assumptions (incl. competitor suppression!).
+      // 3b. Per-device OVERALL_BEST guarantees (`R.best[P]`), FIB guarantees (`R.fib[P]`),
+      //     and complete BGP / IGP / Static consumer assumptions on `peer.best[P]`.
       for (Map.Entry<String, ConvergedRoute> de : rib.entrySet()) {
         String dev = de.getKey();
         ConvergedRoute cr = de.getValue();
         Builder devB = getOrCreate(builders, dev);
+        DeviceState ds = sim.getNetworkState().getDeviceState(dev);
 
-        boolean reachesSink = reachesAcceptedSink(dev, p, sim, accepted);
-        ObservationRef fibPres = ObservationRef.forwarding(dev, p, Field.PRESENT);
-        if (reachesSink) {
-          devB.guarantees.add(new AffineConstraint(fibPres, Op.EQ, Value.ofBool(true)));
-          if (!cr.locallyAccepted) {
-            int ecmp = ProofBundle.deduplicatedFibNextHopCount(cr.adjacencies);
-            ObservationRef fibCount = ObservationRef.forwarding(dev, p, Field.NEXT_HOP_COUNT);
-            devB.guarantees.add(
-                new AffineConstraint(
-                    fibCount, Op.EQ, Value.ofLong(ecmp, ConstantSource.REPAIR_WITNESS)));
+        ObservationRef bestPres = ObservationRef.bestRoute(dev, p, Field.PRESENT);
+        if (!cr.discard) {
+          AffineConstraint presTrue = new AffineConstraint(bestPres, Op.EQ, Value.ofBool(true));
+          devB.guarantees.add(presTrue);
+          if (cr.locallyAccepted) {
+            devB.unconditionalGuarantees.add(presTrue);
           }
-        } else if (cr.discard) {
-          devB.guarantees.add(new AffineConstraint(fibPres, Op.EQ, Value.ofBool(false)));
+        } else {
+          devB.guarantees.add(new AffineConstraint(bestPres, Op.EQ, Value.ofBool(false)));
         }
 
-        // Note (v1 scope): BGP/IGP forwarding guarantees (`fib[P].present == true`) assume
-        // absence of unmodeled data-plane blackholes on transit next-hops (Null0 discard is only
-        // modeled locally in LPM); static routes explicitly emit `nh.fib[P].present == true`.
-        // TODO(v2): add ORIGIN_TYPE equality & AS-path loop-exclusion (`AS_PATH_ASNS`) guards once
-        // as-path list constraints are integrated into the A-G interface.
+        // Emit `R.best[P]` protocol transfer guarantees (AS_PATH, iBGP LP/MED, IGP METRIC).
         if (cr.protocol == RoutingProtocol.BGP || cr.protocol == RoutingProtocol.IBGP) {
-          DeviceState ds = sim.getNetworkState().getDeviceState(dev);
           BgpSelectionResult sel = ds == null ? null : ds.getBgpSelection(p);
-          if (sel != null && !sel.multipathWinners.isEmpty()) {
-            emitBgpConsumerAssumptionsFromSelection(devB, dev, p, sel);
-          } else {
-            Map<String, BgpImportedCandidate> cands =
-                bgpImpForP.getOrDefault(dev, Collections.emptyMap());
-            emitFallbackBgpAssumptions(devB, dev, p, cr.selectedControlPeers, cands);
+          if (sel != null && !sel.originatedSelected && !sel.multipathWinners.isEmpty()) {
+            BgpCandidate win = sel.multipathWinners.get(0);
+            BgpRouteAttrs senderBest =
+                sim.getBgpBest().getOrDefault(p, Collections.emptyMap()).get(win.sender);
+            long senderAsWitness =
+                senderBest != null
+                    ? senderBest.getAsPathLen().getConcreteWitness()
+                    : win.wireAdv.getAsPathLen().getConcreteWitness();
+            long stageABDelta =
+                win.importedAttrs.getAsPathLen().getConcreteWitness() - senderAsWitness;
+            ObservationRef devBestAs = ObservationRef.bestRoute(dev, p, Field.AS_PATH_LEN);
+            ObservationRef senderBestAs = ObservationRef.bestRoute(win.sender, p, Field.AS_PATH_LEN);
+            devB.guarantees.add(
+                new AffineConstraint(devBestAs, Op.EQ, Value.relativeRef(senderBestAs, stageABDelta)));
+
+            // Unconditional non-originator pure-eBGP lower bound (`dev.best.as_path_len >= 1`) so
+            // symmetric eBGP competitors (e.g. r1 <-> r2) discharge WITHOUT circular dependencies!
+            if (win.channelKind == ChannelKind.EBGP
+                && !hasActiveIbgpPeer(dev, sim)
+                && win.importedAttrs.getAsPathLen().getConcreteWitness() >= 1L) {
+              AffineConstraint hopLb =
+                  new AffineConstraint(
+                      devBestAs, Op.GE, Value.ofLong(1L, ConstantSource.PROTOCOL_SEMANTICS));
+              devB.guarantees.add(hopLb);
+              devB.unconditionalGuarantees.add(hopLb);
+            }
+
+            // Emit iBGP LP/MED transfer guarantees ONLY when `dev` has an active iBGP peer that
+            // could observe `dev.best[p].local_pref` or `dev.best[p].med` (keeps eBGP contracts clean!).
+            if (hasActiveIbgpPeer(dev, sim)) {
+              emitIbgpBestAttrGuarantees(devB, dev, p, win, sim);
+            }
+
+            // Complete BGP consumer assumptions on `peer.best[p]` (winners + ECMP ties + competitors!).
+            emitBgpConsumerAssumptions2Stage(devB, dev, p, sel, sim, networkUsesNonExportComms);
+          } else if (sel != null && sel.originatedSelected) {
+            AffineConstraint origPres = new AffineConstraint(bestPres, Op.EQ, Value.ofBool(true));
+            devB.guarantees.add(origPres);
+            devB.unconditionalGuarantees.add(origPres);
+            if (hasActiveIbgpPeer(dev, sim) && sel.bestForExport != null) {
+              emitOriginatedIbgpBestAttrs(devB, dev, p, sel.bestForExport);
+            }
+          }
+          emitAbsentBgpPeerClosure2Stage(builders, dev, p, sim);
+        } else if (cr.protocol == RoutingProtocol.OSPF
+            || cr.protocol == RoutingProtocol.ISIS_L1
+            || cr.protocol == RoutingProtocol.ISIS_L2) {
+          ChannelKind igpProto =
+              cr.protocol == RoutingProtocol.OSPF ? ChannelKind.OSPF : ChannelKind.ISIS;
+          List<IgpCandidate> igpCands = igpCandsForP.getOrDefault(dev, Collections.emptyList());
+          emitIgpBestTransferAndAssumptions2Stage(
+              devB, dev, p, igpProto, cr, igpCands, rib);
+        } else if (cr.locallyAccepted) {
+          // Local Connected / originator sink: emit metric == 0 if referenced by IGP neighbors.
+          if (!igpCandsForP.isEmpty()) {
+            ObservationRef devMetric = ObservationRef.bestRoute(dev, p, Field.METRIC);
+            AffineConstraint m0 =
+                new AffineConstraint(
+                    devMetric, Op.EQ, Value.ofLong(0L, ConstantSource.PROTOCOL_SEMANTICS));
+            devB.guarantees.add(m0);
+            devB.unconditionalGuarantees.add(m0);
+          }
+          BgpRouteAttrs origBgp = sim.getBgpBest().getOrDefault(p, Collections.emptyMap()).get(dev);
+          if (origBgp != null && origBgp.isOriginatedLocally() && hasActiveIbgpPeer(dev, sim)) {
+            emitOriginatedIbgpBestAttrs(devB, dev, p, origBgp);
           }
         }
 
-        // Static end-to-end forwarding assumptions: R --static--> N requires N.forwarding[P].PRESENT == true!
+        // Static end-to-end forwarding assumptions: R --static--> N requires N.fib[P].PRESENT == true!
         if (cr.protocol == RoutingProtocol.STATIC && !cr.discard && !cr.adjacencies.isEmpty()) {
           for (LocalDeviceView.ForwardingAdjacency adj : cr.adjacencies) {
             if (adj.getNextHopDevice() != null && !dev.equals(adj.getNextHopDevice())) {
@@ -786,20 +841,35 @@ public final class CertifiedContract {
           }
         }
 
-        // Absent-peer negative presence closure for BGP consumer devices (e.g. customer1/customer2
-        // must NOT advertise public prefixes into r3 when r3's import policy would permit them!).
-        if (cr.protocol == RoutingProtocol.BGP || cr.protocol == RoutingProtocol.IBGP) {
-          emitAbsentBgpPeerClosure(builders, dev, p, sim);
-        }
-
-        // IGP consumer assumptions (protocol-separated, interface-aware, skipping downstream loops!).
-        if (cr.protocol == RoutingProtocol.OSPF
-            || cr.protocol == RoutingProtocol.ISIS_L1
-            || cr.protocol == RoutingProtocol.ISIS_L2) {
-          ChannelKind igpProto =
-              cr.protocol == RoutingProtocol.OSPF ? ChannelKind.OSPF : ChannelKind.ISIS;
-          List<IgpCandidate> igpCands = igpCandsForP.getOrDefault(dev, Collections.emptyList());
-          emitIgpConsumerAssumptions(devB, dev, p, igpProto, cr.selectedControlPeers, igpCands, rib);
+        // Per-device FIB guarantees (cleanly separating local sink / exact next_hops / ECMP count
+        // vs global reach!). `next_hops` pins every outgoing CONTROL-FORWARDING edge on `dev`.
+        boolean reachesSink = reachesAcceptedSink(dev, p, sim, accepted);
+        ObservationRef fibPres = ObservationRef.forwarding(dev, p, Field.PRESENT);
+        ObservationRef fibNextHops = ObservationRef.forwarding(dev, p, Field.NEXT_HOPS);
+        if (reachesSink) {
+          devB.guarantees.add(new AffineConstraint(fibPres, Op.EQ, Value.ofBool(true)));
+          if (cr.locallyAccepted) {
+            devB.guarantees.add(
+                new AffineConstraint(
+                    ObservationRef.forwarding(dev, p, Field.LOCALLY_ACCEPTED),
+                    Op.EQ,
+                    Value.ofBool(true)));
+            devB.guarantees.add(
+                new AffineConstraint(fibNextHops, Op.EQ, Value.ofStringSet(Collections.emptySet())));
+          } else {
+            int ecmp = ProofBundle.deduplicatedFibNextHopCount(cr.adjacencies);
+            ObservationRef fibCount = ObservationRef.forwarding(dev, p, Field.NEXT_HOP_COUNT);
+            devB.guarantees.add(
+                new AffineConstraint(
+                    fibCount, Op.EQ, Value.ofLong(ecmp, ConstantSource.REPAIR_WITNESS)));
+            Set<String> nhDevs = extractNextHopDevices(cr.adjacencies);
+            devB.guarantees.add(
+                new AffineConstraint(fibNextHops, Op.EQ, Value.ofStringSet(nhDevs)));
+          }
+        } else if (cr.discard) {
+          devB.guarantees.add(new AffineConstraint(fibPres, Op.EQ, Value.ofBool(false)));
+          devB.guarantees.add(
+              new AffineConstraint(fibNextHops, Op.EQ, Value.ofStringSet(Collections.emptySet())));
         }
       }
     }
@@ -822,10 +892,21 @@ public final class CertifiedContract {
                     ObservationRef.forwarding(intent.getDevice(), p, Field.PRESENT),
                     Op.EQ,
                     Value.ofBool(false)));
-            // Emit absent-peer assumptions for non-advertising BGP peers AND outbound absence
-            // guarantees on blocked/isolated prefixes!
-            emitAbsentBgpPeerClosure(builders, intent.getDevice(), p, sim);
-            emitOutboundAbsenceGuarantees(b, intent.getDevice(), p, sim);
+            ConvergedRoute cr =
+                sim.getMainRib().getOrDefault(p, Collections.emptyMap()).get(intent.getDevice());
+            if (cr == null || cr.discard) {
+              b.guarantees.add(
+                  new AffineConstraint(
+                      ObservationRef.bestRoute(intent.getDevice(), p, Field.PRESENT),
+                      Op.EQ,
+                      Value.ofBool(false)));
+              b.guarantees.add(
+                  new AffineConstraint(
+                      ObservationRef.forwarding(intent.getDevice(), p, Field.NEXT_HOPS),
+                      Op.EQ,
+                      Value.ofStringSet(Collections.emptySet())));
+            }
+            emitAbsentBgpPeerClosure2Stage(builders, intent.getDevice(), p, sim);
           }
         } else if (sp.getType() == SpecPredicate.Type.LOAD_BALANCING && !sp.expectedInRepaired()) {
           boolean reached = reachesAcceptedSink(intent.getDevice(), p, sim, accepted);
@@ -850,7 +931,9 @@ public final class CertifiedContract {
           }
         } else if (sp.getType() == SpecPredicate.Type.WAYPOINTING && sp.getWaypoint() != null) {
           boolean reached = reachesAcceptedSink(intent.getDevice(), p, sim, accepted);
-          boolean wpOk = reached && allPathsVisitWaypoint(intent.getDevice(), sp.getWaypoint(), p, sim, accepted);
+          boolean wpOk =
+              reached
+                  && allPathsVisitWaypoint(intent.getDevice(), sp.getWaypoint(), p, sim, accepted);
           if (wpOk == sp.expectedInRepaired()) {
             b.guarantees.add(
                 new AffineConstraint(
@@ -862,47 +945,20 @@ public final class CertifiedContract {
       }
     }
 
-    // 5. Phase B: True Bidirectional backward community closure along actual propagation paths!
-    runBidirectionalCommunityClosure(builders, sim);
+    // Wave 2 — Unified Reverse Demand Wave:
+    //   (a) 1-hop community closure across exact Stage A/B provenance;
+    //   (b) widest-feasible separation on independent originator roots (preserving free single roots k!);
+    //   (c) backward demand-driven pruning of all unconsumed BEST_ROUTE attribute guarantees.
+    DemandProfile demand = runReverseDemandWave(builders, sim, allIntents);
 
-    // 6. Phase C: Bidirectional widest-feasible-separation feedback oracle on independent
-    //    originator roots (ports area-maximizing interval separation for LT/LE/GT/GE instead of
-    //    collapsing every independent root to a single concrete point `== w`!).
-    Map<String, ObservationRef> originatorRootRefs = new TreeMap<>();
-    Map<String, Long> originatorRootWitness = new TreeMap<>();
-    for (Map.Entry<Prefix, Map<String, BgpRouteAttrs>> pe : sim.getBgpBest().entrySet()) {
-      for (Map.Entry<String, BgpRouteAttrs> de : pe.getValue().entrySet()) {
-        if (de.getValue().isOriginatedLocally()) {
-          ObservationRef rootAs = ObservationRef.bestRoute(de.getKey(), pe.getKey(), Field.AS_PATH_LEN);
-          originatorRootRefs.put(rootAs.canonicalKey(), rootAs);
-          originatorRootWitness.put(rootAs.canonicalKey(), de.getValue().getAsPathLen().getConcreteWitness());
-        }
-      }
-    }
-    for (Map.Entry<Prefix, Set<String>> ae : sim.getAcceptedByPrefix().entrySet()) {
-      for (String dev : ae.getValue()) {
-        ObservationRef rootM = ObservationRef.bestRoute(dev, ae.getKey(), Field.METRIC);
-        originatorRootRefs.putIfAbsent(rootM.canonicalKey(), rootM);
-        originatorRootWitness.putIfAbsent(rootM.canonicalKey(), 0L);
-      }
-    }
+    // Wave 3 — 1-Hop Boundary Projection & Independent Zero-SMT Verification:
+    //   populate demand-pruned multipath RouteCases + strictly 1-hop PeerBoundaryAssumptions,
+    //   then audit independently via ContractVerifier.
+    populateMultipathCasesAndCompletePeerBoundaries(builders, sim, allIntents, demand);
 
-    SortedMap<String, CertifiedContract> interim = buildContracts(builders, CertificationStatus.UNKNOWN);
-    VerificationReport firstCheck = ContractVerifier.verify(interim, sim, allIntents);
-    if (!firstCheck.isCertified() && firstCheck.getStatus() != CertificationStatus.UNSUPPORTED) {
-      boolean tightened =
-          runPhaseCWidestSeparation(
-              builders, firstCheck, originatorRootRefs, originatorRootWitness);
-      if (tightened) {
-        for (Builder b : builders.values()) {
-          simplifyRedundantNumericBounds(b);
-        }
-        interim = buildContracts(builders, CertificationStatus.UNKNOWN);
-      }
-    }
-
-    // 7. Final independent verification via ContractVerifier!
-    VerificationReport finalReport = ContractVerifier.verify(interim, sim, allIntents);
+    SortedMap<String, CertifiedContract> finalInterim =
+        buildContracts(builders, CertificationStatus.UNKNOWN);
+    VerificationReport finalReport = ContractVerifier.verify(finalInterim, sim, allIntents);
     SortedMap<String, CertifiedContract> finalContracts =
         buildContracts(builders, finalReport.getStatus());
 
@@ -915,19 +971,827 @@ public final class CertifiedContract {
   }
 
   /**
-   * Phase B Bidirectional Community Closure: propagates every consumer {@code CONTAINS(c)} /
-   * {@code NOT_CONTAINS(c)} assumption backward along actual BGP propagation edges; if an upstream
-   * sender simply passed {@code c} through without setting/stripping it locally, recursively adds
-   * the corresponding assumption on the sender's own chosen upstream input until reaching the
-   * true originator or policy mutator!
+   * Unified Reverse Demand Wave (Wave 2): pulls community requirements backward across exact
+   * Stage A/B provenance, tightens only independent multi-root conflicts via widest separation,
+   * and prunes every unconsumed {@code BEST_ROUTE} attribute guarantee from {@code G_R}.
    */
-  private static void runBidirectionalCommunityClosure(
+  private static DemandProfile runReverseDemandWave(
+      Map<String, Builder> builders,
+      SimulationResult sim,
+      Collection<NetworkIntent> allIntents) {
+    // 2a. Backward community closure on BEST_ROUTE using exact Stage A/B provenance.
+    runBidirectionalCommunityClosure2Stage(builders, sim);
+
+    // 2b. Independent originator root separation (keeps single-source diamond roots k symbolic!).
+    Map<String, ObservationRef> originatorRootRefs = new TreeMap<>();
+    Map<String, Long> originatorRootWitness = new TreeMap<>();
+    for (Map.Entry<Prefix, Map<String, BgpRouteAttrs>> pe : sim.getBgpBest().entrySet()) {
+      for (Map.Entry<String, BgpRouteAttrs> de : pe.getValue().entrySet()) {
+        if (de.getValue().isOriginatedLocally()) {
+          ObservationRef rootAs =
+              ObservationRef.bestRoute(de.getKey(), pe.getKey(), Field.AS_PATH_LEN);
+          originatorRootRefs.put(rootAs.canonicalKey(), rootAs);
+          originatorRootWitness.put(
+              rootAs.canonicalKey(), de.getValue().getAsPathLen().getConcreteWitness());
+        }
+      }
+    }
+    for (Map.Entry<Prefix, Set<String>> ae : sim.getAcceptedByPrefix().entrySet()) {
+      for (String dev : ae.getValue()) {
+        ObservationRef rootM = ObservationRef.bestRoute(dev, ae.getKey(), Field.METRIC);
+        originatorRootRefs.putIfAbsent(rootM.canonicalKey(), rootM);
+        originatorRootWitness.putIfAbsent(rootM.canonicalKey(), 0L);
+      }
+    }
+
+    SortedMap<String, CertifiedContract> interim =
+        buildContracts(builders, CertificationStatus.UNKNOWN);
+    VerificationReport firstCheck = ContractVerifier.verify(interim, sim, allIntents);
+    if (!firstCheck.isCertified() && firstCheck.getStatus() != CertificationStatus.UNSUPPORTED) {
+      boolean tightened =
+          runPhaseCWidestSeparation(
+              builders, firstCheck, originatorRootRefs, originatorRootWitness);
+      if (tightened) {
+        for (Builder b : builders.values()) {
+          simplifyRedundantNumericBounds(b);
+        }
+      }
+    }
+
+    // 2c. Syntactic backward demand-driven pruning of unconsumed BEST_ROUTE attribute guarantees.
+    pruneUndemandedBestRouteGuarantees(builders, allIntents);
+
+    // 2d. Semantic minimal-discharge pruning: tentatively drop each remaining BEST_ROUTE
+    //     non-PRESENT guarantee and keep the removal iff ContractVerifier still certifies the
+    //     entire network (DAG-acyclic + full discharge + all intents covered!). Automatically
+    //     prunes diamond-redundant transfers like G_r2[203].as_path_len == isp2.best + 1!
+    pruneSemanticallyRedundantBestRouteGuarantees(builders, sim, allIntents);
+
+    return buildDemandProfileFromSurvivingGuarantees(builders);
+  }
+
+  private static void pruneSemanticallyRedundantBestRouteGuarantees(
+      Map<String, Builder> builders,
+      SimulationResult sim,
+      Collection<NetworkIntent> allIntents) {
+    SortedMap<String, CertifiedContract> baseline =
+        buildContracts(builders, CertificationStatus.UNKNOWN);
+    if (!ContractVerifier.verify(baseline, sim, allIntents).isCertified()) {
+      return;
+    }
+
+    // Collect remaining BEST_ROUTE non-PRESENT guarantees in deterministic order
+    // (try weaker inequality bounds before exact transfer equations).
+    List<Map.Entry<Builder, AffineConstraint>> candidates = new ArrayList<>();
+    for (Builder b : builders.values()) {
+      for (AffineConstraint g : new ArrayList<>(b.guarantees)) {
+        ObservationRef lhs = g.getLhs();
+        if (lhs.getStage() == ObservationRef.Stage.BEST_ROUTE && lhs.getField() != Field.PRESENT) {
+          candidates.add(new java.util.AbstractMap.SimpleImmutableEntry<>(b, g));
+        }
+      }
+    }
+    candidates.sort(
+        (a, b) -> {
+          int eqA = a.getValue().getOp() == Op.EQ ? 1 : 0;
+          int eqB = b.getValue().getOp() == Op.EQ ? 1 : 0;
+          if (eqA != eqB) {
+            return Integer.compare(eqA, eqB);
+          }
+          int c = a.getKey().owner.compareTo(b.getKey().owner);
+          return c != 0 ? c : a.getValue().compareTo(b.getValue());
+        });
+
+    for (Map.Entry<Builder, AffineConstraint> entry : candidates) {
+      Builder b = entry.getKey();
+      AffineConstraint g = entry.getValue();
+      if (!b.guarantees.contains(g)) {
+        continue;
+      }
+      boolean wasUncond = b.unconditionalGuarantees.remove(g);
+      b.guarantees.remove(g);
+      SortedMap<String, CertifiedContract> trial =
+          buildContracts(builders, CertificationStatus.UNKNOWN);
+      if (!ContractVerifier.verify(trial, sim, allIntents).isCertified()) {
+        b.guarantees.add(g);
+        if (wasUncond) {
+          b.unconditionalGuarantees.add(g);
+        }
+      }
+    }
+  }
+
+  private static DemandProfile buildDemandProfileFromSurvivingGuarantees(
+      Map<String, Builder> builders) {
+    Set<String> attrs = new HashSet<>();
+    Set<String> comms = new HashSet<>();
+    for (Builder b : builders.values()) {
+      for (AffineConstraint g : b.guarantees) {
+        ObservationRef lhs = g.getLhs();
+        if (lhs.getStage() != ObservationRef.Stage.BEST_ROUTE || lhs.getField() == Field.PRESENT) {
+          continue;
+        }
+        if (lhs.getField() == Field.COMMUNITIES) {
+          StandardCommunity comm = g.getRhs().getCommunityValue();
+          if (comm != null) {
+            comms.add(DemandProfile.commKey(lhs.getOwner(), lhs.getPrefix(), comm));
+          }
+        } else {
+          attrs.add(DemandProfile.attrKey(lhs.getOwner(), lhs.getPrefix(), lhs.getField()));
+        }
+      }
+    }
+    return new DemandProfile(attrs, comms);
+  }
+
+  private static final class DemandProfile {
+    final Set<String> demandedAttrs;
+    final Set<String> demandedComms;
+
+    DemandProfile(Set<String> demandedAttrs, Set<String> demandedComms) {
+      this.demandedAttrs = demandedAttrs;
+      this.demandedComms = demandedComms;
+    }
+
+    boolean isAttrDemanded(String owner, Prefix p, Field f) {
+      return demandedAttrs.contains(attrKey(owner, p, f));
+    }
+
+    boolean isCommDemanded(String owner, Prefix p, StandardCommunity comm) {
+      return demandedComms.contains(commKey(owner, p, comm));
+    }
+
+    static String attrKey(String owner, Prefix p, Field f) {
+      return owner + "|" + p + "|" + f.name();
+    }
+
+    static String commKey(String owner, Prefix p, StandardCommunity comm) {
+      return owner + "|" + p + "|" + comm.matchString();
+    }
+  }
+
+  /**
+   * Bidirectional Demand-Driven Pruning: computes the exact backward closure of {@code BEST_ROUTE}
+   * attribute fields demanded by downstream {@code A_R} assumptions and explicit generic intents,
+   * and prunes all unconsumed attribute guarantees from {@code G_R} (maximizing SpecLoom freedom!).
+   */
+  private static DemandProfile pruneUndemandedBestRouteGuarantees(
+      Map<String, Builder> builders, Collection<NetworkIntent> allIntents) {
+    Set<String> demandedAttrs = new HashSet<>();
+    Set<String> demandedComms = new HashSet<>();
+    Deque<String> attrWorklist = new ArrayDeque<>();
+
+    // Seed 1: all non-PRESENT BEST_ROUTE observations referenced by any device's assumptions A_R.
+    for (Builder b : builders.values()) {
+      for (AffineConstraint a : b.assumptions) {
+        recordDemandedObs(a.getLhs(), a.getRhs().getCommunityValue(), demandedAttrs, demandedComms, attrWorklist);
+        if (a.getRhs().getKind() == Value.Kind.RELATIVE_REF && a.getRhs().getRefObs() != null) {
+          recordDemandedObs(a.getRhs().getRefObs(), null, demandedAttrs, demandedComms, attrWorklist);
+        }
+      }
+    }
+
+    // Seed 2: explicit generic NetworkIntent constraints targeting BEST_ROUTE attributes.
+    for (NetworkIntent intent : allIntents) {
+      if (intent.getSourcePredicate() != null) {
+        continue;
+      }
+      for (org.batfish.starloom.model.SymbolicConstraint gc : intent.getGoalConstraints()) {
+        Field f = mapModelField(gc.getLhs().getField());
+        if (f == null || f == Field.PRESENT) {
+          continue;
+        }
+        for (Prefix p : gc.getLhs().getTarget().getMembers()) {
+          ObservationRef ref = ObservationRef.bestRoute(intent.getDevice(), p, f);
+          recordDemandedObs(
+              ref, gc.getRhs().getCommunityValue(), demandedAttrs, demandedComms, attrWorklist);
+        }
+      }
+    }
+
+    // Backward fixpoint propagation along linear transfer guarantees `owner.best == parent.best + c`.
+    while (!attrWorklist.isEmpty()) {
+      String key = attrWorklist.poll();
+      String[] parts = key.split("\\|", 3);
+      String owner = parts[0];
+      Prefix p = Prefix.parse(parts[1]);
+      Field f = Field.valueOf(parts[2]);
+      Builder ownerB = builders.get(owner);
+      if (ownerB == null) {
+        continue;
+      }
+      for (AffineConstraint g : ownerB.guarantees) {
+        ObservationRef lhs = g.getLhs();
+        if (lhs.getStage() == ObservationRef.Stage.BEST_ROUTE
+            && owner.equals(lhs.getOwner())
+            && p.equals(lhs.getPrefix())
+            && lhs.getField() == f
+            && g.getRhs().getKind() == Value.Kind.RELATIVE_REF
+            && g.getRhs().getRefObs() != null) {
+          recordDemandedObs(
+              g.getRhs().getRefObs(), null, demandedAttrs, demandedComms, attrWorklist);
+        }
+      }
+    }
+
+    // Prune unconsumed BEST_ROUTE non-PRESENT guarantees while preserving all PRESENT, FORWARDING,
+    // and WAYPOINT guarantees untouched.
+    for (Builder b : builders.values()) {
+      List<AffineConstraint> toRemove = new ArrayList<>();
+      for (AffineConstraint g : b.guarantees) {
+        ObservationRef lhs = g.getLhs();
+        if (lhs.getStage() != ObservationRef.Stage.BEST_ROUTE || lhs.getField() == Field.PRESENT) {
+          continue;
+        }
+        if (lhs.getField() == Field.COMMUNITIES) {
+          StandardCommunity comm = g.getRhs().getCommunityValue();
+          if (comm != null
+              && !demandedComms.contains(DemandProfile.commKey(lhs.getOwner(), lhs.getPrefix(), comm))) {
+            toRemove.add(g);
+          }
+        } else if (!demandedAttrs.contains(
+            DemandProfile.attrKey(lhs.getOwner(), lhs.getPrefix(), lhs.getField()))) {
+          toRemove.add(g);
+        }
+      }
+      if (!toRemove.isEmpty()) {
+        b.guarantees.removeAll(toRemove);
+        b.unconditionalGuarantees.removeAll(toRemove);
+      }
+    }
+
+    return new DemandProfile(demandedAttrs, demandedComms);
+  }
+
+  private static void recordDemandedObs(
+      ObservationRef ref,
+      @Nullable StandardCommunity comm,
+      Set<String> demandedAttrs,
+      Set<String> demandedComms,
+      Deque<String> attrWorklist) {
+    if (ref.getStage() != ObservationRef.Stage.BEST_ROUTE || ref.getField() == Field.PRESENT) {
+      return;
+    }
+    if (ref.getField() == Field.COMMUNITIES) {
+      if (comm != null) {
+        demandedComms.add(DemandProfile.commKey(ref.getOwner(), ref.getPrefix(), comm));
+      }
+      return;
+    }
+    String k = DemandProfile.attrKey(ref.getOwner(), ref.getPrefix(), ref.getField());
+    if (demandedAttrs.add(k)) {
+      attrWorklist.add(k);
+    }
+  }
+
+  @Nullable
+  private static Field mapModelField(
+      org.batfish.starloom.model.SymbolicConstraint.RouteField mf) {
+    switch (mf) {
+      case PRESENT:
+        return Field.PRESENT;
+      case AS_PATH_LEN:
+        return Field.AS_PATH_LEN;
+      case LOCAL_PREF:
+        return Field.LOCAL_PREF;
+      case MED:
+        return Field.MED;
+      case METRIC:
+        return Field.METRIC;
+      case COMMUNITIES:
+        return Field.COMMUNITIES;
+      default:
+        return null;
+    }
+  }
+
+  private static Set<String> extractNextHopDevices(
+      Collection<LocalDeviceView.ForwardingAdjacency> adjs) {
+    Set<String> out = new TreeSet<>();
+    for (LocalDeviceView.ForwardingAdjacency adj : adjs) {
+      if (adj.getNextHopDevice() != null) {
+        out.add(adj.getNextHopDevice());
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Populates (1) demand-pruned multipath {@link RouteCase} disjunctions for every device &amp;
+   * relevant prefix (strictly faithful to post-Phase-C pruned {@code G_dev}, never re-concretizing
+   * free symbolic roots or copying unconsumed communities!), and (2) strictly 1-hop encapsulated
+   * per-(direct peer, prefix) {@link PeerBoundaryAssumption}s (zero 2-hop peer variable leakage!).
+   */
+  private static void populateMultipathCasesAndCompletePeerBoundaries(
+      Map<String, Builder> builders,
+      SimulationResult sim,
+      Collection<NetworkIntent> allIntents,
+      DemandProfile demand) {
+    Set<Prefix> scopePrefixes = new TreeSet<>();
+    for (NetworkIntent intent : allIntents) {
+      scopePrefixes.addAll(intent.getTarget().getMembers());
+    }
+    if (scopePrefixes.isEmpty()) {
+      scopePrefixes.addAll(sim.getMainRib().keySet());
+    }
+
+    // Step 1: Build demand-pruned per-device multipath `guaranteedRouteCases` for every prefix.
+    for (Prefix p : scopePrefixes) {
+      Map<String, ConvergedRoute> ribForP = sim.getMainRib().getOrDefault(p, Collections.emptyMap());
+      Map<String, List<IgpCandidate>> igpForP =
+          sim.getIgpCandidates().getOrDefault(p, Collections.emptyMap());
+
+      for (Map.Entry<String, Builder> be : builders.entrySet()) {
+        String dev = be.getKey();
+        Builder devB = be.getValue();
+        ConvergedRoute cr = ribForP.get(dev);
+        if (cr == null || cr.discard) {
+          devB.guaranteedRouteCases.put(p, Collections.emptyList());
+          continue;
+        }
+        List<RouteCase> cases = new ArrayList<>();
+        DeviceState ds = sim.getNetworkState().getDeviceState(dev);
+
+        if (cr.protocol == RoutingProtocol.BGP || cr.protocol == RoutingProtocol.IBGP) {
+          BgpSelectionResult sel = ds == null ? null : ds.getBgpSelection(p);
+          if (sel != null && !sel.originatedSelected && !sel.multipathWinners.isEmpty()) {
+            List<BgpCandidate> sortedWins = new ArrayList<>(sel.multipathWinners);
+            sortedWins.sort((a, b) -> a.sender.compareTo(b.sender));
+            for (BgpCandidate w : sortedWins) {
+              Set<AffineConstraint> rc = new TreeSet<>();
+              rc.add(
+                  new AffineConstraint(
+                      ObservationRef.bestRoute(dev, p, Field.PRESENT), Op.EQ, Value.ofBool(true)));
+              if (demand.isAttrDemanded(dev, p, Field.AS_PATH_LEN)) {
+                long delta = stageABAsPathDelta(w, p, sim);
+                rc.add(
+                    new AffineConstraint(
+                        ObservationRef.bestRoute(dev, p, Field.AS_PATH_LEN),
+                        Op.EQ,
+                        Value.relativeRef(
+                            ObservationRef.bestRoute(w.sender, p, Field.AS_PATH_LEN), delta)));
+              }
+              addDemandedCommunityConstraintsForBranch(rc, devB, dev, p, w.importedAttrs.getCommunities(), demand);
+              if (demand.isAttrDemanded(dev, p, Field.LOCAL_PREF)) {
+                addGuaranteedAttrConstraints(rc, devB, dev, p, Field.LOCAL_PREF);
+              }
+              if (demand.isAttrDemanded(dev, p, Field.MED)) {
+                addGuaranteedAttrConstraints(rc, devB, dev, p, Field.MED);
+              }
+              Set<String> origins = collectRouteOrigins(dev, w, p, sim);
+              cases.add(new RouteCase(dev, p, w.sender, rc, origins));
+            }
+          } else {
+            Set<AffineConstraint> rc = new TreeSet<>();
+            rc.add(
+                new AffineConstraint(
+                    ObservationRef.bestRoute(dev, p, Field.PRESENT), Op.EQ, Value.ofBool(true)));
+            addSurvivedOriginatorGuarantees(rc, devB, dev, p, demand);
+            cases.add(new RouteCase(dev, p, null, rc, Collections.emptySet()));
+          }
+        } else if (cr.protocol == RoutingProtocol.OSPF
+            || cr.protocol == RoutingProtocol.ISIS_L1
+            || cr.protocol == RoutingProtocol.ISIS_L2) {
+          ChannelKind igpProto =
+              cr.protocol == RoutingProtocol.OSPF ? ChannelKind.OSPF : ChannelKind.ISIS;
+          for (IgpCandidate cand : igpForP.getOrDefault(dev, Collections.emptyList())) {
+            if (cand.channelKind == igpProto && cr.selectedControlPeers.contains(cand.neighborDevice)) {
+              Set<AffineConstraint> rc = new TreeSet<>();
+              rc.add(
+                  new AffineConstraint(
+                      ObservationRef.bestRoute(dev, p, Field.PRESENT), Op.EQ, Value.ofBool(true)));
+              if (demand.isAttrDemanded(dev, p, Field.METRIC)) {
+                rc.add(
+                    new AffineConstraint(
+                        ObservationRef.bestRoute(dev, p, Field.METRIC),
+                        Op.EQ,
+                        Value.relativeRef(
+                            ObservationRef.bestRoute(cand.neighborDevice, p, Field.METRIC),
+                            cand.linkCost)));
+              }
+              cases.add(
+                  new RouteCase(
+                      dev, p, cand.neighborDevice, rc, Collections.singleton(cand.neighborDevice)));
+            }
+          }
+          if (cases.isEmpty()) {
+            Set<AffineConstraint> rc = new TreeSet<>();
+            rc.add(
+                new AffineConstraint(
+                    ObservationRef.bestRoute(dev, p, Field.PRESENT), Op.EQ, Value.ofBool(true)));
+            addSurvivedOriginatorGuarantees(rc, devB, dev, p, demand);
+            cases.add(new RouteCase(dev, p, null, rc, Collections.emptySet()));
+          }
+        } else {
+          // Local Connected / Originated / Static route: copy ONLY guarantees that survived Phase C
+          // & demand-driven pruning (NEVER re-concretize free symbolic root k!).
+          Set<AffineConstraint> rc = new TreeSet<>();
+          rc.add(
+              new AffineConstraint(
+                  ObservationRef.bestRoute(dev, p, Field.PRESENT), Op.EQ, Value.ofBool(true)));
+          addSurvivedOriginatorGuarantees(rc, devB, dev, p, demand);
+          cases.add(new RouteCase(dev, p, null, rc, extractNextHopDevices(cr.adjacencies)));
+        }
+        devB.guaranteedRouteCases.put(p, cases);
+      }
+    }
+
+    // Step 2: Build strictly 1-hop encapsulated per-(direct peer, prefix) `peerBoundaryAssumptions`!
+    for (Map.Entry<String, Builder> be : builders.entrySet()) {
+      String dev = be.getKey();
+      Builder devB = be.getValue();
+      Set<String> directPeers = new TreeSet<>(sim.getActiveBgpPeers(dev).keySet());
+      for (Prefix p : scopePrefixes) {
+        for (IgpCandidate c :
+            sim.getIgpCandidates().getOrDefault(p, Collections.emptyMap()).getOrDefault(dev, Collections.emptyList())) {
+          directPeers.add(c.neighborDevice);
+        }
+      }
+      for (String peer : directPeers) {
+        Builder peerB = builders.get(peer);
+        for (Prefix p : scopePrefixes) {
+          List<RouteCase> rawPeerCases =
+              peerB == null
+                  ? Collections.emptyList()
+                  : peerB.guaranteedRouteCases.getOrDefault(p, Collections.emptyList());
+          List<RouteCase> projectedPeerCases =
+              projectPeerCasesTo1HopBoundary(peer, p, rawPeerCases, peerB);
+          ConvergedRoute peerRib =
+              sim.getMainRib().getOrDefault(p, Collections.emptyMap()).get(peer);
+          Set<String> peerNhDevs =
+              peerRib == null ? Collections.emptySet() : extractNextHopDevices(peerRib.adjacencies);
+          boolean peerForwardsToDev = peerNhDevs.contains(dev);
+          PeerBoundaryAssumption.Role role;
+          if (projectedPeerCases.isEmpty()) {
+            role = PeerBoundaryAssumption.Role.ABSENT;
+          } else if (peerForwardsToDev) {
+            role = PeerBoundaryAssumption.Role.DOWNSTREAM_LOOP_BLOCKED;
+          } else {
+            role = PeerBoundaryAssumption.Role.UPSTREAM_ADVERTISES;
+          }
+          devB.peerBoundaryAssumptions.add(
+              new PeerBoundaryAssumption(peer, p, role, peerForwardsToDev, projectedPeerCases));
+        }
+      }
+    }
+  }
+
+  private static void addDemandedCommunityConstraintsForBranch(
+      Set<AffineConstraint> rc,
+      Builder devB,
+      String dev,
+      Prefix p,
+      Set<StandardCommunity> branchComms,
+      DemandProfile demand) {
+    for (AffineConstraint g : devB.guarantees) {
+      ObservationRef lhs = g.getLhs();
+      if (lhs.getStage() == ObservationRef.Stage.BEST_ROUTE
+          && dev.equals(lhs.getOwner())
+          && p.equals(lhs.getPrefix())
+          && lhs.getField() == Field.COMMUNITIES
+          && g.getRhs().getCommunityValue() != null) {
+        StandardCommunity comm = g.getRhs().getCommunityValue();
+        if (!demand.isCommDemanded(dev, p, comm)) {
+          continue;
+        }
+        boolean wantHas = g.getOp() == Op.CONTAINS;
+        if (branchComms.contains(comm) == wantHas) {
+          rc.add(g);
+        }
+      }
+    }
+  }
+
+  private static void addGuaranteedAttrConstraints(
+      Set<AffineConstraint> rc, Builder devB, String dev, Prefix p, Field field) {
+    for (AffineConstraint g : devB.guarantees) {
+      ObservationRef lhs = g.getLhs();
+      if (lhs.getStage() == ObservationRef.Stage.BEST_ROUTE
+          && dev.equals(lhs.getOwner())
+          && p.equals(lhs.getPrefix())
+          && lhs.getField() == field) {
+        rc.add(g);
+      }
+    }
+  }
+
+  private static void addSurvivedOriginatorGuarantees(
+      Set<AffineConstraint> rc, Builder devB, String dev, Prefix p, DemandProfile demand) {
+    for (AffineConstraint g : devB.guarantees) {
+      ObservationRef lhs = g.getLhs();
+      if (lhs.getStage() != ObservationRef.Stage.BEST_ROUTE
+          || !dev.equals(lhs.getOwner())
+          || !p.equals(lhs.getPrefix())
+          || lhs.getField() == Field.PRESENT) {
+        continue;
+      }
+      if (lhs.getField() == Field.COMMUNITIES) {
+        StandardCommunity comm = g.getRhs().getCommunityValue();
+        if (comm != null && demand.isCommDemanded(dev, p, comm)) {
+          rc.add(g);
+        }
+      } else if (demand.isAttrDemanded(dev, p, lhs.getField())) {
+        rc.add(g);
+      }
+    }
+  }
+
+  /**
+   * Projects a direct peer's {@link RouteCase}(s) onto the consumer's strictly 1-hop boundary:
+   * retains ONLY unary constraints over {@code peer.best[p]} (stripping any {@code RELATIVE_REF}
+   * equations that mention 2-hop non-neighbors like {@code isp1}/{@code isp2}!), while preserving
+   * any unary bounds from {@code G_peer} (e.g. {@code peer.best.as_path_len ge 1} or {@code eq 0})
+   * and {@code routeOrigins} for loop prevention.
+   */
+  private static List<RouteCase> projectPeerCasesTo1HopBoundary(
+      String peer, Prefix p, List<RouteCase> rawPeerCases, @Nullable Builder peerB) {
+    if (rawPeerCases.isEmpty()) {
+      return Collections.emptyList();
+    }
+    Set<AffineConstraint> unaryPeerBounds = new TreeSet<>();
+    if (peerB != null) {
+      for (AffineConstraint g : peerB.guarantees) {
+        ObservationRef lhs = g.getLhs();
+        if (lhs.getStage() == ObservationRef.Stage.BEST_ROUTE
+            && peer.equals(lhs.getOwner())
+            && p.equals(lhs.getPrefix())
+            && g.getRhs().getKind() != Value.Kind.RELATIVE_REF
+            && lhs.getField() != Field.COMMUNITIES) {
+          unaryPeerBounds.add(g);
+        }
+      }
+    }
+    List<RouteCase> projected = new ArrayList<>(rawPeerCases.size());
+    for (RouteCase rc : rawPeerCases) {
+      Set<AffineConstraint> unary = new TreeSet<>(unaryPeerBounds);
+      for (AffineConstraint c : rc.getRouteConstraints()) {
+        if (peer.equals(c.getLhs().getOwner()) && c.getRhs().getKind() != Value.Kind.RELATIVE_REF) {
+          unary.add(c);
+        }
+      }
+      projected.add(new RouteCase(peer, p, rc.getViaPeer(), unary, rc.getRouteOrigins()));
+    }
+    return projected;
+  }
+
+  /** Traces direct/upstream routers on this winning BGP candidate's path for SpecLens loop prevention. */
+  private static Set<String> collectRouteOrigins(
+      String dev, BgpCandidate winner, Prefix p, SimulationResult sim) {
+    Set<String> origins = new TreeSet<>();
+    Deque<String> q = new ArrayDeque<>();
+    origins.add(winner.sender);
+    q.add(winner.sender);
+    Set<String> visited = new HashSet<>();
+    visited.add(dev);
+    visited.add(winner.sender);
+    while (!q.isEmpty()) {
+      String cur = q.poll();
+      ConvergedRoute cr = sim.getMainRib().getOrDefault(p, Collections.emptyMap()).get(cur);
+      if (cr == null) {
+        continue;
+      }
+      for (String up : cr.selectedControlPeers) {
+        if (visited.add(up)) {
+          origins.add(up);
+          q.add(up);
+        }
+      }
+    }
+    return origins;
+  }
+
+  /**
+   * Resolves the 2-stage behavioral slice(s) in which {@code diff} executes: outbound BGP export
+   * diffs on {@code sender -> receiver} execute inside {@code Slice(receiver)} (Stage A).
+   */
+  private static List<String> resolveBehavioralSlicesForDiff(
+      TransferRouteDiff diff, SimulationResult sim) {
+    RepairObject target = diff.getTarget();
+    if ("out".equalsIgnoreCase(target.getDirection())) {
+      if (target.getKind() == TransferRouteDiff.ObjectKind.PEER_POLICY_BINDING) {
+        int colon = target.getObjectName().indexOf(':');
+        if (colon > 0) {
+          String peer = target.getObjectName().substring(0, colon);
+          if (sim.getNetworkState().getDeviceState(peer) != null) {
+            return Collections.singletonList(peer);
+          }
+        }
+      } else if (target.getKind() == TransferRouteDiff.ObjectKind.ROUTE_MAP) {
+        Set<String> receivers =
+            sim.getBgpPeersForPolicy(target.getOwner(), "OUT", target.getObjectName());
+        if (!receivers.isEmpty()) {
+          return new ArrayList<>(receivers);
+        }
+      }
+    }
+    return Collections.singletonList(target.getOwner());
+  }
+
+  /** Formats pure protocol-level control-plane edge/hook hints (zero config object names). */
+  private static List<String> formatAffectedEdgeHints(
+      TransferRouteDiff diff, String sliceDev, SimulationResult sim) {
+    RepairObject target = diff.getTarget();
+    String ch = target.getChannelKind() == null ? target.getKind().name() : target.getChannelKind().name();
+    if ("out".equalsIgnoreCase(target.getDirection())) {
+      return Collections.singletonList(target.getOwner() + "->" + sliceDev + " (" + ch + ")");
+    }
+    if ("in".equalsIgnoreCase(target.getDirection())) {
+      if (target.getKind() == TransferRouteDiff.ObjectKind.PEER_POLICY_BINDING) {
+        int colon = target.getObjectName().indexOf(':');
+        String peer = colon > 0 ? target.getObjectName().substring(0, colon) : target.getObjectName();
+        return Collections.singletonList(peer + "->" + sliceDev + " (" + ch + ")");
+      }
+      if (target.getKind() == TransferRouteDiff.ObjectKind.ROUTE_MAP) {
+        Set<String> senders = sim.getBgpPeersForPolicy(sliceDev, "IN", target.getObjectName());
+        if (!senders.isEmpty()) {
+          // If a specific prefix is guarded, narrow hint to peers that actually advertised it!
+          List<String> matchingSenders = new ArrayList<>();
+          DeviceState ds = sim.getNetworkState().getDeviceState(sliceDev);
+          if (ds != null && diff.getGuardPrefix() != null) {
+            for (String s : senders) {
+              if (ds.getPreImportBgpAds(diff.getGuardPrefix()).containsKey(s)) {
+                matchingSenders.add(s + "->" + sliceDev + " (" + ch + ")");
+              }
+            }
+          }
+          if (!matchingSenders.isEmpty()) {
+            return matchingSenders;
+          }
+          List<String> all = new ArrayList<>(senders.size());
+          for (String s : senders) {
+            all.add(s + "->" + sliceDev + " (" + ch + ")");
+          }
+          return all;
+        }
+      }
+    }
+    return Collections.singletonList(sliceDev + " (" + ch + ")");
+  }
+
+  private static boolean hasActiveIbgpPeer(String dev, SimulationResult sim) {
+    for (ChannelKind ck : sim.getActiveBgpPeers(dev).values()) {
+      if (ck == ChannelKind.IBGP) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean hasNonExportWellKnownCommunities(SimulationResult sim) {
+    for (Map<String, BgpRouteAttrs> perDev : sim.getBgpBest().values()) {
+      for (BgpRouteAttrs attrs : perDev.values()) {
+        if (attrs.getCommunities().contains(StandardCommunity.NO_EXPORT)
+            || attrs.getCommunities().contains(StandardCommunity.NO_ADVERTISE)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean isDownstreamConsumerOf(
+      String candidateDownstream, String upstream, Prefix p, SimulationResult sim) {
+    ConvergedRoute cr =
+        sim.getMainRib().getOrDefault(p, Collections.emptyMap()).get(candidateDownstream);
+    return cr != null && cr.selectedControlPeers.contains(upstream);
+  }
+
+  @Nullable
+  private static EmittedBgpAd findEmittedAd(
+      @Nullable DeviceState senderState, String receiver, Prefix p) {
+    if (senderState == null) {
+      return null;
+    }
+    for (EmittedBgpAd em : senderState.getEmittedBgpAds(p)) {
+      if (receiver.equals(em.receiver)) {
+        return em;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Emits exact iBGP {@code LOCAL_PREF} and {@code MED} transfer guarantees on {@code dev.best[p]}
+   * using call-site {@code win.importTrace.appliedOverrides} (fixes R3-03!).
+   */
+  private static void emitIbgpBestAttrGuarantees(
+      Builder devB, String dev, Prefix p, BgpCandidate win, SimulationResult sim) {
+    DeviceState senderState = sim.getNetworkState().getDeviceState(win.sender);
+    EmittedBgpAd em = findEmittedAd(senderState, dev, p);
+    ObservationRef devBestLp = ObservationRef.bestRoute(dev, p, Field.LOCAL_PREF);
+    ObservationRef devBestMed = ObservationRef.bestRoute(dev, p, Field.MED);
+
+    // Check call-site appliedOverrides (Stage B import, or Stage A export on iBGP) for widened LP!
+    TransferRouteDiff widenedLpDiff =
+        findWidenedOverrideOnTrace(win.importTrace.appliedOverrides, TransferRouteDiff.OperationKind.SET_LOCAL_PREF);
+    if (widenedLpDiff == null && em != null && win.channelKind == ChannelKind.IBGP) {
+      widenedLpDiff =
+          findWidenedOverrideOnTrace(em.exportTrace.appliedOverrides, TransferRouteDiff.OperationKind.SET_LOCAL_PREF);
+    }
+
+    if (widenedLpDiff != null
+        && widenedLpDiff.getParamMin() != null
+        && widenedLpDiff.getParamMax() != null
+        && widenedLpDiff.getParamMin() < widenedLpDiff.getParamMax()) {
+      devB.guarantees.add(
+          new AffineConstraint(
+              devBestLp,
+              Op.GE,
+              Value.ofLong(widenedLpDiff.getParamMin(), ConstantSource.REPAIR_WITNESS)));
+      if (widenedLpDiff.getParamMax() < Integer.MAX_VALUE) {
+        devB.guarantees.add(
+            new AffineConstraint(
+                devBestLp,
+                Op.LE,
+                Value.ofLong(widenedLpDiff.getParamMax(), ConstantSource.REPAIR_WITNESS)));
+      }
+    } else if (win.channelKind == ChannelKind.IBGP
+        && !win.importTrace.overwroteLocalPref
+        && (em == null || !em.exportTrace.overwroteLocalPref)) {
+      long totalShift =
+          win.importTrace.effectiveLpShift + (em != null ? em.exportTrace.effectiveLpShift : 0L);
+      devB.guarantees.add(
+          new AffineConstraint(
+              devBestLp,
+              Op.EQ,
+              Value.relativeRef(ObservationRef.bestRoute(win.sender, p, Field.LOCAL_PREF), totalShift)));
+    } else if (win.importedAttrs.getLocalPref() != null) {
+      devB.guarantees.add(
+          new AffineConstraint(
+              devBestLp,
+              Op.EQ,
+              Value.ofLong(
+                  win.importedAttrs.getLocalPref().getConcreteWitness(),
+                  ConstantSource.PROTOCOL_SEMANTICS)));
+    }
+
+    if (win.channelKind == ChannelKind.IBGP
+        && !win.importTrace.overwroteMed
+        && (em == null || !em.exportTrace.overwroteMed)) {
+      long totalMedShift =
+          win.importTrace.effectiveMedShift + (em != null ? em.exportTrace.effectiveMedShift : 0L);
+      devB.guarantees.add(
+          new AffineConstraint(
+              devBestMed,
+              Op.EQ,
+              Value.relativeRef(ObservationRef.bestRoute(win.sender, p, Field.MED), totalMedShift)));
+    } else {
+      devB.guarantees.add(
+          new AffineConstraint(
+              devBestMed,
+              Op.EQ,
+              Value.ofLong(
+                  win.importedAttrs.getMed().getConcreteWitness(),
+                  ConstantSource.PROTOCOL_SEMANTICS)));
+    }
+  }
+
+  private static void emitOriginatedIbgpBestAttrs(
+      Builder devB, String dev, Prefix p, BgpRouteAttrs orig) {
+    if (orig.getLocalPref() != null) {
+      AffineConstraint lp =
+          new AffineConstraint(
+              ObservationRef.bestRoute(dev, p, Field.LOCAL_PREF),
+              Op.EQ,
+              Value.ofLong(
+                  orig.getLocalPref().getConcreteWitness(), ConstantSource.PROTOCOL_SEMANTICS));
+      devB.guarantees.add(lp);
+      devB.unconditionalGuarantees.add(lp);
+    }
+    AffineConstraint med =
+        new AffineConstraint(
+            ObservationRef.bestRoute(dev, p, Field.MED),
+            Op.EQ,
+            Value.ofLong(orig.getMed().getConcreteWitness(), ConstantSource.PROTOCOL_SEMANTICS));
+    devB.guarantees.add(med);
+    devB.unconditionalGuarantees.add(med);
+  }
+
+  @Nullable
+  private static TransferRouteDiff findWidenedOverrideOnTrace(
+      List<TransferRouteDiff> appliedOverrides, TransferRouteDiff.OperationKind op) {
+    for (TransferRouteDiff d : appliedOverrides) {
+      if (d.getOperation() == op) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Phase B Bidirectional Community Closure on {@code BEST_ROUTE} using EXACT Stage A/B provenance
+   * ({@code addedCommunities / removedCommunities / replacedAllCommunities}) — zero witness-equality
+   * guessing!
+   */
+  private static void runBidirectionalCommunityClosure2Stage(
       Map<String, Builder> builders, SimulationResult sim) {
     Deque<AffineConstraint> worklist = new ArrayDeque<>();
     Set<String> seen = new HashSet<>();
     for (Builder b : builders.values()) {
       for (AffineConstraint a : b.assumptions) {
-        if (a.getLhs().getField() == Field.COMMUNITIES && seen.add(a.canonicalKey())) {
+        if (a.getLhs().getField() == Field.COMMUNITIES
+            && a.getLhs().getStage() == ObservationRef.Stage.BEST_ROUTE
+            && seen.add(a.canonicalKey())) {
           worklist.add(a);
         }
       }
@@ -936,42 +1800,56 @@ public final class CertifiedContract {
     while (!worklist.isEmpty()) {
       AffineConstraint req = worklist.poll();
       ObservationRef obs = req.getLhs();
-      if (obs.getStage() != ObservationRef.Stage.ADVERTISEMENT || obs.getChannel() == null) {
-        continue;
-      }
       String sender = obs.getOwner();
-      String receiver = obs.getChannel().getRemotePeer();
       Prefix p = obs.getPrefix();
       StandardCommunity comm = req.getRhs().getCommunityValue();
       if (comm == null) {
         continue;
       }
-      DeviceState recvState = sim.getNetworkState().getDeviceState(receiver);
-      PreImportBgpAd ad = recvState == null ? null : recvState.getPreImportBgpAds(p).get(sender);
-      if (ad == null) {
+      BgpRouteAttrs senderBest =
+          sim.getBgpBest().getOrDefault(p, Collections.emptyMap()).get(sender);
+      if (senderBest == null) {
         continue;
       }
-      boolean wireHas = ad.wireAdv.getCommunities().contains(comm);
+      boolean bestHas = senderBest.getCommunities().contains(comm);
       boolean wantHas = req.getOp() == Op.CONTAINS;
-      if (wireHas != wantHas) {
-        continue; // Sender wire does not satisfy this community obligation -> leave undischarged!
+      if (bestHas != wantHas) {
+        continue; // Sender best does not satisfy this community obligation -> leave undischarged!
       }
       Builder senderB = getOrCreate(builders, sender);
       senderB.guarantees.add(req);
 
-      // Check whether sender itself originated/mutated `comm`, or passed it through from its upstream!
       DeviceState senderState = sim.getNetworkState().getDeviceState(sender);
       BgpSelectionResult sel = senderState == null ? null : senderState.getBgpSelection(p);
       if (sel != null && !sel.originatedSelected && !sel.multipathWinners.isEmpty()) {
         BgpCandidate inCand = sel.multipathWinners.get(0);
-        boolean inWireHas = inCand.wireAdv.getCommunities().contains(comm);
-        boolean inPostHas = inCand.importedAttrs.getCommunities().contains(comm);
-        // If `comm` was NOT locally added/removed on sender's import (i.e. passed through from upstream),
-        // push the requirement backward to sender's upstream input!
-        if (inWireHas == inPostHas && inPostHas == wantHas) {
-          ObservationRef upstreamRef =
-              ObservationRef.advertisement(
-                  inCand.sender, inCand.channelKind, sender, p, Field.COMMUNITIES);
+        DeviceState upState = sim.getNetworkState().getDeviceState(inCand.sender);
+        EmittedBgpAd inEm = findEmittedAd(upState, sender, p);
+
+        // Determine using EXACT provenance whether `Slice(sender)` itself produced/stripped `comm`!
+        boolean locallyProduced;
+        if (wantHas) {
+          boolean addedByImp = inCand.importTrace.addedCommunities.contains(comm);
+          boolean addedByExp =
+              inEm != null
+                  && inEm.exportTrace.addedCommunities.contains(comm)
+                  && !inCand.importTrace.removedCommunities.contains(comm);
+          locallyProduced = addedByImp || addedByExp;
+        } else {
+          boolean removedByImp =
+              inCand.importTrace.removedCommunities.contains(comm)
+                  || (inCand.importTrace.replacedAllCommunities
+                      && !inCand.importTrace.addedCommunities.contains(comm));
+          boolean removedByExp =
+              inEm != null
+                  && (inEm.exportTrace.removedCommunities.contains(comm)
+                      || (inEm.exportTrace.replacedAllCommunities
+                          && !inEm.exportTrace.addedCommunities.contains(comm)))
+                  && !inCand.importTrace.addedCommunities.contains(comm);
+          locallyProduced = removedByImp || removedByExp;
+        }
+        if (!locallyProduced) {
+          ObservationRef upstreamRef = ObservationRef.bestRoute(inCand.sender, p, Field.COMMUNITIES);
           AffineConstraint upstreamReq =
               new AffineConstraint(upstreamRef, req.getOp(), req.getRhs());
           senderB.assumptions.add(upstreamReq);
@@ -979,87 +1857,74 @@ public final class CertifiedContract {
             worklist.add(upstreamReq);
           }
         }
+      } else {
+        // Originator satisfies community obligation unconditionally.
+        senderB.unconditionalGuarantees.add(req);
       }
     }
   }
 
   /**
-   * Emits complete BGP consumer assumptions directly from {@link BgpSelectionResult}:
+   * Emits complete 2-stage BGP consumer assumptions on {@code peer.best[p]} directly from {@link
+   * BgpSelectionResult}:
    *
    * <ul>
-   *   <li>Presence of all selected multipath winners;
-   *   <li>Pairwise ECMP ties respecting exact local overwrite vs passthrough for LP &amp; MED;
-   *   <li>Strict suppression assumptions for EVERY {@link DefeatedCompetitor}!
+   *   <li>Presence of all selected multipath winners ({@code peer.best[p].present == true});
+   *   <li>Pairwise ECMP ties respecting exact total Stage A + Stage B shifts &amp; eBGP resets;
+   *   <li>Multi-stage suppression for EVERY {@link DefeatedCompetitor}, using exact same-AS MED
+   *       eliminator {@code dc.defeatedBySender} (fixes R3-05!).
    * </ul>
    */
-  private static void emitBgpConsumerAssumptionsFromSelection(
-      Builder devB, String dev, Prefix p, BgpSelectionResult sel) {
+  private static void emitBgpConsumerAssumptions2Stage(
+      Builder devB,
+      String dev,
+      Prefix p,
+      BgpSelectionResult sel,
+      SimulationResult sim,
+      boolean checkNonExportComms) {
     List<BgpCandidate> winners = new ArrayList<>(sel.multipathWinners);
     winners.sort((a, b) -> a.sender.compareTo(b.sender));
 
     for (BgpCandidate w : winners) {
       devB.assumptions.add(
           new AffineConstraint(
-              ObservationRef.advertisement(w.sender, w.channelKind, dev, p, Field.PRESENT),
-              Op.EQ,
-              Value.ofBool(true)));
+              ObservationRef.bestRoute(w.sender, p, Field.PRESENT), Op.EQ, Value.ofBool(true)));
+      if (checkNonExportComms) {
+        ObservationRef wComms = ObservationRef.bestRoute(w.sender, p, Field.COMMUNITIES);
+        devB.assumptions.add(
+            new AffineConstraint(
+                wComms, Op.NOT_CONTAINS, Value.ofCommunity(StandardCommunity.NO_ADVERTISE)));
+        if (w.channelKind == ChannelKind.EBGP) {
+          devB.assumptions.add(
+              new AffineConstraint(
+                  wComms, Op.NOT_CONTAINS, Value.ofCommunity(StandardCommunity.NO_EXPORT)));
+        }
+      }
     }
 
-    // 1. Pairwise ECMP tie assumptions among selected winners (overwrite vs passthrough aware!).
+    // 1. Pairwise ECMP ties among selected winners (on `peer.best[p]`!).
     for (int i = 0; i < winners.size(); i++) {
       for (int j = i + 1; j < winners.size(); j++) {
         BgpCandidate a = winners.get(i);
         BgpCandidate b = winners.get(j);
-        ObservationRef aAs =
-            ObservationRef.advertisement(a.sender, a.channelKind, dev, p, Field.AS_PATH_LEN);
-        ObservationRef bAs =
-            ObservationRef.advertisement(b.sender, b.channelKind, dev, p, Field.AS_PATH_LEN);
-        long localPrependA =
-            a.importedAttrs.getAsPathLen().getConcreteWitness()
-                - a.wireAdv.getAsPathLen().getConcreteWitness();
-        long localPrependB =
-            b.importedAttrs.getAsPathLen().getConcreteWitness()
-                - b.wireAdv.getAsPathLen().getConcreteWitness();
+        long deltaA = stageABAsPathDelta(a, p, sim);
+        long deltaB = stageABAsPathDelta(b, p, sim);
+        ObservationRef aAs = ObservationRef.bestRoute(a.sender, p, Field.AS_PATH_LEN);
+        ObservationRef bAs = ObservationRef.bestRoute(b.sender, p, Field.AS_PATH_LEN);
         devB.assumptions.add(
-            new AffineConstraint(
-                bAs, Op.EQ, Value.relativeRef(aAs, localPrependA - localPrependB)));
+            new AffineConstraint(bAs, Op.EQ, Value.relativeRef(aAs, deltaA - deltaB)));
 
-        // MED tie: distinguish constant overwrite vs affine shift (`set metric +10`) vs passthrough!
-        if (Objects.equals(a.importedAttrs.getNeighboringAs(), b.importedAttrs.getNeighboringAs())) {
-          boolean aOvMed = a.importTrace.overwroteMed;
-          boolean bOvMed = b.importTrace.overwroteMed;
-          long aMedShift = a.importTrace.effectiveMedShift;
-          long bMedShift = b.importTrace.effectiveMedShift;
-          ObservationRef aMed =
-              ObservationRef.advertisement(a.sender, a.channelKind, dev, p, Field.MED);
-          ObservationRef bMed =
-              ObservationRef.advertisement(b.sender, b.channelKind, dev, p, Field.MED);
-          if (!aOvMed && !bOvMed) {
-            devB.assumptions.add(
-                new AffineConstraint(bMed, Op.EQ, Value.relativeRef(aMed, aMedShift - bMedShift)));
-          } else if (aOvMed && !bOvMed) {
-            long fixedMed = a.importedAttrs.getMed().getConcreteWitness() - bMedShift;
-            devB.assumptions.add(
-                new AffineConstraint(
-                    bMed, Op.EQ, Value.ofLong(fixedMed, ConstantSource.REPAIR_WITNESS)));
-          } else if (!aOvMed && bOvMed) {
-            long fixedMed = b.importedAttrs.getMed().getConcreteWitness() - aMedShift;
-            devB.assumptions.add(
-                new AffineConstraint(
-                    aMed, Op.EQ, Value.ofLong(fixedMed, ConstantSource.REPAIR_WITNESS)));
-          }
-        }
-
-        // iBGP LP tie (NEVER on eBGP wire!): handle both-passthrough, affine shift, & one-overwrite!
-        boolean aOvLp = a.importTrace.overwroteLocalPref;
-        boolean bOvLp = b.importTrace.overwroteLocalPref;
+        // Across eBGP, Stage A resets LP=100 & MED=0 before export policy; ONLY iBGP propagates
+        // peer.best.local_pref / peer.best.med across the 2-stage boundary!
         if (a.channelKind == ChannelKind.IBGP && b.channelKind == ChannelKind.IBGP) {
-          ObservationRef aLp =
-              ObservationRef.advertisement(a.sender, a.channelKind, dev, p, Field.LOCAL_PREF);
-          ObservationRef bLp =
-              ObservationRef.advertisement(b.sender, b.channelKind, dev, p, Field.LOCAL_PREF);
-          long aLpShift = a.importTrace.effectiveLpShift;
-          long bLpShift = b.importTrace.effectiveLpShift;
+          EmittedBgpAd emA = findEmittedAd(sim.getNetworkState().getDeviceState(a.sender), dev, p);
+          EmittedBgpAd emB = findEmittedAd(sim.getNetworkState().getDeviceState(b.sender), dev, p);
+          boolean aOvLp = a.importTrace.overwroteLocalPref || (emA != null && emA.exportTrace.overwroteLocalPref);
+          boolean bOvLp = b.importTrace.overwroteLocalPref || (emB != null && emB.exportTrace.overwroteLocalPref);
+          long aLpShift = a.importTrace.effectiveLpShift + (emA != null ? emA.exportTrace.effectiveLpShift : 0L);
+          long bLpShift = b.importTrace.effectiveLpShift + (emB != null ? emB.exportTrace.effectiveLpShift : 0L);
+          ObservationRef aLp = ObservationRef.bestRoute(a.sender, p, Field.LOCAL_PREF);
+          ObservationRef bLp = ObservationRef.bestRoute(b.sender, p, Field.LOCAL_PREF);
           if (!aOvLp && !bOvLp) {
             devB.assumptions.add(
                 new AffineConstraint(bLp, Op.EQ, Value.relativeRef(aLp, aLpShift - bLpShift)));
@@ -1074,43 +1939,80 @@ public final class CertifiedContract {
                 new AffineConstraint(
                     aLp, Op.EQ, Value.ofLong(fixedLp, ConstantSource.REPAIR_WITNESS)));
           }
+
+          if (Objects.equals(a.importedAttrs.getNeighboringAs(), b.importedAttrs.getNeighboringAs())) {
+            boolean aOvMed = a.importTrace.overwroteMed || (emA != null && emA.exportTrace.overwroteMed);
+            boolean bOvMed = b.importTrace.overwroteMed || (emB != null && emB.exportTrace.overwroteMed);
+            long aMedShift = a.importTrace.effectiveMedShift + (emA != null ? emA.exportTrace.effectiveMedShift : 0L);
+            long bMedShift = b.importTrace.effectiveMedShift + (emB != null ? emB.exportTrace.effectiveMedShift : 0L);
+            ObservationRef aMed = ObservationRef.bestRoute(a.sender, p, Field.MED);
+            ObservationRef bMed = ObservationRef.bestRoute(b.sender, p, Field.MED);
+            if (!aOvMed && !bOvMed) {
+              devB.assumptions.add(
+                  new AffineConstraint(bMed, Op.EQ, Value.relativeRef(aMed, aMedShift - bMedShift)));
+            } else if (aOvMed && !bOvMed) {
+              long fixedMed = a.importedAttrs.getMed().getConcreteWitness() - bMedShift;
+              devB.assumptions.add(
+                  new AffineConstraint(
+                      bMed, Op.EQ, Value.ofLong(fixedMed, ConstantSource.REPAIR_WITNESS)));
+            } else if (!aOvMed && bOvMed) {
+              long fixedMed = b.importedAttrs.getMed().getConcreteWitness() - aMedShift;
+              devB.assumptions.add(
+                  new AffineConstraint(
+                      aMed, Op.EQ, Value.ofLong(fixedMed, ConstantSource.REPAIR_WITNESS)));
+            }
+          }
         }
       }
     }
 
-    // 2. Full multi-stage suppression assumptions for EVERY non-selected BGP competitor!
-    //    Locks BOTH the decisive stage AND every earlier BGP selection stage (LP, AS_PATH, MED)
-    //    so a competitor defeated at e.g. HIGHER_MED can NEVER win by raising LP or shortening AS_PATH!
+    // 2. Full multi-stage suppression for EVERY non-selected BGP competitor (R3-05 exact MED eliminator!).
     BgpCandidate best = winners.get(0);
+    Map<String, BgpCandidate> candBySender = new TreeMap<>();
+    for (BgpCandidate w : winners) {
+      candBySender.put(w.sender, w);
+    }
+    for (DefeatedCompetitor dc : sel.defeated) {
+      candBySender.put(dc.candidate.sender, dc.candidate);
+    }
+
     for (DefeatedCompetitor dc : sel.defeated) {
       BgpCandidate comp = dc.candidate;
+      if (isDownstreamConsumerOf(comp.sender, dev, p, sim)) {
+        continue;
+      }
       switch (dc.reason) {
         case LOWER_LP:
-          emitLpDomination(devB, dev, p, best, comp, true);
+          emitLpDomination2Stage(devB, dev, p, best, comp, true, sim);
           break;
         case LONGER_AS_PATH:
-          emitLpDomination(devB, dev, p, best, comp, false);
-          emitAsPathDomination(devB, dev, p, best, comp, true);
+          emitLpDomination2Stage(devB, dev, p, best, comp, false, sim);
+          emitAsPathDomination2Stage(devB, p, best, comp, true, sim);
           break;
         case WORSE_ORIGIN:
-          emitLpDomination(devB, dev, p, best, comp, false);
-          emitAsPathDomination(devB, dev, p, best, comp, false);
+          emitLpDomination2Stage(devB, dev, p, best, comp, false, sim);
+          emitAsPathDomination2Stage(devB, p, best, comp, false, sim);
           break;
-        case HIGHER_MED:
-          emitLpDomination(devB, dev, p, best, comp, false);
-          emitAsPathDomination(devB, dev, p, best, comp, false);
-          emitMedDomination(devB, dev, p, best, comp, true);
+        case HIGHER_MED: {
+          emitLpDomination2Stage(devB, dev, p, best, comp, false, sim);
+          emitAsPathDomination2Stage(devB, p, best, comp, false, sim);
+          BgpCandidate eliminator =
+              dc.defeatedBySender != null
+                  ? candBySender.getOrDefault(dc.defeatedBySender, best)
+                  : best;
+          emitMedDomination2Stage(devB, dev, p, eliminator, comp, true, sim);
           break;
+        }
         case IBGP_VS_EBGP:
         case HIGHER_IGP_COST:
         case AS_PATH_MISMATCH_FOR_MULTIPATH:
         case MULTIPATH_DISABLED_OR_CAPPED:
         case TIE_BREAK_ROUTER_ID_OR_PEER_IP:
-          emitLpDomination(devB, dev, p, best, comp, false);
-          emitAsPathDomination(devB, dev, p, best, comp, false);
+          emitLpDomination2Stage(devB, dev, p, best, comp, false, sim);
+          emitAsPathDomination2Stage(devB, p, best, comp, false, sim);
           if (Objects.equals(
               best.importedAttrs.getNeighboringAs(), comp.importedAttrs.getNeighboringAs())) {
-            emitMedDomination(devB, dev, p, best, comp, false);
+            emitMedDomination2Stage(devB, dev, p, best, comp, false, sim);
           }
           break;
         default:
@@ -1119,22 +2021,47 @@ public final class CertifiedContract {
     }
   }
 
-  /** Emits {@code comp.postLP <= best.postLP - (strict ? 1 : 0)} respecting iBGP wire & overwrites. */
-  private static void emitLpDomination(
-      Builder devB, String dev, Prefix p, BgpCandidate best, BgpCandidate comp, boolean strict) {
+  private static long stageABAsPathDelta(BgpCandidate cand, Prefix p, SimulationResult sim) {
+    BgpRouteAttrs senderBest =
+        sim.getBgpBest().getOrDefault(p, Collections.emptyMap()).get(cand.sender);
+    long senderAs =
+        senderBest != null
+            ? senderBest.getAsPathLen().getConcreteWitness()
+            : cand.wireAdv.getAsPathLen().getConcreteWitness();
+    return cand.importedAttrs.getAsPathLen().getConcreteWitness() - senderAs;
+  }
+
+  /** Emits {@code comp.postLP <= best.postLP - gap} on {@code peer.best[p]} (iBGP only!). */
+  private static void emitLpDomination2Stage(
+      Builder devB,
+      String dev,
+      Prefix p,
+      BgpCandidate best,
+      BgpCandidate comp,
+      boolean strict,
+      SimulationResult sim) {
     long gap = strict ? 1L : 0L;
-    boolean compVar = comp.channelKind == ChannelKind.IBGP && !comp.importTrace.overwroteLocalPref;
-    boolean bestVar = best.channelKind == ChannelKind.IBGP && !best.importTrace.overwroteLocalPref;
+    EmittedBgpAd emComp = findEmittedAd(sim.getNetworkState().getDeviceState(comp.sender), dev, p);
+    EmittedBgpAd emBest = findEmittedAd(sim.getNetworkState().getDeviceState(best.sender), dev, p);
+    boolean compVar =
+        comp.channelKind == ChannelKind.IBGP
+            && !comp.importTrace.overwroteLocalPref
+            && (emComp == null || !emComp.exportTrace.overwroteLocalPref);
+    boolean bestVar =
+        best.channelKind == ChannelKind.IBGP
+            && !best.importTrace.overwroteLocalPref
+            && (emBest == null || !emBest.exportTrace.overwroteLocalPref);
+    long compShift =
+        comp.importTrace.effectiveLpShift + (emComp != null ? emComp.exportTrace.effectiveLpShift : 0L);
+    long bestShift =
+        best.importTrace.effectiveLpShift + (emBest != null ? emBest.exportTrace.effectiveLpShift : 0L);
     if (compVar && bestVar) {
-      ObservationRef compLp =
-          ObservationRef.advertisement(comp.sender, comp.channelKind, dev, p, Field.LOCAL_PREF);
-      ObservationRef bestLp =
-          ObservationRef.advertisement(best.sender, best.channelKind, dev, p, Field.LOCAL_PREF);
-      long shift = best.importTrace.effectiveLpShift - comp.importTrace.effectiveLpShift - gap;
-      devB.assumptions.add(new AffineConstraint(compLp, Op.LE, Value.relativeRef(bestLp, shift)));
+      ObservationRef compLp = ObservationRef.bestRoute(comp.sender, p, Field.LOCAL_PREF);
+      ObservationRef bestLp = ObservationRef.bestRoute(best.sender, p, Field.LOCAL_PREF);
+      devB.assumptions.add(
+          new AffineConstraint(compLp, Op.LE, Value.relativeRef(bestLp, bestShift - compShift - gap)));
     } else if (compVar) {
-      ObservationRef compLp =
-          ObservationRef.advertisement(comp.sender, comp.channelKind, dev, p, Field.LOCAL_PREF);
+      ObservationRef compLp = ObservationRef.bestRoute(comp.sender, p, Field.LOCAL_PREF);
       long bestPostLp =
           best.importedAttrs.getLocalPref() != null
               ? best.importedAttrs.getLocalPref().getConcreteWitness()
@@ -1143,12 +2070,9 @@ public final class CertifiedContract {
           new AffineConstraint(
               compLp,
               Op.LE,
-              Value.ofLong(
-                  bestPostLp - comp.importTrace.effectiveLpShift - gap,
-                  ConstantSource.REPAIR_WITNESS)));
+              Value.ofLong(bestPostLp - compShift - gap, ConstantSource.REPAIR_WITNESS)));
     } else if (bestVar) {
-      ObservationRef bestLp =
-          ObservationRef.advertisement(best.sender, best.channelKind, dev, p, Field.LOCAL_PREF);
+      ObservationRef bestLp = ObservationRef.bestRoute(best.sender, p, Field.LOCAL_PREF);
       long compPostLp =
           comp.importedAttrs.getLocalPref() != null
               ? comp.importedAttrs.getLocalPref().getConcreteWitness()
@@ -1157,114 +2081,96 @@ public final class CertifiedContract {
           new AffineConstraint(
               bestLp,
               Op.GE,
-              Value.ofLong(
-                  compPostLp - best.importTrace.effectiveLpShift + gap,
-                  ConstantSource.REPAIR_WITNESS)));
+              Value.ofLong(compPostLp - bestShift + gap, ConstantSource.REPAIR_WITNESS)));
     }
   }
 
-  /** Emits {@code comp.postAS >= best.postAS + (strict ? 1 : 0)}. */
-  private static void emitAsPathDomination(
-      Builder devB, String dev, Prefix p, BgpCandidate best, BgpCandidate comp, boolean strict) {
+  /** Emits {@code comp.postAS >= best.postAS + gap} on {@code peer.best[p]}. */
+  private static void emitAsPathDomination2Stage(
+      Builder devB,
+      Prefix p,
+      BgpCandidate best,
+      BgpCandidate comp,
+      boolean strict,
+      SimulationResult sim) {
     long gap = strict ? 1L : 0L;
-    ObservationRef bestAs =
-        ObservationRef.advertisement(best.sender, best.channelKind, dev, p, Field.AS_PATH_LEN);
-    ObservationRef compAs =
-        ObservationRef.advertisement(comp.sender, comp.channelKind, dev, p, Field.AS_PATH_LEN);
-    long bestLocalPrepend =
-        best.importedAttrs.getAsPathLen().getConcreteWitness()
-            - best.wireAdv.getAsPathLen().getConcreteWitness();
-    long compLocalPrepend =
-        comp.importedAttrs.getAsPathLen().getConcreteWitness()
-            - comp.wireAdv.getAsPathLen().getConcreteWitness();
+    ObservationRef bestAs = ObservationRef.bestRoute(best.sender, p, Field.AS_PATH_LEN);
+    ObservationRef compAs = ObservationRef.bestRoute(comp.sender, p, Field.AS_PATH_LEN);
+    long bestDelta = stageABAsPathDelta(best, p, sim);
+    long compDelta = stageABAsPathDelta(comp, p, sim);
     devB.assumptions.add(
-        new AffineConstraint(
-            compAs, Op.GE, Value.relativeRef(bestAs, bestLocalPrepend - compLocalPrepend + gap)));
+        new AffineConstraint(compAs, Op.GE, Value.relativeRef(bestAs, bestDelta - compDelta + gap)));
   }
 
-  /** Emits {@code comp.postMED >= best.postMED + (strict ? 1 : 0)} respecting overwrites & shifts. */
-  private static void emitMedDomination(
-      Builder devB, String dev, Prefix p, BgpCandidate best, BgpCandidate comp, boolean strict) {
+  /** Emits {@code comp.postMED >= eliminator.postMED + gap} on {@code peer.best[p]} (iBGP only!). */
+  private static void emitMedDomination2Stage(
+      Builder devB,
+      String dev,
+      Prefix p,
+      BgpCandidate eliminator,
+      BgpCandidate comp,
+      boolean strict,
+      SimulationResult sim) {
     long gap = strict ? 1L : 0L;
-    boolean compVar = !comp.importTrace.overwroteMed;
-    boolean bestVar = !best.importTrace.overwroteMed;
-    if (compVar && bestVar) {
-      ObservationRef bestMed =
-          ObservationRef.advertisement(best.sender, best.channelKind, dev, p, Field.MED);
-      ObservationRef compMed =
-          ObservationRef.advertisement(comp.sender, comp.channelKind, dev, p, Field.MED);
-      long shift = best.importTrace.effectiveMedShift - comp.importTrace.effectiveMedShift + gap;
-      devB.assumptions.add(new AffineConstraint(compMed, Op.GE, Value.relativeRef(bestMed, shift)));
+    EmittedBgpAd emComp = findEmittedAd(sim.getNetworkState().getDeviceState(comp.sender), dev, p);
+    EmittedBgpAd emElim = findEmittedAd(sim.getNetworkState().getDeviceState(eliminator.sender), dev, p);
+    // On eBGP, Stage A resets MED to 0 before export policy -> peer.best.med does NOT cross eBGP!
+    boolean compVar =
+        comp.channelKind == ChannelKind.IBGP
+            && !comp.importTrace.overwroteMed
+            && (emComp == null || !emComp.exportTrace.overwroteMed);
+    boolean elimVar =
+        eliminator.channelKind == ChannelKind.IBGP
+            && !eliminator.importTrace.overwroteMed
+            && (emElim == null || !emElim.exportTrace.overwroteMed);
+    long compShift =
+        comp.importTrace.effectiveMedShift + (emComp != null ? emComp.exportTrace.effectiveMedShift : 0L);
+    long elimShift =
+        eliminator.importTrace.effectiveMedShift
+            + (emElim != null ? emElim.exportTrace.effectiveMedShift : 0L);
+    if (compVar && elimVar) {
+      ObservationRef elimMed = ObservationRef.bestRoute(eliminator.sender, p, Field.MED);
+      ObservationRef compMed = ObservationRef.bestRoute(comp.sender, p, Field.MED);
+      devB.assumptions.add(
+          new AffineConstraint(
+              compMed, Op.GE, Value.relativeRef(elimMed, elimShift - compShift + gap)));
     } else if (compVar) {
-      ObservationRef compMed =
-          ObservationRef.advertisement(comp.sender, comp.channelKind, dev, p, Field.MED);
-      long bestPostMed = best.importedAttrs.getMed().getConcreteWitness();
+      ObservationRef compMed = ObservationRef.bestRoute(comp.sender, p, Field.MED);
+      long elimPostMed = eliminator.importedAttrs.getMed().getConcreteWitness();
       devB.assumptions.add(
           new AffineConstraint(
               compMed,
               Op.GE,
-              Value.ofLong(
-                  bestPostMed - comp.importTrace.effectiveMedShift + gap,
-                  ConstantSource.REPAIR_WITNESS)));
-    } else if (bestVar) {
-      ObservationRef bestMed =
-          ObservationRef.advertisement(best.sender, best.channelKind, dev, p, Field.MED);
+              Value.ofLong(elimPostMed - compShift + gap, ConstantSource.REPAIR_WITNESS)));
+    } else if (elimVar) {
+      ObservationRef elimMed = ObservationRef.bestRoute(eliminator.sender, p, Field.MED);
       long compPostMed = comp.importedAttrs.getMed().getConcreteWitness();
       devB.assumptions.add(
           new AffineConstraint(
-              bestMed,
+              elimMed,
               Op.LE,
-              Value.ofLong(
-                  compPostMed - best.importTrace.effectiveMedShift - gap,
-                  ConstantSource.REPAIR_WITNESS)));
+              Value.ofLong(compPostMed - elimShift - gap, ConstantSource.REPAIR_WITNESS)));
     }
   }
 
   /**
-   * Emits negative presence assumptions {@code peer.adv[ck->dev, p].PRESENT == false} for every
-   * active BGP peer of {@code dev} that did NOT advertise {@code p} — skipping multi-homed
-   * downstream consumers whose non-advertisement back to {@code dev} is purely AS-loop/tie-break
-   * suppression (preventing false consumer-to-provider dependency cycles!).
+   * Emits negative presence assumptions {@code peer.best[p].PRESENT == false} ONLY for active BGP
+   * peers that truly have NO {@code OVERALL_BEST} / BGP route for {@code p} (never falsely assuming
+   * {@code peer.best.present == false} when peer has a route that was export-denied or loop-dropped!).
    */
-  private static void emitAbsentBgpPeerClosure(
+  private static void emitAbsentBgpPeerClosure2Stage(
       Map<String, Builder> builders, String dev, Prefix p, SimulationResult sim) {
-    DeviceState recvState = sim.getNetworkState().getDeviceState(dev);
-    Map<String, PreImportBgpAd> receivedAds =
-        recvState == null ? Collections.emptyMap() : recvState.getPreImportBgpAds(p);
     Builder devB = getOrCreate(builders, dev);
-    for (Map.Entry<String, ChannelKind> pe : sim.getActiveBgpPeers(dev).entrySet()) {
-      String peer = pe.getKey();
-      ChannelKind ck = pe.getValue();
-      if (receivedAds.containsKey(peer)) {
+    Map<String, ConvergedRoute> ribForP = sim.getMainRib().getOrDefault(p, Collections.emptyMap());
+    Map<String, BgpRouteAttrs> bgpForP = sim.getBgpBest().getOrDefault(p, Collections.emptyMap());
+    for (String peer : sim.getActiveBgpPeers(dev).keySet()) {
+      ConvergedRoute peerRib = ribForP.get(peer);
+      BgpRouteAttrs peerBgp = bgpForP.get(peer);
+      if ((peerRib != null && !peerRib.discard) || peerBgp != null) {
         continue;
       }
-      // Skip if `peer` is a downstream router that receives an accepted BGP route for `p` from
-      // another peer besides `dev` AND did not explicitly deny export to `dev` (its silence toward
-      // `dev` is due to AS-path loop / split-horizon on a downstream consumer, not absence!).
-      DeviceState peerState = sim.getNetworkState().getDeviceState(peer);
-      if (peerState != null) {
-        boolean peerHasOtherAcceptedInput = false;
-        for (PreImportBgpAd pad : peerState.getPreImportBgpAds(p).values()) {
-          if (!dev.equals(pad.sender) && pad.acceptedByImport) {
-            peerHasOtherAcceptedInput = true;
-            break;
-          }
-        }
-        boolean peerExplicitlyDeniedExport = false;
-        for (EmittedBgpAd em : peerState.getEmittedBgpAds(p)) {
-          if (dev.equals(em.receiver) && !em.permitted) {
-            peerExplicitlyDeniedExport = true;
-            break;
-          }
-        }
-        BgpRouteAttrs peerBest = sim.getBgpBest().getOrDefault(p, Collections.emptyMap()).get(peer);
-        boolean peerOriginates = peerBest != null && peerBest.isOriginatedLocally();
-        if ((peerHasOtherAcceptedInput || peerOriginates) && !peerExplicitlyDeniedExport) {
-          continue;
-        }
-      }
-      ObservationRef absAdv = ObservationRef.advertisement(peer, ck, dev, p, Field.PRESENT);
-      AffineConstraint absConstraint = new AffineConstraint(absAdv, Op.EQ, Value.ofBool(false));
+      ObservationRef absBest = ObservationRef.bestRoute(peer, p, Field.PRESENT);
+      AffineConstraint absConstraint = new AffineConstraint(absBest, Op.EQ, Value.ofBool(false));
       devB.assumptions.add(absConstraint);
       Builder peerB = getOrCreate(builders, peer);
       peerB.guarantees.add(absConstraint);
@@ -1272,45 +2178,80 @@ public final class CertifiedContract {
     }
   }
 
-  /** Emits outbound {@code dev.adv[ck->peer, p].PRESENT == false} guarantees for an isolated router. */
-  private static void emitOutboundAbsenceGuarantees(
-      Builder devB, String dev, Prefix p, SimulationResult sim) {
-    DeviceState ds = sim.getNetworkState().getDeviceState(dev);
-    for (Map.Entry<String, ChannelKind> pe : sim.getActiveBgpPeers(dev).entrySet()) {
-      String peer = pe.getKey();
-      ChannelKind ck = pe.getValue();
-      boolean emittedPermitted = false;
-      if (ds != null) {
-        for (EmittedBgpAd em : ds.getEmittedBgpAds(p)) {
-          if (peer.equals(em.receiver) && em.permitted) {
-            emittedPermitted = true;
-            break;
+  /**
+   * Unified 2-stage IGP transfer guarantee and consumer assumptions on {@code peer.best[p].metric}.
+   */
+  private static void emitIgpBestTransferAndAssumptions2Stage(
+      Builder devB,
+      String dev,
+      Prefix p,
+      ChannelKind winningProto,
+      ConvergedRoute cr,
+      List<IgpCandidate> candidates,
+      Map<String, ConvergedRoute> ribForPrefix) {
+    List<IgpCandidate> sameProto = new ArrayList<>();
+    for (IgpCandidate c : candidates) {
+      if (c.channelKind == winningProto) {
+        sameProto.add(c);
+      }
+    }
+    Map<String, IgpCandidate> byPeerIface = new TreeMap<>();
+    for (IgpCandidate c : sameProto) {
+      byPeerIface.put(c.neighborDevice + "@" + c.egressInterface, c);
+    }
+    List<IgpCandidate> chosen = new ArrayList<>();
+    for (IgpCandidate c : byPeerIface.values()) {
+      if (cr.selectedControlPeers.contains(c.neighborDevice)) {
+        chosen.add(c);
+      }
+    }
+    if (!chosen.isEmpty()) {
+      IgpCandidate win = chosen.get(0);
+      ObservationRef devMetric = ObservationRef.bestRoute(dev, p, Field.METRIC);
+      ObservationRef winMetric = ObservationRef.bestRoute(win.neighborDevice, p, Field.METRIC);
+      devB.guarantees.add(
+          new AffineConstraint(devMetric, Op.EQ, Value.relativeRef(winMetric, win.linkCost)));
+      for (IgpCandidate c : chosen) {
+        devB.assumptions.add(
+            new AffineConstraint(
+                ObservationRef.bestRoute(c.neighborDevice, p, Field.PRESENT),
+                Op.EQ,
+                Value.ofBool(true)));
+      }
+      for (int i = 0; i < chosen.size(); i++) {
+        for (int j = i + 1; j < chosen.size(); j++) {
+          IgpCandidate a = chosen.get(i);
+          IgpCandidate b = chosen.get(j);
+          if (a.neighborDevice.equals(b.neighborDevice)) {
+            continue;
           }
+          ObservationRef aMetric = ObservationRef.bestRoute(a.neighborDevice, p, Field.METRIC);
+          ObservationRef bMetric = ObservationRef.bestRoute(b.neighborDevice, p, Field.METRIC);
+          devB.assumptions.add(
+              new AffineConstraint(
+                  bMetric, Op.EQ, Value.relativeRef(aMetric, a.linkCost - b.linkCost)));
         }
       }
-      if (!emittedPermitted) {
-        ObservationRef outAbs = ObservationRef.advertisement(dev, ck, peer, p, Field.PRESENT);
-        AffineConstraint c = new AffineConstraint(outAbs, Op.EQ, Value.ofBool(false));
-        devB.guarantees.add(c);
-        devB.unconditionalGuarantees.add(c);
+      for (IgpCandidate comp : byPeerIface.values()) {
+        if (cr.selectedControlPeers.contains(comp.neighborDevice)) {
+          continue;
+        }
+        ConvergedRoute compRib = ribForPrefix.get(comp.neighborDevice);
+        if (compRib != null && compRib.selectedControlPeers.contains(dev)) {
+          continue;
+        }
+        ObservationRef compMetric = ObservationRef.bestRoute(comp.neighborDevice, p, Field.METRIC);
+        devB.assumptions.add(
+            new AffineConstraint(
+                compMetric,
+                Op.GE,
+                Value.relativeRef(winMetric, win.linkCost - comp.linkCost + 1L)));
       }
+    } else if (cr.igpDistance != null) {
+      ObservationRef devMetric = ObservationRef.bestRoute(dev, p, Field.METRIC);
+      devB.guarantees.add(
+          cr.igpDistance.toTransferGuarantee(devMetric, ConstantSource.PROTOCOL_SEMANTICS));
     }
-  }
-
-  @Nullable
-  private static TransferRouteDiff findWidenedParamDiff(
-      Collection<TransferRouteDiff> diffs,
-      String owner,
-      Prefix p,
-      TransferRouteDiff.OperationKind op) {
-    for (TransferRouteDiff d : diffs) {
-      if (owner.equals(d.getTarget().getOwner())
-          && d.getOperation() == op
-          && p.equals(d.getGuardPrefix())) {
-        return d;
-      }
-    }
-    return null;
   }
 
   private static void emitGenericIntentGuarantees(
@@ -1320,8 +2261,13 @@ public final class CertifiedContract {
     for (org.batfish.starloom.model.SymbolicConstraint gc : intent.getGoalConstraints()) {
       for (Prefix p : gc.getLhs().getTarget().getMembers()) {
         Set<String> accepted = sim.getAcceptedByPrefix().getOrDefault(p, Collections.emptySet());
-        BgpRouteAttrs bgp = sim.getBgpBest().getOrDefault(p, Collections.emptyMap()).get(dev);
         ConvergedRoute cr = sim.getMainRib().getOrDefault(p, Collections.emptyMap()).get(dev);
+        // R3-09: NEVER read losing BGP attributes onto a non-BGP BEST_ROUTE!
+        BgpRouteAttrs bgp =
+            (cr != null
+                    && (cr.protocol == RoutingProtocol.BGP || cr.protocol == RoutingProtocol.IBGP))
+                ? cr.bgpAttrs
+                : null;
         switch (gc.getLhs().getField()) {
           case PRESENT:
             boolean isFwd =
@@ -1725,106 +2671,6 @@ public final class CertifiedContract {
             b.unconditionalGuarantees.add(le);
           }
         }
-      }
-    }
-  }
-
-  private static void emitFallbackBgpAssumptions(
-      Builder devB,
-      String dev,
-      Prefix p,
-      Set<String> selectedPeers,
-      Map<String, BgpImportedCandidate> cands) {
-    List<String> chosen = new ArrayList<>();
-    for (String peer : selectedPeers) {
-      if (cands.containsKey(peer)) {
-        chosen.add(peer);
-      }
-    }
-    Collections.sort(chosen);
-    for (String peer : chosen) {
-      BgpImportedCandidate c = cands.get(peer);
-      devB.assumptions.add(
-          new AffineConstraint(
-              ObservationRef.advertisement(peer, c.channelKind, dev, p, Field.PRESENT),
-              Op.EQ,
-              Value.ofBool(true)));
-    }
-  }
-
-  /**
-   * Protocol-separated, interface-aware IGP consumer assumptions (never mixes OSPF vs IS-IS!).
-   * Downstream neighbors forwarding through {@code dev} are excluded from competitor assumptions
-   * because strictly positive link costs guarantee {@code D_downstream + c > D_dev} unconditionally.
-   */
-  private static void emitIgpConsumerAssumptions(
-      Builder devB,
-      String dev,
-      Prefix p,
-      ChannelKind winningProto,
-      Set<String> selectedPeers,
-      List<IgpCandidate> candidates,
-      Map<String, ConvergedRoute> ribForPrefix) {
-    // Filter strictly to candidates of the WINNING IGP protocol (OSPF vs IS-IS is decided by AD!).
-    List<IgpCandidate> sameProto = new ArrayList<>();
-    for (IgpCandidate c : candidates) {
-      if (c.channelKind == winningProto) {
-        sameProto.add(c);
-      }
-    }
-    Map<String, IgpCandidate> byPeerIface = new TreeMap<>();
-    for (IgpCandidate c : sameProto) {
-      byPeerIface.put(c.neighborDevice + "@" + c.egressInterface, c);
-    }
-    List<IgpCandidate> chosen = new ArrayList<>();
-    for (IgpCandidate c : byPeerIface.values()) {
-      if (selectedPeers.contains(c.neighborDevice)) {
-        chosen.add(c);
-      }
-    }
-    for (IgpCandidate c : chosen) {
-      devB.assumptions.add(
-          new AffineConstraint(
-              ObservationRef.advertisement(c.neighborDevice, c.channelKind, dev, p, Field.PRESENT),
-              Op.EQ,
-              Value.ofBool(true)));
-    }
-    for (int i = 0; i < chosen.size(); i++) {
-      for (int j = i + 1; j < chosen.size(); j++) {
-        IgpCandidate a = chosen.get(i);
-        IgpCandidate b = chosen.get(j);
-        if (a.neighborDevice.equals(b.neighborDevice)) {
-          continue;
-        }
-        ObservationRef aMetric =
-            ObservationRef.advertisement(a.neighborDevice, a.channelKind, dev, p, Field.METRIC);
-        ObservationRef bMetric =
-            ObservationRef.advertisement(b.neighborDevice, b.channelKind, dev, p, Field.METRIC);
-        devB.assumptions.add(
-            new AffineConstraint(bMetric, Op.EQ, Value.relativeRef(aMetric, a.linkCost - b.linkCost)));
-      }
-    }
-    if (!chosen.isEmpty()) {
-      IgpCandidate win = chosen.get(0);
-      ObservationRef winMetric =
-          ObservationRef.advertisement(win.neighborDevice, win.channelKind, dev, p, Field.METRIC);
-      for (IgpCandidate comp : byPeerIface.values()) {
-        if (selectedPeers.contains(comp.neighborDevice)) {
-          continue;
-        }
-        // Skip neighbors that themselves forward through `dev` (positive link costs rule out cycles!).
-        ConvergedRoute compRib = ribForPrefix.get(comp.neighborDevice);
-        if (compRib != null && compRib.selectedControlPeers.contains(dev)) {
-          continue;
-        }
-        ObservationRef compMetric =
-            ObservationRef.advertisement(
-                comp.neighborDevice, comp.channelKind, dev, p, Field.METRIC);
-        devB.assumptions.add(
-            new AffineConstraint(
-                compMetric,
-                Op.GE,
-                Value.relativeRef(winMetric, win.linkCost - comp.linkCost + 1L)));
       }
     }
   }

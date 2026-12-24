@@ -246,6 +246,9 @@ public final class SymbolicRouteSimulator {
     @Nonnull private final Map<String, Set<StandardCommunity>> _matchedCommsByEdge;
     @Nonnull private final Map<String, Set<StandardCommunity>> _excludedCommsByEdge;
     @Nonnull private final Map<String, Map<String, ChannelKind>> _activeBgpPeersByDev;
+    @Nonnull private final Map<String, Set<String>> _bgpPeersByPolicyKey;
+    private final int _simulatedBgpPrefixCount;
+    @Nullable final BaselineWaveState _waveState;
 
     SimulationResult(
         boolean allIntentsSatisfied,
@@ -264,7 +267,10 @@ public final class SymbolicRouteSimulator {
         Map<Prefix, Set<String>> acceptedByPrefix,
         Map<String, Set<StandardCommunity>> matchedCommsByEdge,
         Map<String, Set<StandardCommunity>> excludedCommsByEdge,
-        Map<String, Map<String, ChannelKind>> activeBgpPeersByDev) {
+        Map<String, Map<String, ChannelKind>> activeBgpPeersByDev,
+        Map<String, Set<String>> bgpPeersByPolicyKey,
+        int simulatedBgpPrefixCount,
+        @Nullable BaselineWaveState waveState) {
       _allIntentsSatisfied = allIntentsSatisfied;
       _fibAcyclic = fibAcyclic;
       _convergedRibDiffCount = convergedRibDiffCount;
@@ -282,6 +288,26 @@ public final class SymbolicRouteSimulator {
       _matchedCommsByEdge = freezeMapOfSets(matchedCommsByEdge);
       _excludedCommsByEdge = freezeMapOfSets(excludedCommsByEdge);
       _activeBgpPeersByDev = freezeNested2(activeBgpPeersByDev);
+      _bgpPeersByPolicyKey = freezeMapOfSets(bgpPeersByPolicyKey);
+      _simulatedBgpPrefixCount = simulatedBgpPrefixCount;
+      _waveState = waveState;
+    }
+
+    /** Number of BGP prefixes actively propagated in this forward affine wavefront. */
+    public int getSimulatedBgpPrefixCount() {
+      return _simulatedBgpPrefixCount;
+    }
+
+    /**
+     * Returns direct BGP peers attached to {@code policyName} on {@code dev} in {@code direction}
+     * ({@code "in"} or {@code "out"}), used strictly internally to map protocol diffs to their
+     * 2-stage behavioral slices.
+     */
+    @Nonnull
+    public Set<String> getBgpPeersForPolicy(
+        @Nonnull String dev, @Nonnull String direction, @Nonnull String policyName) {
+      String key = dev + "|" + direction.toUpperCase(java.util.Locale.ROOT) + "|" + policyName;
+      return _bgpPeersByPolicyKey.getOrDefault(key, Collections.emptySet());
     }
 
     public boolean isAllIntentsSatisfied() {
@@ -487,8 +513,79 @@ public final class SymbolicRouteSimulator {
     }
   }
 
+  /**
+   * Immutable baseline wavefront snapshot enabling O(|dirtyPrefixes|) exact incremental BGP
+   * forward-wave evaluation whenever candidate diffs touch only prefix-guarded BGP policies.
+   */
+  static final class BaselineWaveState {
+    final Set<Prefix> allPrefixes;
+    final Set<Prefix> bgpPrefixes;
+    final CapabilityReport baseCapReport;
+    final Map<String, Set<Prefix>> connectedByDev;
+    final Map<String, Map<String, Edge>> l3EdgeByLocalIface;
+    final Map<String, Map<String, Edge>> l3EdgeByPair;
+    final List<IgpLink> activeOspfLinks;
+    final List<IgpLink> activeIsisLinks;
+    final Map<Prefix, Map<String, ConvergedRoute>> underlayRib;
+    final Map<Prefix, Map<String, List<IgpCandidate>>> igpCandidatesByPrefix;
+    final List<BgpSessionEdge> activeBgpEdges;
+    final Map<String, BgpSelectionConfig> bgpSelCfgByDev;
+    final Map<Prefix, Map<String, BgpSelectionResult>> bgpSelectionByPrefix;
+    final Map<String, Map<String, Map<Prefix, Long>>> localLsdbByDev;
+    final Map<Prefix, Map<String, Set<StandardCommunity>>> matchedCommsByPrefix;
+    final Map<Prefix, Map<String, Set<StandardCommunity>>> excludedCommsByPrefix;
+    final Set<Prefix> unenumerablePrefixes;
+    final Map<Prefix, ConvergenceStatus> convergenceByPrefix;
+    final int maxBgpRoundsUsed;
+
+    BaselineWaveState(
+        Set<Prefix> allPrefixes,
+        Set<Prefix> bgpPrefixes,
+        CapabilityReport baseCapReport,
+        Map<String, Set<Prefix>> connectedByDev,
+        Map<String, Map<String, Edge>> l3EdgeByLocalIface,
+        Map<String, Map<String, Edge>> l3EdgeByPair,
+        List<IgpLink> activeOspfLinks,
+        List<IgpLink> activeIsisLinks,
+        Map<Prefix, Map<String, ConvergedRoute>> underlayRib,
+        Map<Prefix, Map<String, List<IgpCandidate>>> igpCandidatesByPrefix,
+        List<BgpSessionEdge> activeBgpEdges,
+        Map<String, BgpSelectionConfig> bgpSelCfgByDev,
+        Map<Prefix, Map<String, BgpSelectionResult>> bgpSelectionByPrefix,
+        Map<String, Map<String, Map<Prefix, Long>>> localLsdbByDev,
+        Map<Prefix, Map<String, Set<StandardCommunity>>> matchedCommsByPrefix,
+        Map<Prefix, Map<String, Set<StandardCommunity>>> excludedCommsByPrefix,
+        Set<Prefix> unenumerablePrefixes,
+        Map<Prefix, ConvergenceStatus> convergenceByPrefix,
+        int maxBgpRoundsUsed) {
+      this.allPrefixes = allPrefixes;
+      this.bgpPrefixes = bgpPrefixes;
+      this.baseCapReport = baseCapReport;
+      this.connectedByDev = connectedByDev;
+      this.l3EdgeByLocalIface = l3EdgeByLocalIface;
+      this.l3EdgeByPair = l3EdgeByPair;
+      this.activeOspfLinks = activeOspfLinks;
+      this.activeIsisLinks = activeIsisLinks;
+      this.underlayRib = underlayRib;
+      this.igpCandidatesByPrefix = igpCandidatesByPrefix;
+      this.activeBgpEdges = activeBgpEdges;
+      this.bgpSelCfgByDev = bgpSelCfgByDev;
+      this.bgpSelectionByPrefix = bgpSelectionByPrefix;
+      this.localLsdbByDev = localLsdbByDev;
+      this.matchedCommsByPrefix = matchedCommsByPrefix;
+      this.excludedCommsByPrefix = excludedCommsByPrefix;
+      this.unenumerablePrefixes = unenumerablePrefixes;
+      this.convergenceByPrefix = convergenceByPrefix;
+      this.maxBgpRoundsUsed = maxBgpRoundsUsed;
+    }
+  }
+
   /** Indexed view of normalized {@link TransferRouteDiff}s for fast lookup during simulation. */
   private static final class DiffIndex {
+    final boolean compatible;
+    final List<String> conflictErrors;
+    final boolean allDiffsHaveGuardPrefix;
+    final Set<Prefix> guardPrefixes = new TreeSet<>();
     final Map<String, List<TransferRouteDiff>> byObjectAndPrefix = new HashMap<>();
     final Map<String, Long> igpCostOverride = new HashMap<>();
     final Set<String> igpPassiveCleared = new HashSet<>();
@@ -501,14 +598,21 @@ public final class SymbolicRouteSimulator {
 
     DiffIndex(Collection<TransferRouteDiff> rawDiffs) {
       TransferRouteDiff.MergeResult merged = TransferRouteDiff.mergeAndNormalize(rawDiffs);
+      this.compatible = merged.isCompatible();
+      this.conflictErrors = merged.getConflicts();
+      // R3-08 Fail-Closed: NEVER fall back to raw conflicting diffs!
       Collection<TransferRouteDiff> diffs =
-          merged.isCompatible() ? merged.getNormalizedDiffs() : rawDiffs;
+          merged.isCompatible() ? merged.getNormalizedDiffs() : Collections.emptyList();
+      boolean allGuarded = true;
       for (TransferRouteDiff d : diffs) {
         String objId = d.getTarget().objectId();
         if (d.getGuardPrefix() != null) {
+          guardPrefixes.add(d.getGuardPrefix());
           byObjectAndPrefix
               .computeIfAbsent(objId + "|" + d.getGuardPrefix(), k -> new ArrayList<>())
               .add(d);
+        } else {
+          allGuarded = false;
         }
         switch (d.getOperation()) {
           case SET_IGP_COST:
@@ -548,6 +652,17 @@ public final class SymbolicRouteSimulator {
             break;
         }
       }
+      this.allDiffsHaveGuardPrefix = allGuarded;
+    }
+
+    boolean isPurePerPrefixBgpOnly() {
+      return compatible
+          && allDiffsHaveGuardPrefix
+          && igpCostOverride.isEmpty()
+          && igpPassiveCleared.isEmpty()
+          && bgpSessionEndpointsByChannel.isEmpty()
+          && addedStatics.isEmpty()
+          && removedStaticIds.isEmpty();
     }
 
     List<TransferRouteDiff> policyOverridesFor(
@@ -579,6 +694,21 @@ public final class SymbolicRouteSimulator {
       @Nonnull PolicySliceInspector baseInspector,
       @Nonnull Collection<TransferRouteDiff> diffs,
       @Nonnull Collection<NetworkIntent> allIntents) {
+    return simulate(baseSnapshot, baseInspector, diffs, allIntents, null);
+  }
+
+  /**
+   * Simulates {@code diffs} over {@code baseSnapshot}, reusing untouched underlay and per-prefix
+   * BGP forward wavefronts from {@code baselineCache} when {@code diffs} touch only prefix-guarded
+   * BGP policies (100% exact, zero approximation!).
+   */
+  @Nonnull
+  public static SimulationResult simulate(
+      @Nonnull SimulationSnapshot baseSnapshot,
+      @Nonnull PolicySliceInspector baseInspector,
+      @Nonnull Collection<TransferRouteDiff> diffs,
+      @Nonnull Collection<NetworkIntent> allIntents,
+      @Nullable SimulationResult baselineCache) {
     requireNonNull(baseSnapshot, "baseSnapshot");
     requireNonNull(baseInspector, "baseInspector");
     requireNonNull(diffs, "diffs");
@@ -594,224 +724,293 @@ public final class SymbolicRouteSimulator {
         intentPrefixes.addAll(intent.getTarget().getMembers());
       }
     }
-    Set<Prefix> allPrefixes = new TreeSet<>(intentPrefixes);
+    Set<Prefix> diffPrefixes = new TreeSet<>();
     for (TransferRouteDiff d : diffs) {
       if (d.getGuardPrefix() != null) {
-        allPrefixes.add(d.getGuardPrefix());
-      }
-    }
-    Map<String, Set<Prefix>> connectedByDev = new TreeMap<>();
-    for (Map.Entry<String, Configuration> ce : configs.entrySet()) {
-      String dev = ce.getKey();
-      Configuration cfg = ce.getValue();
-      Set<Prefix> conn = new TreeSet<>();
-      for (Interface iface : cfg.getAllInterfaces(VRF).values()) {
-        if (!iface.getActive()) {
-          continue;
-        }
-        for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
-          conn.add(addr.getPrefix());
-          allPrefixes.add(addr.getPrefix());
-        }
-      }
-      connectedByDev.put(dev, conn);
-      Vrf v = cfg.getVrfs().get(VRF);
-      if (v != null) {
-        for (StaticRoute sr : v.getStaticRoutes()) {
-          allPrefixes.add(sr.getNetwork());
-        }
+        diffPrefixes.add(d.getGuardPrefix());
       }
     }
 
-    // 1b. Run Fail-Closed v1 capability check on dependency closure.
-    CapabilityReport capReport =
-        CapabilityProfile.checkCapabilities(baseSnapshot, allIntents, allPrefixes);
+    BaselineWaveState baseWave = baselineCache == null ? null : baselineCache._waveState;
+    boolean useIncremental =
+        baseWave != null
+            && idx.isPurePerPrefixBgpOnly()
+            && baseWave.allPrefixes.containsAll(intentPrefixes)
+            && baseWave.allPrefixes.containsAll(diffPrefixes)
+            && baseWave.bgpPrefixes.containsAll(intentPrefixes)
+            && baseWave.bgpPrefixes.containsAll(diffPrefixes);
 
-    // 2. Build L3 neighbor lookups by (from, localIface) AND (from, to).
-    Map<String, Map<String, Edge>> l3EdgeByLocalIface = new HashMap<>();
-    Map<String, Map<String, Edge>> l3EdgeByPair = new HashMap<>();
-    for (Edge e : baseSnapshot.getLayer3Topology().getEdges()) {
-      l3EdgeByLocalIface.computeIfAbsent(e.getNode1(), k -> new HashMap<>()).put(e.getInt1(), e);
-      l3EdgeByPair.computeIfAbsent(e.getNode1(), k -> new HashMap<>()).put(e.getNode2(), e);
-    }
+    Set<Prefix> allPrefixes;
+    Map<String, Set<Prefix>> connectedByDev;
+    CapabilityReport baseCapReport;
+    Map<String, Map<String, Edge>> l3EdgeByLocalIface;
+    Map<String, Map<String, Edge>> l3EdgeByPair;
+    Map<Prefix, Map<String, ConvergedRoute>> underlayRib;
+    Map<Prefix, Map<String, List<IgpCandidate>>> igpCandidatesByPrefix;
+    List<IgpLink> activeOspfLinks;
+    List<IgpLink> activeIsisLinks;
+    List<BgpSessionEdge> activeBgpEdges;
+    Map<String, BgpSelectionConfig> bgpSelCfgByDev;
+    Set<Prefix> bgpPrefixes;
 
-    // 3. Layer 1 + Layer 2: Connected + OSPF/IS-IS SPF + Static (respecting real AD, metric,
-    //    Null0 discard, and recursive local NH resolution!).
-    Map<Prefix, Map<String, ConvergedRoute>> underlayRib = new TreeMap<>();
-    Map<Prefix, Map<String, List<IgpCandidate>>> igpCandidatesByPrefix = new TreeMap<>();
-
-    List<IgpLink> activeOspfLinks = buildActiveIgpLinks(configs, baseSnapshot, idx, ChannelKind.OSPF);
-    List<IgpLink> activeIsisLinks = buildActiveIgpLinks(configs, baseSnapshot, idx, ChannelKind.ISIS);
-
-    // 3a. First pass: Connected (AD=0) + OSPF (AD=110) + IS-IS (AD=115) so recursive statics have
-    //     a converged underlay FIB to resolve against!
-    Map<String, Map<Prefix, ResolvedFibEntry>> underlayFibByDev = new TreeMap<>();
-    for (Prefix p : allPrefixes) {
-      Map<String, ConvergedRoute> perDev = new TreeMap<>();
-      for (String dev : configs.keySet()) {
-        if (connectedByDev.getOrDefault(dev, Collections.emptySet()).contains(p)) {
-          perDev.put(
-              dev,
-              new ConvergedRoute(
-                  dev,
-                  p,
-                  RoutingProtocol.CONNECTED,
-                  AD_CONNECTED,
-                  null,
-                  AffineProvenance.constant(0L),
-                  Collections.emptySet(),
-                  true,
-                  false,
-                  Collections.emptySet()));
-        }
-      }
-      Map<String, List<IgpCandidate>> igpCandsForP = new TreeMap<>();
-      runIgpSpf(p, configs, activeOspfLinks, ChannelKind.OSPF, AD_OSPF, perDev, igpCandsForP);
-      runIgpSpf(p, configs, activeIsisLinks, ChannelKind.ISIS, AD_ISIS, perDev, igpCandsForP);
-      if (!igpCandsForP.isEmpty()) {
-        igpCandidatesByPrefix.put(p, igpCandsForP);
-      }
-      underlayRib.put(p, perDev);
-      for (Map.Entry<String, ConvergedRoute> de : perDev.entrySet()) {
-        ConvergedRoute cr = de.getValue();
-        FibStatus st =
-            cr.locallyAccepted
-                ? FibStatus.LOCAL_ACCEPT
-                : (cr.adjacencies.isEmpty() ? FibStatus.UNRESOLVED : FibStatus.FORWARDING);
-        underlayFibByDev
-            .computeIfAbsent(de.getKey(), k -> new TreeMap<>())
-            .put(p, new ResolvedFibEntry(p, st, cr.adjacencies));
-      }
-    }
-
-    // 3b. Second pass: Fixpoint Static resolution — honors resolvability-before-AD-drop,
-    //     recursive static-on-static resolution regardless of prefix order, on-link neighbor IP
-    //     verification, and Null0 discard shadowing!
-    Map<Prefix, Map<String, ConvergedRoute>> baseConnectedIgpRib = new TreeMap<>();
-    for (Map.Entry<Prefix, Map<String, ConvergedRoute>> pe : underlayRib.entrySet()) {
-      baseConnectedIgpRib.put(pe.getKey(), new TreeMap<>(pe.getValue()));
-    }
-    Map<Prefix, Map<String, List<StaticCandidate>>> allStaticsByPrefix = new TreeMap<>();
-    for (Prefix p : allPrefixes) {
-      allStaticsByPrefix.put(p, collectEffectiveStatics(configs, idx, p));
-    }
-    int maxStaticRounds = Math.max(4, allPrefixes.size() + 2);
-    for (int sRound = 0; sRound < maxStaticRounds; sRound++) {
-      boolean changed = false;
-      for (Prefix p : allPrefixes) {
-        Map<String, ConvergedRoute> perDev = underlayRib.get(p);
-        Map<String, List<StaticCandidate>> staticsByDev = allStaticsByPrefix.get(p);
-        for (Map.Entry<String, List<StaticCandidate>> se : staticsByDev.entrySet()) {
-          String dev = se.getKey();
-          Configuration devCfg = configs.get(dev);
-          if (devCfg == null) {
+    if (useIncremental) {
+      allPrefixes = baseWave.allPrefixes;
+      connectedByDev = baseWave.connectedByDev;
+      baseCapReport = baseWave.baseCapReport;
+      l3EdgeByLocalIface = baseWave.l3EdgeByLocalIface;
+      l3EdgeByPair = baseWave.l3EdgeByPair;
+      underlayRib = baseWave.underlayRib;
+      igpCandidatesByPrefix = baseWave.igpCandidatesByPrefix;
+      activeOspfLinks = baseWave.activeOspfLinks;
+      activeIsisLinks = baseWave.activeIsisLinks;
+      activeBgpEdges = baseWave.activeBgpEdges;
+      bgpSelCfgByDev = baseWave.bgpSelCfgByDev;
+      bgpPrefixes = baseWave.bgpPrefixes;
+    } else {
+      allPrefixes = new TreeSet<>(intentPrefixes);
+      allPrefixes.addAll(diffPrefixes);
+      connectedByDev = new TreeMap<>();
+      for (Map.Entry<String, Configuration> ce : configs.entrySet()) {
+        String dev = ce.getKey();
+        Configuration cfg = ce.getValue();
+        Set<Prefix> conn = new TreeSet<>();
+        for (Interface iface : cfg.getAllInterfaces(VRF).values()) {
+          if (!iface.getActive()) {
             continue;
           }
-          // Group static candidates by ascending (AD, metric) and pick the LOWEST (AD, metric)
-          // group that ACTUALLY resolves (unresolvable AD=1 static falls back to AD=200 / OSPF!).
-          Map<String, List<StaticCandidate>> byAdMetric = new TreeMap<>();
-          for (StaticCandidate sc : se.getValue()) {
-            String k = String.format("%010d|%020d", sc.adminDistance, sc.metric);
-            byAdMetric.computeIfAbsent(k, x -> new ArrayList<>()).add(sc);
+          for (ConcreteInterfaceAddress addr : iface.getAllConcreteAddresses()) {
+            conn.add(addr.getPrefix());
+            allPrefixes.add(addr.getPrefix());
           }
-          ConvergedRoute baseNonStatic =
-              baseConnectedIgpRib.getOrDefault(p, Collections.emptyMap()).get(dev);
-          ConvergedRoute chosen = baseNonStatic;
-          for (List<StaticCandidate> group : byAdMetric.values()) {
-            int staticAd = group.get(0).adminDistance;
-            if (baseNonStatic != null && baseNonStatic.adminDistance < staticAd) {
-              break; // Lower-AD Connected/OSPF/IS-IS beats this and all higher-AD statics!
+        }
+        connectedByDev.put(dev, conn);
+        Vrf v = cfg.getVrfs().get(VRF);
+        if (v != null) {
+          for (StaticRoute sr : v.getStaticRoutes()) {
+            allPrefixes.add(sr.getNetwork());
+          }
+        }
+      }
+
+      baseCapReport = CapabilityProfile.checkCapabilities(baseSnapshot, allIntents, allPrefixes);
+
+      // 2. Build L3 neighbor lookups by (from, localIface) AND (from, to).
+      l3EdgeByLocalIface = new HashMap<>();
+      l3EdgeByPair = new HashMap<>();
+      for (Edge e : baseSnapshot.getLayer3Topology().getEdges()) {
+        l3EdgeByLocalIface.computeIfAbsent(e.getNode1(), k -> new HashMap<>()).put(e.getInt1(), e);
+        l3EdgeByPair.computeIfAbsent(e.getNode1(), k -> new HashMap<>()).put(e.getNode2(), e);
+      }
+
+      // 3. Layer 1 + Layer 2: Connected + OSPF/IS-IS SPF + Static (respecting real AD, metric,
+      //    Null0 discard, and recursive local NH resolution!).
+      underlayRib = new TreeMap<>();
+      igpCandidatesByPrefix = new TreeMap<>();
+      activeOspfLinks = buildActiveIgpLinks(configs, baseSnapshot, idx, ChannelKind.OSPF);
+      activeIsisLinks = buildActiveIgpLinks(configs, baseSnapshot, idx, ChannelKind.ISIS);
+
+      Map<String, Map<Prefix, ResolvedFibEntry>> underlayFibByDev = new TreeMap<>();
+      for (Prefix p : allPrefixes) {
+        Map<String, ConvergedRoute> perDev = new TreeMap<>();
+        for (String dev : configs.keySet()) {
+          if (connectedByDev.getOrDefault(dev, Collections.emptySet()).contains(p)) {
+            perDev.put(
+                dev,
+                new ConvergedRoute(
+                    dev,
+                    p,
+                    RoutingProtocol.CONNECTED,
+                    AD_CONNECTED,
+                    null,
+                    AffineProvenance.constant(0L),
+                    Collections.emptySet(),
+                    true,
+                    false,
+                    Collections.emptySet()));
+          }
+        }
+        Map<String, List<IgpCandidate>> igpCandsForP = new TreeMap<>();
+        runIgpSpf(p, configs, activeOspfLinks, ChannelKind.OSPF, AD_OSPF, perDev, igpCandsForP);
+        runIgpSpf(p, configs, activeIsisLinks, ChannelKind.ISIS, AD_ISIS, perDev, igpCandsForP);
+        if (!igpCandsForP.isEmpty()) {
+          igpCandidatesByPrefix.put(p, igpCandsForP);
+        }
+        underlayRib.put(p, perDev);
+        for (Map.Entry<String, ConvergedRoute> de : perDev.entrySet()) {
+          ConvergedRoute cr = de.getValue();
+          FibStatus st =
+              cr.locallyAccepted
+                  ? FibStatus.LOCAL_ACCEPT
+                  : (cr.adjacencies.isEmpty() ? FibStatus.UNRESOLVED : FibStatus.FORWARDING);
+          underlayFibByDev
+              .computeIfAbsent(de.getKey(), k -> new TreeMap<>())
+              .put(p, new ResolvedFibEntry(p, st, cr.adjacencies));
+        }
+      }
+
+      Map<Prefix, Map<String, ConvergedRoute>> baseConnectedIgpRib = new TreeMap<>();
+      for (Map.Entry<Prefix, Map<String, ConvergedRoute>> pe : underlayRib.entrySet()) {
+        baseConnectedIgpRib.put(pe.getKey(), new TreeMap<>(pe.getValue()));
+      }
+      Map<Prefix, Map<String, List<StaticCandidate>>> allStaticsByPrefix = new TreeMap<>();
+      for (Prefix p : allPrefixes) {
+        allStaticsByPrefix.put(p, collectEffectiveStatics(configs, idx, p));
+      }
+      int maxStaticRounds = Math.max(4, allPrefixes.size() + 2);
+      for (int sRound = 0; sRound < maxStaticRounds; sRound++) {
+        boolean changed = false;
+        for (Prefix p : allPrefixes) {
+          Map<String, ConvergedRoute> perDev = underlayRib.get(p);
+          Map<String, List<StaticCandidate>> staticsByDev = allStaticsByPrefix.get(p);
+          for (Map.Entry<String, List<StaticCandidate>> se : staticsByDev.entrySet()) {
+            String dev = se.getKey();
+            Configuration devCfg = configs.get(dev);
+            if (devCfg == null) {
+              continue;
             }
-            boolean anyDiscard = false;
-            Set<ForwardingAdjacency> resolvedAdjs = new TreeSet<>();
-            for (StaticCandidate sc : group) {
-              if (sc.discard) {
-                anyDiscard = true;
-              } else {
-                resolvedAdjs.addAll(
-                    DeviceSemantics.resolveStaticCandidate(
+            Map<String, List<StaticCandidate>> byAdMetric = new TreeMap<>();
+            for (StaticCandidate sc : se.getValue()) {
+              String k = String.format("%010d|%020d", sc.adminDistance, sc.metric);
+              byAdMetric.computeIfAbsent(k, x -> new ArrayList<>()).add(sc);
+            }
+            ConvergedRoute baseNonStatic =
+                baseConnectedIgpRib.getOrDefault(p, Collections.emptyMap()).get(dev);
+            ConvergedRoute chosen = baseNonStatic;
+            for (List<StaticCandidate> group : byAdMetric.values()) {
+              int staticAd = group.get(0).adminDistance;
+              if (baseNonStatic != null && baseNonStatic.adminDistance < staticAd) {
+                break;
+              }
+              boolean anyDiscard = false;
+              Set<ForwardingAdjacency> resolvedAdjs = new TreeSet<>();
+              for (StaticCandidate sc : group) {
+                if (sc.discard) {
+                  anyDiscard = true;
+                } else {
+                  resolvedAdjs.addAll(
+                      DeviceSemantics.resolveStaticCandidate(
+                          dev,
+                          sc,
+                          devCfg,
+                          l3EdgeByLocalIface.getOrDefault(dev, Collections.emptyMap()),
+                          underlayFibByDev.getOrDefault(dev, Collections.emptyMap()),
+                          configs));
+                }
+              }
+              if (anyDiscard || !resolvedAdjs.isEmpty()) {
+                chosen =
+                    new ConvergedRoute(
                         dev,
-                        sc,
-                        devCfg,
-                        l3EdgeByLocalIface.getOrDefault(dev, Collections.emptyMap()),
-                        underlayFibByDev.getOrDefault(dev, Collections.emptyMap()),
-                        configs));
+                        p,
+                        RoutingProtocol.STATIC,
+                        staticAd,
+                        null,
+                        AffineProvenance.constant(group.get(0).metric),
+                        anyDiscard ? Collections.emptySet() : resolvedAdjs,
+                        false,
+                        anyDiscard,
+                        Collections.emptySet());
+                break;
               }
             }
-            if (anyDiscard || !resolvedAdjs.isEmpty()) {
-              chosen =
-                  new ConvergedRoute(
-                      dev,
-                      p,
-                      RoutingProtocol.STATIC,
-                      staticAd,
-                      null,
-                      AffineProvenance.constant(group.get(0).metric),
-                      anyDiscard ? Collections.emptySet() : resolvedAdjs,
-                      false,
-                      anyDiscard,
-                      Collections.emptySet());
+            ConvergedRoute prev = perDev.get(dev);
+            boolean routeChanged =
+                (prev == null && chosen != null)
+                    || (prev != null && chosen == null)
+                    || (prev != null
+                        && chosen != null
+                        && (prev.protocol != chosen.protocol
+                            || prev.adminDistance != chosen.adminDistance
+                            || prev.discard != chosen.discard
+                            || !prev.adjacencies.equals(chosen.adjacencies)));
+            if (routeChanged) {
+              changed = true;
+              if (chosen == null) {
+                perDev.remove(dev);
+                underlayFibByDev.getOrDefault(dev, Collections.emptyMap()).remove(p);
+              } else {
+                perDev.put(dev, chosen);
+                FibStatus st =
+                    chosen.locallyAccepted
+                        ? FibStatus.LOCAL_ACCEPT
+                        : (chosen.discard
+                            ? FibStatus.DISCARD
+                            : (chosen.adjacencies.isEmpty()
+                                ? FibStatus.UNRESOLVED
+                                : FibStatus.FORWARDING));
+                underlayFibByDev
+                    .computeIfAbsent(dev, k -> new TreeMap<>())
+                    .put(p, new ResolvedFibEntry(p, st, chosen.adjacencies));
+              }
+            }
+          }
+        }
+        if (!changed) {
+          break;
+        }
+      }
+
+      // 4. Layer 3: BGP Fixpoint (eBGP + iBGP) with exact DeviceSemantics, session liveness check,
+      //    structured one-way redistribution, full pre-import/emitted tracing, and oscillation check!
+      List<BgpSessionEdge> allBgpEdges =
+          buildBgpSessionEdges(configs, baseSnapshot, baseInspector, idx);
+      activeBgpEdges = new ArrayList<>();
+      for (BgpSessionEdge e : allBgpEdges) {
+        if (e.params.isIbgp() && e.remotePeerIp != null) {
+          Map<Prefix, ConvergedRoute> senderUnderlay = ribForDevice(e.sender, underlayRib);
+          Map.Entry<Prefix, ConvergedRoute> hit =
+              DeviceSemantics.lpmLookupIp(senderUnderlay, e.remotePeerIp);
+          if (hit == null || hit.getValue().discard) {
+            continue;
+          }
+        }
+        activeBgpEdges.add(e);
+      }
+
+      bgpSelCfgByDev = new HashMap<>();
+      for (Map.Entry<String, Configuration> ce : configs.entrySet()) {
+        bgpSelCfgByDev.put(ce.getKey(), BgpSelectionConfig.fromConfiguration(ce.getValue()));
+      }
+
+      bgpPrefixes = new TreeSet<>(intentPrefixes);
+      bgpPrefixes.addAll(diffPrefixes);
+      for (String dev : configs.keySet()) {
+        for (Bgpv4Route br : baseSnapshot.getBgpRoutes(dev, VRF)) {
+          Prefix bp = br.getNetwork();
+          for (Prefix ip : intentPrefixes) {
+            if (bp.containsPrefix(ip) || ip.containsPrefix(bp)) {
+              bgpPrefixes.add(bp);
+              allPrefixes.add(bp);
+              underlayRib.computeIfAbsent(bp, k -> new TreeMap<>());
               break;
             }
           }
-          ConvergedRoute prev = perDev.get(dev);
-          boolean routeChanged =
-              (prev == null && chosen != null)
-                  || (prev != null && chosen == null)
-                  || (prev != null
-                      && chosen != null
-                      && (prev.protocol != chosen.protocol
-                          || prev.adminDistance != chosen.adminDistance
-                          || prev.discard != chosen.discard
-                          || !prev.adjacencies.equals(chosen.adjacencies)));
-          if (routeChanged) {
-            changed = true;
-            if (chosen == null) {
-              perDev.remove(dev);
-              underlayFibByDev.getOrDefault(dev, Collections.emptyMap()).remove(p);
-            } else {
-              perDev.put(dev, chosen);
-              FibStatus st =
-                  chosen.locallyAccepted
-                      ? FibStatus.LOCAL_ACCEPT
-                      : (chosen.discard
-                          ? FibStatus.DISCARD
-                          : (chosen.adjacencies.isEmpty()
-                              ? FibStatus.UNRESOLVED
-                              : FibStatus.FORWARDING));
-              underlayFibByDev
-                  .computeIfAbsent(dev, k -> new TreeMap<>())
-                  .put(p, new ResolvedFibEntry(p, st, chosen.adjacencies));
-            }
+        }
+      }
+    }
+
+    List<String> combinedCapReasons = new ArrayList<>(baseCapReport.getUnsupportedReasons());
+    if (!idx.compatible) {
+      for (String err : idx.conflictErrors) {
+        combinedCapReasons.add("Conflicting TransferRouteDiffs: " + err);
+      }
+    }
+    CapabilityReport capReport =
+        new CapabilityReport(baseCapReport.getProfileVersion(), combinedCapReasons);
+
+    // Compute exact dirty prefix wavefront (guarded prefixes + any LPM-overlapping prefix!).
+    Set<Prefix> dirtyPrefixes = new TreeSet<>();
+    if (useIncremental) {
+      for (Prefix p : bgpPrefixes) {
+        for (Prefix gp : idx.guardPrefixes) {
+          if (p.equals(gp) || p.containsPrefix(gp) || gp.containsPrefix(p)) {
+            dirtyPrefixes.add(p);
+            break;
           }
         }
       }
-      if (!changed) {
-        break;
-      }
-    }
-
-    // 4. Layer 3: BGP Fixpoint (eBGP + iBGP) with exact DeviceSemantics, session liveness check,
-    //    structured one-way redistribution, full pre-import/emitted tracing, and oscillation check!
-    List<BgpSessionEdge> allBgpEdges =
-        buildBgpSessionEdges(configs, baseSnapshot, baseInspector, idx);
-    // Filter out iBGP sessions whose peer IP is NOT reachable in converged underlay RIB!
-    List<BgpSessionEdge> activeBgpEdges = new ArrayList<>();
-    for (BgpSessionEdge e : allBgpEdges) {
-      if (e.params.isIbgp() && e.remotePeerIp != null) {
-        Map<Prefix, ConvergedRoute> senderUnderlay = ribForDevice(e.sender, underlayRib);
-        Map.Entry<Prefix, ConvergedRoute> hit =
-            DeviceSemantics.lpmLookupIp(senderUnderlay, e.remotePeerIp);
-        if (hit == null || hit.getValue().discard) {
-          continue;
-        }
-      }
-      activeBgpEdges.add(e);
-    }
-
-    Map<String, BgpSelectionConfig> bgpSelCfgByDev = new HashMap<>();
-    for (Map.Entry<String, Configuration> ce : configs.entrySet()) {
-      bgpSelCfgByDev.put(ce.getKey(), BgpSelectionConfig.fromConfiguration(ce.getValue()));
+    } else {
+      dirtyPrefixes.addAll(bgpPrefixes);
     }
 
     Map<Prefix, Map<String, BgpRouteAttrs>> bgpBestByPrefix = new TreeMap<>();
@@ -822,32 +1021,67 @@ public final class SymbolicRouteSimulator {
     Map<String, Map<Prefix, List<EmittedBgpAd>>> emittedByDev = new TreeMap<>();
     Map<String, Set<StandardCommunity>> matchedCommsByEdge = new TreeMap<>();
     Map<String, Set<StandardCommunity>> excludedCommsByEdge = new TreeMap<>();
+    Map<Prefix, Map<String, Set<StandardCommunity>>> matchedCommsByPrefix = new TreeMap<>();
+    Map<Prefix, Map<String, Set<StandardCommunity>>> excludedCommsByPrefix = new TreeMap<>();
+    Set<Prefix> unenumerablePrefixes = new TreeSet<>();
+    Map<Prefix, ConvergenceStatus> convergenceByPrefix = new TreeMap<>();
     boolean anyUnenumerableGuard = false;
     ConvergenceStatus overallConvergence = ConvergenceStatus.CONVERGED;
-    int maxBgpRoundsUsed = 0;
-
-    // Simulate BGP on intent prefixes, diff prefixes, AND any covering/covered BGP prefix!
-    Set<Prefix> bgpPrefixes = new TreeSet<>(intentPrefixes);
-    for (TransferRouteDiff d : diffs) {
-      if (d.getGuardPrefix() != null) {
-        bgpPrefixes.add(d.getGuardPrefix());
-      }
-    }
-    for (String dev : configs.keySet()) {
-      for (Bgpv4Route br : baseSnapshot.getBgpRoutes(dev, VRF)) {
-        Prefix bp = br.getNetwork();
-        for (Prefix ip : intentPrefixes) {
-          if (bp.containsPrefix(ip) || ip.containsPrefix(bp)) {
-            bgpPrefixes.add(bp);
-            allPrefixes.add(bp);
-            underlayRib.computeIfAbsent(bp, k -> new TreeMap<>());
-            break;
-          }
-        }
-      }
-    }
+    int maxBgpRoundsUsed = useIncremental ? baseWave.maxBgpRoundsUsed : 0;
+    int simulatedBgpPrefixCount = 0;
 
     for (Prefix p : bgpPrefixes) {
+      if (useIncremental && !dirtyPrefixes.contains(p)) {
+        // O(1) exact wavefront reuse for untouched prefix p!
+        Map<String, BgpRouteAttrs> cachedBest = baselineCache._bgpBest.get(p);
+        if (cachedBest != null) {
+          bgpBestByPrefix.put(p, cachedBest);
+        }
+        Map<String, Map<String, BgpImportedCandidate>> cachedImp = baselineCache._bgpImported.get(p);
+        if (cachedImp != null) {
+          bgpImportedByPrefix.put(p, cachedImp);
+        }
+        Map<String, BgpSelectionResult> cachedSel = baseWave.bgpSelectionByPrefix.get(p);
+        if (cachedSel != null) {
+          bgpSelectionByPrefix.put(p, cachedSel);
+        }
+        for (String dev : configs.keySet()) {
+          DeviceState baseDs = baselineCache._networkState.getDeviceState(dev);
+          if (baseDs == null) {
+            continue;
+          }
+          Map<String, PreImportBgpAd> pi = baseDs.getPreImportBgpAds(p);
+          if (!pi.isEmpty()) {
+            preImportByDev.computeIfAbsent(dev, k -> new TreeMap<>()).put(p, new TreeMap<>(pi));
+          }
+          Map<String, BgpCandidate> po = baseDs.getPostImportBgpCandidates(p);
+          if (!po.isEmpty()) {
+            postImportByDev.computeIfAbsent(dev, k -> new TreeMap<>()).put(p, new TreeMap<>(po));
+          }
+          List<EmittedBgpAd> em = baseDs.getEmittedBgpAds(p);
+          if (!em.isEmpty()) {
+            emittedByDev.computeIfAbsent(dev, k -> new TreeMap<>()).put(p, em);
+          }
+        }
+        Map<String, Set<StandardCommunity>> mc = baseWave.matchedCommsByPrefix.get(p);
+        if (mc != null) {
+          matchedCommsByEdge.putAll(mc);
+        }
+        Map<String, Set<StandardCommunity>> ec = baseWave.excludedCommsByPrefix.get(p);
+        if (ec != null) {
+          excludedCommsByEdge.putAll(ec);
+        }
+        if (baseWave.unenumerablePrefixes.contains(p)) {
+          anyUnenumerableGuard = true;
+        }
+        ConvergenceStatus cs =
+            baseWave.convergenceByPrefix.getOrDefault(p, ConvergenceStatus.CONVERGED);
+        if (cs != ConvergenceStatus.CONVERGED) {
+          overallConvergence = cs;
+        }
+        continue;
+      }
+      simulatedBgpPrefixCount++;
       Map<String, BgpRouteAttrs> bestByDev = new TreeMap<>();
       Map<String, Map<String, BgpCandidate>> importedByDev = new TreeMap<>();
       Map<String, BgpSelectionResult> selByDev = new TreeMap<>();
@@ -926,6 +1160,18 @@ public final class SymbolicRouteSimulator {
           if (senderBest == null) {
             continue;
           }
+          // R3-09 alignment with SpecLoom/Minesweeper OVERALL_BEST export semantics:
+          // A learned (non-originated) BGP route that is shadowed in Main RIB by a strictly lower-AD
+          // Static/Connected/IGP route is NOT active in OVERALL_BEST and therefore not exported.
+          ConvergedRoute senderUnderlay =
+              underlayRib.getOrDefault(p, Collections.emptyMap()).get(edge.sender);
+          if (!senderBest.isOriginatedLocally() && senderUnderlay != null) {
+            boolean senderIsEbgp = senderBest.getSourceProtocol() == RoutingProtocol.BGP;
+            long senderBgpAd = bgpAdminDistance(configs.get(edge.sender), senderIsEbgp);
+            if (senderUnderlay.adminDistance < senderBgpAd) {
+              continue;
+            }
+          }
           PreExportResult preExp = BgpAttributeRules.preExportTransform(senderBest, edge.params);
           if (!preExp.isPermitted() || preExp.getAttrs() == null) {
             continue;
@@ -981,20 +1227,27 @@ public final class SymbolicRouteSimulator {
             igpCostToNh =
                 nhRoute.igpDistance != null ? nhRoute.igpDistance.getConcreteWitness() : 0L;
           }
+          BgpCandidate candidate =
+              new BgpCandidate(
+                  edge.sender,
+                  edge.params.isEbgp() ? ChannelKind.EBGP : ChannelKind.IBGP,
+                  edge.sessionId,
+                  wireAdv,
+                  postImp,
+                  igpCostToNh,
+                  edge.params.getSenderRouterId(),
+                  edge.params.getSenderLinkIp(),
+                  impTrace);
+          // R3-01 (RFC 4271 §9.1.2.1): filter unresolvable BGP next-hops (both eBGP and iBGP)
+          // BEFORE best-path selection so an unresolvable route can never shadow a valid backup!
+          if (resolveBgpNextHopToAdjacencies(
+                  edge.receiver, candidate, l3EdgeByPair, configs, underlayRib, baseSnapshot)
+              .isEmpty()) {
+            continue;
+          }
           nextImported
               .computeIfAbsent(edge.receiver, k -> new TreeMap<>())
-              .put(
-                  edge.sender,
-                  new BgpCandidate(
-                      edge.sender,
-                      edge.params.isEbgp() ? ChannelKind.EBGP : ChannelKind.IBGP,
-                      edge.sessionId,
-                      wireAdv,
-                      postImp,
-                      igpCostToNh,
-                      edge.params.getSenderRouterId(),
-                      edge.params.getSenderLinkIp(),
-                      impTrace));
+              .put(edge.sender, candidate);
         }
 
         Map<String, BgpRouteAttrs> nextBest = new TreeMap<>();
@@ -1065,6 +1318,15 @@ public final class SymbolicRouteSimulator {
         if (senderBest == null) {
           continue;
         }
+        ConvergedRoute senderUnderlay =
+            underlayRib.getOrDefault(p, Collections.emptyMap()).get(edge.sender);
+        if (!senderBest.isOriginatedLocally() && senderUnderlay != null) {
+          boolean senderIsEbgp = senderBest.getSourceProtocol() == RoutingProtocol.BGP;
+          long senderBgpAd = bgpAdminDistance(configs.get(edge.sender), senderIsEbgp);
+          if (senderUnderlay.adminDistance < senderBgpAd) {
+            continue;
+          }
+        }
         PreExportResult preExp = BgpAttributeRules.preExportTransform(senderBest, edge.params);
         if (!preExp.isPermitted() || preExp.getAttrs() == null) {
           continue;
@@ -1094,14 +1356,23 @@ public final class SymbolicRouteSimulator {
           matchedCommsByEdge
               .computeIfAbsent(ek + "|out", k -> new TreeSet<>())
               .addAll(expTrace.matchedCommunities);
+          matchedCommsByPrefix
+              .computeIfAbsent(p, k -> new TreeMap<>())
+              .computeIfAbsent(ek + "|out", k -> new TreeSet<>())
+              .addAll(expTrace.matchedCommunities);
         }
         if (!expTrace.excludedBypassedCommunities.isEmpty()) {
           excludedCommsByEdge
               .computeIfAbsent(ek + "|out", k -> new TreeSet<>())
               .addAll(expTrace.excludedBypassedCommunities);
+          excludedCommsByPrefix
+              .computeIfAbsent(p, k -> new TreeMap<>())
+              .computeIfAbsent(ek + "|out", k -> new TreeSet<>())
+              .addAll(expTrace.excludedBypassedCommunities);
         }
         if (expTrace.hasUnenumerableBypassedGuard || expTrace.hasUnsupportedAttributeTransform) {
           anyUnenumerableGuard = true;
+          unenumerablePrefixes.add(p);
         }
         if (!expTrace.permitted || expTrace.outputAttrs == null) {
           continue;
@@ -1140,16 +1411,30 @@ public final class SymbolicRouteSimulator {
           matchedCommsByEdge
               .computeIfAbsent(ek, k -> new TreeSet<>())
               .addAll(impTrace.matchedCommunities);
+          matchedCommsByPrefix
+              .computeIfAbsent(p, k -> new TreeMap<>())
+              .computeIfAbsent(ek, k -> new TreeSet<>())
+              .addAll(impTrace.matchedCommunities);
         }
         if (!impTrace.excludedBypassedCommunities.isEmpty()) {
           excludedCommsByEdge
               .computeIfAbsent(ek, k -> new TreeSet<>())
               .addAll(impTrace.excludedBypassedCommunities);
+          excludedCommsByPrefix
+              .computeIfAbsent(p, k -> new TreeMap<>())
+              .computeIfAbsent(ek, k -> new TreeSet<>())
+              .addAll(impTrace.excludedBypassedCommunities);
         }
         if (impTrace.hasUnenumerableBypassedGuard || impTrace.hasUnsupportedAttributeTransform) {
           anyUnenumerableGuard = true;
+          unenumerablePrefixes.add(p);
         }
       }
+      convergenceByPrefix.put(
+          p,
+          convergedForPrefix
+              ? ConvergenceStatus.CONVERGED
+              : ConvergenceStatus.NON_CONVERGED_OSCILLATION);
     }
 
     // 5. Layer 4: Merge Main RIB across ALL prefixes + Resolve Deduplicated FIB + Certify FIB DAG!
@@ -1252,42 +1537,53 @@ public final class SymbolicRouteSimulator {
       }
     }
 
-    // 5b. Build strictly local LSDB neighbor distances and immutable DeviceState per device.
+    // 5b. Build strictly local LSDB neighbor distances (cached when incremental!) and immutable DeviceState.
     Map<String, DeviceState> deviceStates = new TreeMap<>();
-    List<LsdbLink> ospfLsdbLinks = toLsdbLinks(activeOspfLinks);
-    List<LsdbLink> isisLsdbLinks = toLsdbLinks(activeIsisLinks);
-    Map<Prefix, Map<String, Long>> ospfSeeds = collectIgpSeeds(configs, allPrefixes, ChannelKind.OSPF);
-    Map<Prefix, Map<String, Long>> isisSeeds = collectIgpSeeds(configs, allPrefixes, ChannelKind.ISIS);
+    Map<String, Map<String, Map<Prefix, Long>>> localLsdbByDev;
+    if (useIncremental) {
+      localLsdbByDev = baseWave.localLsdbByDev;
+    } else {
+      localLsdbByDev = new TreeMap<>();
+      List<LsdbLink> ospfLsdbLinks = toLsdbLinks(activeOspfLinks);
+      List<LsdbLink> isisLsdbLinks = toLsdbLinks(activeIsisLinks);
+      Map<Prefix, Map<String, Long>> ospfSeeds =
+          collectIgpSeeds(configs, allPrefixes, ChannelKind.OSPF);
+      Map<Prefix, Map<String, Long>> isisSeeds =
+          collectIgpSeeds(configs, allPrefixes, ChannelKind.ISIS);
+
+      for (String dev : configs.keySet()) {
+        Set<String> directOspfNbrs = new TreeSet<>();
+        for (IgpLink l : activeOspfLinks) {
+          if (dev.equals(l.from)) {
+            directOspfNbrs.add(l.to);
+          }
+        }
+        Set<String> directIsisNbrs = new TreeSet<>();
+        for (IgpLink l : activeIsisLinks) {
+          if (dev.equals(l.from)) {
+            directIsisNbrs.add(l.to);
+          }
+        }
+        Map<String, Map<Prefix, Long>> localLsdb = new TreeMap<>();
+        if (!directOspfNbrs.isEmpty()) {
+          DeviceSemantics.computeLocalLsdbNeighborDistances(
+                  dev, directOspfNbrs, ospfLsdbLinks, ospfSeeds)
+              .forEach((nbr, m) -> localLsdb.put(nbr, new TreeMap<>(m)));
+        }
+        if (!directIsisNbrs.isEmpty()) {
+          DeviceSemantics.computeLocalLsdbNeighborDistances(
+                  dev, directIsisNbrs, isisLsdbLinks, isisSeeds)
+              .forEach(
+                  (nbr, m) -> {
+                    Map<Prefix, Long> merged = localLsdb.computeIfAbsent(nbr, k -> new TreeMap<>());
+                    m.forEach((pf, d) -> merged.merge(pf, d, Math::min));
+                  });
+        }
+        localLsdbByDev.put(dev, localLsdb);
+      }
+    }
 
     for (String dev : configs.keySet()) {
-      Set<String> directOspfNbrs = new TreeSet<>();
-      for (IgpLink l : activeOspfLinks) {
-        if (dev.equals(l.from)) {
-          directOspfNbrs.add(l.to);
-        }
-      }
-      Set<String> directIsisNbrs = new TreeSet<>();
-      for (IgpLink l : activeIsisLinks) {
-        if (dev.equals(l.from)) {
-          directIsisNbrs.add(l.to);
-        }
-      }
-      Map<String, Map<Prefix, Long>> localLsdb = new TreeMap<>();
-      if (!directOspfNbrs.isEmpty()) {
-        DeviceSemantics.computeLocalLsdbNeighborDistances(
-                dev, directOspfNbrs, ospfLsdbLinks, ospfSeeds)
-            .forEach((nbr, m) -> localLsdb.put(nbr, new TreeMap<>(m)));
-      }
-      if (!directIsisNbrs.isEmpty()) {
-        DeviceSemantics.computeLocalLsdbNeighborDistances(
-                dev, directIsisNbrs, isisLsdbLinks, isisSeeds)
-            .forEach(
-                (nbr, m) -> {
-                  Map<Prefix, Long> merged = localLsdb.computeIfAbsent(nbr, k -> new TreeMap<>());
-                  m.forEach((pf, d) -> merged.merge(pf, d, Math::min));
-                });
-      }
-
       Map<Prefix, BgpSelectionResult> devBgpSel = new TreeMap<>();
       for (Map.Entry<Prefix, Map<String, BgpSelectionResult>> pe : bgpSelectionByPrefix.entrySet()) {
         BgpSelectionResult s = pe.getValue().get(dev);
@@ -1306,7 +1602,7 @@ public final class SymbolicRouteSimulator {
               devBgpSel,
               resolvedFibByDev.getOrDefault(dev, Collections.emptyMap()),
               emittedByDev.getOrDefault(dev, Collections.emptyMap()),
-              localLsdb));
+              localLsdbByDev.getOrDefault(dev, Collections.emptyMap())));
     }
 
     NetworkState netState = new NetworkState(0L, overallConvergence, maxBgpRoundsUsed, deviceStates);
@@ -1328,11 +1624,46 @@ public final class SymbolicRouteSimulator {
     int ribDiffCount = computeConvergedRibDiffCount(baseSnapshot, allPrefixes, mainRib);
 
     Map<String, Map<String, ChannelKind>> activeBgpPeersByDev = new TreeMap<>();
+    Map<String, Set<String>> bgpPeersByPolicyKey = new TreeMap<>();
     for (BgpSessionEdge e : activeBgpEdges) {
       ChannelKind ck = e.params.isEbgp() ? ChannelKind.EBGP : ChannelKind.IBGP;
       activeBgpPeersByDev.computeIfAbsent(e.receiver, k -> new TreeMap<>()).put(e.sender, ck);
       activeBgpPeersByDev.computeIfAbsent(e.sender, k -> new TreeMap<>()).put(e.receiver, ck);
+      if (e.exportRm != null && !e.exportRm.isEmpty()) {
+        bgpPeersByPolicyKey
+            .computeIfAbsent(e.sender + "|OUT|" + e.exportRm, k -> new TreeSet<>())
+            .add(e.receiver);
+      }
+      if (e.importRm != null && !e.importRm.isEmpty()) {
+        bgpPeersByPolicyKey
+            .computeIfAbsent(e.receiver + "|IN|" + e.importRm, k -> new TreeSet<>())
+            .add(e.sender);
+      }
     }
+
+    BaselineWaveState waveStateOut =
+        diffs.isEmpty()
+            ? new BaselineWaveState(
+                allPrefixes,
+                bgpPrefixes,
+                baseCapReport,
+                connectedByDev,
+                l3EdgeByLocalIface,
+                l3EdgeByPair,
+                activeOspfLinks,
+                activeIsisLinks,
+                underlayRib,
+                igpCandidatesByPrefix,
+                activeBgpEdges,
+                bgpSelCfgByDev,
+                bgpSelectionByPrefix,
+                localLsdbByDev,
+                matchedCommsByPrefix,
+                excludedCommsByPrefix,
+                unenumerablePrefixes,
+                convergenceByPrefix,
+                maxBgpRoundsUsed)
+            : null;
 
     return new SimulationResult(
         remainingViolated.isEmpty(),
@@ -1351,7 +1682,10 @@ public final class SymbolicRouteSimulator {
         acceptedByPrefix,
         matchedCommsByEdge,
         excludedCommsByEdge,
-        activeBgpPeersByDev);
+        activeBgpPeersByDev,
+        bgpPeersByPolicyKey,
+        simulatedBgpPrefixCount,
+        waveStateOut);
   }
 
   private static long bgpAdminDistance(@Nullable Configuration cfg, boolean isEbgp) {
@@ -2051,10 +2385,20 @@ public final class SymbolicRouteSimulator {
     Map.Entry<Prefix, ConvergedRoute> ribHit =
         DeviceSemantics.lpmLookupPrefix(mainRibByDev.getOrDefault(dev, Collections.emptyMap()), p);
     ConvergedRoute cr = ribHit == null ? null : ribHit.getValue();
-    BgpRouteAttrs bgp =
-        bgpBestByPrefix.getOrDefault(p, Collections.emptyMap()).get(dev);
-    if (bgp == null && cr != null) {
-      bgp = cr.bgpAttrs;
+    // R3-09: for BEST_ROUTE, NEVER read attributes from a losing BGP route when Static/Connected/IGP
+    // won Main RIB! Only read `bgpBestByPrefix` when explicitly querying BGP_BEST.
+    BgpRouteAttrs bgp;
+    if (gc.getLhs().getStage() == SymbolicConstraint.ObservationStage.BEST_ROUTE) {
+      bgp =
+          (cr != null
+                  && (cr.protocol == RoutingProtocol.BGP || cr.protocol == RoutingProtocol.IBGP))
+              ? cr.bgpAttrs
+              : null;
+    } else {
+      bgp = bgpBestByPrefix.getOrDefault(p, Collections.emptyMap()).get(dev);
+      if (bgp == null && cr != null) {
+        bgp = cr.bgpAttrs;
+      }
     }
     Set<String> accepted = acceptedByPrefix.getOrDefault(p, Collections.emptySet());
     ConstraintValue rhs = gc.getRhs();

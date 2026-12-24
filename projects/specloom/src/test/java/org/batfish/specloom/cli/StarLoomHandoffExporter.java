@@ -38,6 +38,20 @@ import org.batfish.main.TestrigText;
 import org.batfish.specloom.Graph;
 import org.batfish.specloom.question.HeaderQuestion;
 import org.batfish.specloom.smt.ProgrammableRepair;
+import org.batfish.starloom.core.CertifiedContract;
+import org.batfish.starloom.core.CertifiedContract.BehaviorContract;
+import org.batfish.starloom.core.CertifiedContract.PeerBoundaryAssumption;
+import org.batfish.starloom.core.CertifiedContract.RouteCase;
+import org.batfish.starloom.core.ObservationRef;
+import org.batfish.starloom.core.SymbolicExpr.AffineConstraint;
+import org.batfish.starloom.core.SymbolicExpr.Value;
+import org.batfish.starloom.core.SymbolicRouteSimulator.ConvergedRoute;
+import org.batfish.starloom.core.SymbolicRouteSimulator.SimulationResult;
+import org.batfish.starloom.core.SymbolicStarLoomEngine;
+import org.batfish.starloom.core.SymbolicStarLoomEngine.Config;
+import org.batfish.starloom.core.SymbolicStarLoomEngine.EngineResult;
+import org.batfish.starloom.core.SymbolicStarLoomEngine.SymbolicSolution;
+import org.batfish.starloom.core.TransferRouteDiff;
 import org.batfish.starloom.model.DeviceContract;
 import org.batfish.starloom.model.SpecPredicate;
 import org.batfish.starloom.model.StarLoomEdit;
@@ -67,6 +81,7 @@ public final class StarLoomHandoffExporter {
     Path specsCsv = null;
     Path outputDir = null;
     String scenarioName = null;
+    String engineMode = "clean";
     int maxCost = 10;
 
     for (int i = 0; i < args.length; i++) {
@@ -83,6 +98,9 @@ public final class StarLoomHandoffExporter {
         case "--scenario":
           scenarioName = args[++i];
           break;
+        case "--engine":
+          engineMode = args[++i];
+          break;
         case "--max-cost":
           maxCost = Integer.parseInt(args[++i]);
           break;
@@ -93,7 +111,7 @@ public final class StarLoomHandoffExporter {
     if (configsDir == null || specsCsv == null || outputDir == null) {
       throw new IllegalArgumentException(
           "Required: --configs <dir> --specs <csv> --output <dir> "
-              + "[--scenario <name>] [--max-cost <int>]");
+              + "[--scenario <name>] [--engine clean|legacy] [--max-cost <int>]");
     }
     if (scenarioName == null) {
       scenarioName = configsDir.getParent() != null
@@ -106,6 +124,11 @@ public final class StarLoomHandoffExporter {
     }
     Files.createDirectories(outputDir);
     Files.createDirectories(Paths.get(smtPrefix));
+
+    if ("clean".equalsIgnoreCase(engineMode)) {
+      runCleanCoreHandoff(configsDir, specsCsv, outputDir, scenarioName, maxCost, smtPrefix);
+      return;
+    }
 
     long t0 = System.nanoTime();
     List<SpecPredicate> specs = SpecPredicate.loadCornettoCsv(specsCsv);
@@ -187,7 +210,7 @@ public final class StarLoomHandoffExporter {
 
       // Export isolated single-device multi-prefix SpecLoom slice
       Path devUnitDir = unitsDir.resolve(device);
-      exportIsolatedDeviceSlice(configsDir, device, contract, devUnitDir);
+      exportIsolatedDeviceSlice(configsDir, device, contract.getAllTargetPrefixes(), devUnitDir);
       Files.write(
           devUnitDir.resolve("contract_summary.txt"),
           contract.formatSummary().getBytes(StandardCharsets.UTF_8));
@@ -583,8 +606,387 @@ public final class StarLoomHandoffExporter {
     return null;
   }
 
+  private static void runCleanCoreHandoff(
+      Path configsDir,
+      Path specsCsv,
+      Path outputDir,
+      String scenarioName,
+      int maxCost,
+      String smtPrefix)
+      throws Exception {
+    long t0 = System.nanoTime();
+    List<SpecPredicate> specs = SpecPredicate.loadCornettoCsv(specsCsv);
+    SimulationSnapshot base = BatfishSimulationAdapter.simulateFromConfigsDir(configsDir);
+    Config cfg = new Config(Math.max(12, maxCost), 80, 3, 4, 256, true, 1);
+    EngineResult result = SymbolicStarLoomEngine.solvePredicates(base, specs, cfg);
+    long starloomMs = (System.nanoTime() - t0) / 1_000_000L;
+
+    System.out.printf(
+        "[StarLoom CleanCore] scenario=%s solved=%s status=%s sims=%d msgs=%d time=%dms%n",
+        scenarioName,
+        result.isSolved(),
+        result.getTerminationStatus(),
+        result.getSimulationsRun(),
+        result.getMessagesDispatched(),
+        starloomMs);
+
+    if (!result.isSolved() || result.getBestSolution() == null) {
+      throw new IllegalStateException(
+          "StarLoom CleanCore did not find a solution: status="
+              + result.getTerminationStatus()
+              + " diagnostics="
+              + result.getDiagnostics());
+    }
+
+    SymbolicSolution sol = result.getBestSolution();
+    SimulationResult sim = sol.getSimulationResult();
+    System.out.printf(
+        "[StarLoom CleanCore] bestCost=%s ribDiff=%d certStatus=%s certified=%s fibAcyclic=%s modifiedSlices=%s%n",
+        sol.getCost(),
+        sol.getConvergedRibDiffCount(),
+        sol.getContracts().getStatus(),
+        sol.getContracts().isFullyCertified(),
+        sol.getContracts().isFibAcyclic(),
+        sol.getContracts().getModifiedSlices());
+    for (TransferRouteDiff d : sol.getDiffs()) {
+      System.out.println("  WITNESS_DIFF: " + d);
+    }
+
+    List<Map<String, Object>> synthesisUnits = new ArrayList<>();
+    Path unitsDir = outputDir.resolve("units");
+    Files.createDirectories(unitsDir);
+    Set<Prefix> unionPrefixes = new TreeSet<>();
+
+    for (CertifiedContract cc : sol.getContracts().getContractsByDevice().values()) {
+      if (!cc.isModified()) {
+        continue;
+      }
+      BehaviorContract bc = cc.getBehaviorContract();
+      String device = bc.getOwner();
+      String vrf = bc.getVrf();
+      String unitId = device + "|" + vrf;
+
+      Set<Prefix> allTargetPrefixes = new TreeSet<>();
+      allTargetPrefixes.addAll(bc.getRepairPrefixes());
+      allTargetPrefixes.addAll(bc.getProtectedPrefixes());
+      unionPrefixes.addAll(allTargetPrefixes);
+
+      Map<String, Object> unit = new LinkedHashMap<>();
+      unit.put("unitId", unitId);
+      unit.put("mode", "SINGLE_DEVICE");
+      unit.put("devices", Collections.singletonList(device));
+      unit.put("contracts", Collections.singletonList(serializeCleanContract(cc)));
+      unit.put(
+          "peerBindings",
+          buildCleanPeerBindings(device, vrf, cc, allTargetPrefixes, base, sim));
+      synthesisUnits.add(unit);
+
+      Path devUnitDir = unitsDir.resolve(device);
+      exportIsolatedDeviceSlice(configsDir, device, allTargetPrefixes, devUnitDir);
+      Files.write(
+          devUnitDir.resolve("contract_summary.txt"),
+          formatCleanContractSummary(cc).getBytes(StandardCharsets.UTF_8));
+    }
+
+    if (!unionPrefixes.isEmpty()) {
+      exportGlobalNetwork(configsDir, unionPrefixes, outputDir.resolve("global"), smtPrefix);
+    }
+
+    Map<String, Object> handoff = new LinkedHashMap<>();
+    handoff.put("schemaVersion", 2);
+    handoff.put("engine", "starloom_clean_core");
+    handoff.put("scenario", scenarioName);
+    handoff.put("starloomMs", starloomMs);
+    handoff.put("bestCost", sol.getCost().getSupportWeight());
+    handoff.put("contractsWitnessed", sol.getContracts().isFullyCertified());
+    handoff.put("dependencyGraphAcyclic", sol.getContracts().isCompositionalDischargeCertified());
+    handoff.put("fibAcyclic", sol.getContracts().isFibAcyclic());
+    handoff.put("synthesisUnits", synthesisUnits);
+    handoff.put("uncoveredConsumerSlices", Collections.emptyList());
+
+    ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    Path handoffPath = outputDir.resolve("handoff.json");
+    mapper.writeValue(handoffPath.toFile(), handoff);
+    System.out.printf(
+        "[Handoff CleanCore] Wrote %s (%d modified pure Router-Slice unit(s))%n",
+        handoffPath, synthesisUnits.size());
+  }
+
+  private static Map<String, Object> serializeCleanContract(CertifiedContract cc) {
+    BehaviorContract bc = cc.getBehaviorContract();
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("device", bc.getOwner());
+    out.put("vrf", bc.getVrf());
+    // Pure Router-Slice contract: leave repairedObjects empty so SpecLoom discovers and evaluates
+    // ALL repairable configuration objects inside Slice(R) without artificial object lock-in!
+    out.put("repairedObjects", Collections.emptyList());
+    out.put("affectedEdges", new ArrayList<>(bc.getAffectedEdges()));
+
+    Set<Prefix> repairSet = new TreeSet<>(bc.getRepairPrefixes());
+    List<String> repairPrefixes = new ArrayList<>();
+    for (Prefix p : repairSet) {
+      repairPrefixes.add(p.toString());
+    }
+    out.put("repairPrefixes", repairPrefixes);
+
+    List<String> protectedPrefixes = new ArrayList<>();
+    for (Prefix p : bc.getProtectedPrefixes()) {
+      if (!repairSet.contains(p)) {
+        protectedPrefixes.add(p.toString());
+      }
+    }
+    out.put("protectedPrefixes", protectedPrefixes);
+
+    List<Map<String, Object>> assumptions = new ArrayList<>();
+    for (AffineConstraint a : bc.getAssumptions()) {
+      assumptions.add(serializeAffineConstraint(a));
+    }
+    out.put("assumptions", assumptions);
+
+    List<Map<String, Object>> guarantees = new ArrayList<>();
+    for (AffineConstraint g : bc.getGuarantees()) {
+      guarantees.add(serializeAffineConstraint(g));
+    }
+    out.put("guarantees", guarantees);
+    return out;
+  }
+
+  private static Map<String, Object> serializeAffineConstraint(AffineConstraint c) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("lhs", serializeObservationRef(c.getLhs()));
+    out.put("op", c.getOp().name());
+    out.put("rhs", serializeAffineValue(c.getRhs()));
+    return out;
+  }
+
+  private static Map<String, Object> serializeObservationRef(ObservationRef ref) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("vrf", "default");
+    out.put("device", ref.getOwner());
+    out.put("stage", ref.getStage().name());
+    out.put("prefix", ref.getPrefix().toString());
+    out.put("field", ref.getField().name());
+    out.put("qualifier", ref.getQualifier());
+    return out;
+  }
+
+  private static Map<String, Object> serializeAffineValue(Value val) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("kind", val.getKind().name());
+    switch (val.getKind()) {
+      case BOOLEAN:
+        out.put("value", val.getBoolValue());
+        break;
+      case LONG:
+        out.put("value", val.getLongValue());
+        break;
+      case COMMUNITY:
+        out.put("value", val.getCommunityValue().matchString());
+        break;
+      case STRING_SET:
+        out.put("values", new ArrayList<>(val.getStringSet()));
+        break;
+      case RELATIVE_REF:
+        out.put("refPoint", serializeObservationRef(val.getRefObs()));
+        out.put("offset", val.getOffset());
+        break;
+      default:
+        throw new IllegalArgumentException("Unsupported Affine Value kind: " + val.getKind());
+    }
+    return out;
+  }
+
+  private static List<Map<String, Object>> buildCleanPeerBindings(
+      String device,
+      String vrfName,
+      CertifiedContract cc,
+      Set<Prefix> allPrefixes,
+      SimulationSnapshot base,
+      SimulationResult sim) {
+    Configuration localConf = base.getConfigurations().get(device);
+    if (localConf == null) {
+      return Collections.emptyList();
+    }
+    Vrf vrf = localConf.getVrfs().get(vrfName);
+    BgpProcess bgp = vrf != null ? vrf.getBgpProcess() : null;
+    if (bgp == null) {
+      return Collections.emptyList();
+    }
+
+    // Index certified 1-hop PeerBoundaryAssumptions by (peer, prefix).
+    Map<String, Map<Prefix, PeerBoundaryAssumption>> pbaByPeer = new TreeMap<>();
+    for (PeerBoundaryAssumption pba : cc.getBehaviorContract().getPeerBoundaryAssumptions()) {
+      pbaByPeer.computeIfAbsent(pba.getPeer(), k -> new TreeMap<>()).put(pba.getPrefix(), pba);
+    }
+
+    Map<Ip, Set<String>> ipOwners = base.getIpOwners();
+    List<Map<String, Object>> bindings = new ArrayList<>();
+    for (BgpActivePeerConfig peer : bgp.getActiveNeighbors().values()) {
+      Ip peerIp = peer.getPeerAddress();
+      if (peerIp == null) {
+        continue;
+      }
+      String localInterface = findLocalInterfaceForPeer(localConf, vrfName, peerIp);
+      String peerDevice = findPeerDevice(ipOwners, peerIp, device);
+      String peerInterface = "";
+      if (peerDevice != null) {
+        Configuration peerConf = base.getConfigurations().get(peerDevice);
+        if (peerConf != null) {
+          peerInterface = findInterfaceOwningIp(peerConf, vrfName, peerIp);
+        }
+      }
+      long localAsn = peer.getLocalAs() != null ? peer.getLocalAs() : 0L;
+      long peerAsn =
+          peer.getRemoteAsns().enumerate().isEmpty()
+              ? 0L
+              : peer.getRemoteAsns().enumerate().iterator().next();
+      boolean isIbgp = localAsn != 0L && localAsn == peerAsn;
+
+      Set<String> advertised = new TreeSet<>();
+      Map<String, Boolean> peerForwardsToLocalByPrefix = new LinkedHashMap<>();
+      Map<String, String> peerProtocolByPrefix = new LinkedHashMap<>();
+
+      Map<Prefix, PeerBoundaryAssumption> pbaMap =
+          peerDevice == null
+              ? Collections.emptyMap()
+              : pbaByPeer.getOrDefault(peerDevice, Collections.emptyMap());
+
+      for (Prefix p : allPrefixes) {
+        String pStr = p.toString();
+        PeerBoundaryAssumption pba = pbaMap.get(p);
+        boolean adv = pba != null && pba.getRole() == PeerBoundaryAssumption.Role.UPSTREAM_ADVERTISES;
+        boolean fwdToLocal = pba != null && pba.isPeerForwardsToLocal();
+        if (adv) {
+          advertised.add(pStr);
+        }
+        peerForwardsToLocalByPrefix.put(pStr, fwdToLocal);
+
+        String protoStr = "NONE";
+        if (adv && peerDevice != null) {
+          ConvergedRoute peerRib =
+              sim.getMainRib().getOrDefault(p, Collections.emptyMap()).get(peerDevice);
+          if (peerRib != null) {
+            if (peerRib.protocol == RoutingProtocol.CONNECTED) {
+              protoStr = "CONNECTED";
+            } else if (peerRib.protocol == RoutingProtocol.STATIC) {
+              protoStr = "STATIC";
+            } else if (peerRib.protocol == RoutingProtocol.OSPF) {
+              protoStr = "OSPF";
+            } else if (peerRib.protocol == RoutingProtocol.ISIS_L1
+                || peerRib.protocol == RoutingProtocol.ISIS_L2) {
+              protoStr = "ISIS";
+            } else {
+              protoStr = "BGP";
+            }
+          } else {
+            protoStr = "BGP";
+          }
+        }
+        peerProtocolByPrefix.put(pStr, protoStr);
+      }
+
+      Long peerRouterId = null;
+      if (peerDevice != null) {
+        Configuration peerConf = base.getConfigurations().get(peerDevice);
+        if (peerConf != null
+            && peerConf.getVrfs().containsKey(vrfName)
+            && peerConf.getVrfs().get(vrfName).getBgpProcess() != null) {
+          Ip rid = peerConf.getVrfs().get(vrfName).getBgpProcess().getRouterId();
+          if (rid != null) {
+            peerRouterId = rid.asLong();
+          }
+        }
+      }
+
+      Map<String, Object> b = new LinkedHashMap<>();
+      b.put("localDevice", device);
+      b.put("localInterface", localInterface);
+      b.put("peerDevice", peerDevice != null ? peerDevice : peerIp.toString());
+      b.put("peerInterface", peerInterface);
+      b.put("peerIp", peerIp.toString());
+      b.put("localAsn", localAsn);
+      b.put("peerAsn", peerAsn);
+      b.put("isIbgp", isIbgp);
+      b.put("asPathDelta", isIbgp ? 0 : 1);
+      if (peerRouterId != null) {
+        b.put("peerRouterId", peerRouterId);
+      }
+      b.put("advertisedPrefixes", new ArrayList<>(advertised));
+      b.put("peerForwardsToLocalByPrefix", peerForwardsToLocalByPrefix);
+      b.put("peerProtocolByPrefix", peerProtocolByPrefix);
+      bindings.add(b);
+    }
+    return bindings;
+  }
+
+  private static String formatCleanContractSummary(CertifiedContract cc) {
+    BehaviorContract bc = cc.getBehaviorContract();
+    StringBuilder sb = new StringBuilder();
+    sb.append("BehaviorContract(")
+        .append(bc.getOwner())
+        .append(") [")
+        .append(cc.getStatus())
+        .append(bc.isModified() ? ", MODIFIED" : ", UNCHANGED")
+        .append("]\n");
+    if (!bc.getAffectedEdges().isEmpty()) {
+      sb.append("  affectedEdges (hint): ").append(bc.getAffectedEdges()).append('\n');
+    }
+    sb.append("  repairPrefixes: ").append(bc.getRepairPrefixes()).append('\n');
+    sb.append("  protectedPrefixes: ").append(bc.getProtectedPrefixes()).append('\n');
+    sb.append("  assume (A_R) — relational & policy constraints:\n");
+    for (AffineConstraint a : bc.getAssumptions()) {
+      sb.append("    ").append(a).append('\n');
+    }
+    sb.append("  assume (A_R) — complete 1-hop peer boundary:\n");
+    for (PeerBoundaryAssumption pba : bc.getPeerBoundaryAssumptions()) {
+      sb.append("    peer=")
+          .append(pba.getPeer())
+          .append(" prefix=")
+          .append(pba.getPrefix())
+          .append(" role=")
+          .append(pba.getRole())
+          .append(" CF(")
+          .append(pba.getPeer())
+          .append("->")
+          .append(bc.getOwner())
+          .append(")=")
+          .append(pba.isPeerForwardsToLocal());
+      if (!pba.getPeerRouteCases().isEmpty()) {
+        sb.append(" cases=");
+        for (int i = 0; i < pba.getPeerRouteCases().size(); i++) {
+          if (i > 0) {
+            sb.append(" OR ");
+          }
+          sb.append(pba.getPeerRouteCases().get(i));
+        }
+      }
+      sb.append('\n');
+    }
+    sb.append("  guarantee (G_R) — multipath best-route cases:\n");
+    for (Map.Entry<Prefix, com.google.common.collect.ImmutableList<RouteCase>> e :
+        bc.getGuaranteedRouteCases().entrySet()) {
+      sb.append("    ").append(bc.getOwner()).append(".best[").append(e.getKey()).append("]: ");
+      if (e.getValue().isEmpty()) {
+        sb.append("ABSENT (present == false)");
+      } else {
+        for (int i = 0; i < e.getValue().size(); i++) {
+          if (i > 0) {
+            sb.append(" OR ");
+          }
+          sb.append(e.getValue().get(i));
+        }
+      }
+      sb.append('\n');
+    }
+    sb.append("  guarantee (G_R) — flat transfer & forwarding constraints:\n");
+    for (AffineConstraint g : bc.getGuarantees()) {
+      sb.append("    ").append(g).append('\n');
+    }
+    return sb.toString();
+  }
+
   private static void exportIsolatedDeviceSlice(
-      Path configsDir, String device, DeviceContract contract, Path unitOutDir) throws Exception {
+      Path configsDir, String device, Set<Prefix> targetPrefixes, Path unitOutDir) throws Exception {
     SortedMap<String, byte[]> configBytes = new TreeMap<>();
     try (Stream<Path> files = Files.list(configsDir)) {
       List<Path> list = new ArrayList<>();
@@ -603,7 +1005,7 @@ public final class StarLoomHandoffExporter {
           "Could not find config file for device '" + device + "' in " + configsDir);
     }
     Set<IpWildcard> dstIps = new LinkedHashSet<>();
-    for (Prefix p : contract.getAllTargetPrefixes()) {
+    for (Prefix p : targetPrefixes) {
       dstIps.add(IpWildcard.parse(p.toString()));
     }
     TestrigText testrig = TestrigText.builder().setConfigurationBytes(configBytes).build();

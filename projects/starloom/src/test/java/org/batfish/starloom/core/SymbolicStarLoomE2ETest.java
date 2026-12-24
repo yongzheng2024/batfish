@@ -207,62 +207,101 @@ public final class SymbolicStarLoomE2ETest {
 
     CertifiedContract r3Contract = best.getContracts().getContractsByDevice().get("r3");
     assertThat(r3Contract, is(notNullValue()));
-    assertThat(r3Contract.getRepairObjects(), hasSize(2));
+    assertTrue("r3 slice must be marked modified", r3Contract.isModified());
+    assertThat(
+        "Only r3 slice needs repair in example2",
+        best.getContracts().getModifiedSlices(),
+        equalTo(com.google.common.collect.ImmutableSortedSet.of("r3")));
+    assertThat(r3Contract.getAffectedEdges(), hasSize(2));
 
-    // Verify r3's symbolic assumption contains the relative AS-path relation (free root k preserved!)
-    // and NEVER puts LOCAL_PREF on an eBGP ADVERTISEMENT wire!
-    ObservationRef r1AdvAs =
-        ObservationRef.advertisement("r1", ChannelKind.EBGP, "r3", P2, Field.AS_PATH_LEN);
-    ObservationRef r2AdvAs =
-        ObservationRef.advertisement("r2", ChannelKind.EBGP, "r3", P2, Field.AS_PATH_LEN);
+    // Verify r3's 2-stage OVERALL_BEST symbolic assumptions contain the relative AS-path relation
+    // (free root k preserved!) and NEVER put LOCAL_PREF on eBGP peers!
+    ObservationRef r1BestAs = ObservationRef.bestRoute("r1", P2, Field.AS_PATH_LEN);
+    ObservationRef r2BestAs = ObservationRef.bestRoute("r2", P2, Field.AS_PATH_LEN);
     AffineConstraint expectedRelativeAs =
-        new AffineConstraint(r2AdvAs, Op.EQ, Value.relativeRef(r1AdvAs, -1L));
+        new AffineConstraint(r2BestAs, Op.EQ, Value.relativeRef(r1BestAs, -1L));
     assertTrue(
-        "r3 must assume relative AS-path relation r2 == r1 - 1, got: " + r3Contract.getAssumptions(),
+        "r3 must assume relative AS-path relation r2.best == r1.best - 1, got: "
+            + r3Contract.getAssumptions(),
         r3Contract.getAssumptions().contains(expectedRelativeAs));
-    // Verify r3 assumes absent-peer negative presence for customer1/customer2 on P2, r1/r2 on P1,
-    // AND post-override bypassed community guard `r2.adv[P2].communities NOT_CONTAINS 400:100`!
+    // Verify 2-stage OVERALL_BEST presence consistency: customer1/r1/r2 are absent on P1,
+    // customer2 originates P1 (`present == true`), AND post-override bypassed community guard
+    // `r2.best[P2].communities NOT_CONTAINS 400:100` is pulled back to r2.best!
     assertTrue(
-        "r3 must assume customer1 does not advertise P2",
+        "r3 must assume customer1 has no route for P1",
         r3Contract.getAssumptions().contains(
             new AffineConstraint(
-                ObservationRef.advertisement("customer1", ChannelKind.EBGP, "r3", P2, Field.PRESENT),
+                ObservationRef.bestRoute("customer1", P1, Field.PRESENT),
                 Op.EQ,
                 Value.ofBool(false))));
     assertTrue(
-        "r3 must assume customer2 does not advertise P2",
+        "r3 must explicitly record incoming customer2 best route on P1",
         r3Contract.getAssumptions().contains(
             new AffineConstraint(
-                ObservationRef.advertisement("customer2", ChannelKind.EBGP, "r3", P2, Field.PRESENT),
-                Op.EQ,
-                Value.ofBool(false))));
-    assertTrue(
-        "r3 must explicitly record incoming blocked customer2 advertisement on P1",
-        r3Contract.getAssumptions().contains(
-            new AffineConstraint(
-                ObservationRef.advertisement("customer2", ChannelKind.EBGP, "r3", P1, Field.PRESENT),
+                ObservationRef.bestRoute("customer2", P1, Field.PRESENT),
                 Op.EQ,
                 Value.ofBool(true))));
     assertTrue(
-        "r3 must assume r1 does not advertise isolated P1",
+        "r3 must assume r1 has no route for isolated P1",
         r3Contract.getAssumptions().contains(
             new AffineConstraint(
-                ObservationRef.advertisement("r1", ChannelKind.EBGP, "r3", P1, Field.PRESENT),
-                Op.EQ,
-                Value.ofBool(false))));
+                ObservationRef.bestRoute("r1", P1, Field.PRESENT), Op.EQ, Value.ofBool(false))));
     assertTrue(
-        "r3 must assume bypassed community guard NOT_CONTAINS 400:100 on r2->r3 P2",
+        "r3 must assume bypassed community guard NOT_CONTAINS 400:100 on r2.best[P2]",
         r3Contract.getAssumptions().contains(
             new AffineConstraint(
-                ObservationRef.advertisement("r2", ChannelKind.EBGP, "r3", P2, Field.COMMUNITIES),
+                ObservationRef.bestRoute("r2", P2, Field.COMMUNITIES),
                 Op.NOT_CONTAINS,
                 Value.ofCommunity(StandardCommunity.of(400, 100)))));
+    // Verify Bidirectional Demand-Driven Pruning: G_r3 must NOT emit unused r3.best.as_path_len
+    // guarantees (neither customer1 nor customer2 consumes r3.best.as_path_len!), AND isp2's
+    // RouteCase for 203.0.113.0/24 must keep as_path_len completely symbolic/free (no concrete 0!).
+    for (AffineConstraint g : r3Contract.getGuarantees()) {
+      assertFalse(
+          "Undemanded r3.best.as_path_len must be pruned from G_r3: " + g,
+          g.getLhs().getStage() == ObservationRef.Stage.BEST_ROUTE
+              && g.getLhs().getField() == Field.AS_PATH_LEN);
+    }
+    CertifiedContract isp2Contract = best.getContracts().getContractsByDevice().get("isp2");
+    assertThat(isp2Contract, is(notNullValue()));
+    for (CertifiedContract.RouteCase rc :
+        isp2Contract.getBehaviorContract().getGuaranteedRouteCases().get(P2)) {
+      for (AffineConstraint c : rc.getRouteConstraints()) {
+        assertFalse(
+            "Single-source diamond root isp2.best[203.0.113.0/24] must stay symbolic (no concrete as_path_len): " + c,
+            c.getLhs().getField() == Field.AS_PATH_LEN);
+      }
+    }
+    // Verify Semantic Minimal-Discharge Pruning: G_r2[203.0.113.0/24] must NOT carry redundant
+    // `as_path_len == isp2.best + 1` since G_r1 (`r1.best == r2.best + 1`) alone discharges A_r3!
+    CertifiedContract r2Contract = best.getContracts().getContractsByDevice().get("r2");
+    assertThat(r2Contract, is(notNullValue()));
+    for (AffineConstraint g : r2Contract.getGuarantees()) {
+      assertFalse(
+          "Semantically redundant r2.best[203.0.113.0/24].as_path_len must be pruned: " + g,
+          g.getLhs().getStage() == ObservationRef.Stage.BEST_ROUTE
+              && P2.equals(g.getLhs().getPrefix())
+              && g.getLhs().getField() == Field.AS_PATH_LEN);
+    }
+    // Verify strictly 1-hop encapsulation of PeerBoundaryAssumptions on r3 (zero isp1/isp2 leakage!).
+    for (CertifiedContract.PeerBoundaryAssumption pba :
+        r3Contract.getBehaviorContract().getPeerBoundaryAssumptions()) {
+      for (CertifiedContract.RouteCase rc : pba.getPeerRouteCases()) {
+        for (AffineConstraint c : rc.getRouteConstraints()) {
+          assertThat(
+              "PeerBoundaryAssumption on r3 must only reference direct peer " + pba.getPeer(),
+              c.getLhs().getOwner(),
+              equalTo(pba.getPeer()));
+          assertFalse(
+              "PeerBoundaryAssumption must not leak 2-hop RELATIVE_REF: " + c,
+              c.getRhs().getKind() == Value.Kind.RELATIVE_REF);
+        }
+      }
+    }
     for (AffineConstraint a : r3Contract.getAssumptions()) {
       assertFalse(
-          "eBGP wire must never contain LOCAL_PREF",
-          a.getLhs().getStage() == Stage.ADVERTISEMENT
-              && a.getLhs().getChannel().getKind() == ChannelKind.EBGP
-              && a.getLhs().getField() == Field.LOCAL_PREF);
+          "Pure eBGP contract must never assume LOCAL_PREF on peer.best",
+          a.getLhs().getField() == Field.LOCAL_PREF);
     }
 
     // Verify customer1 and customer2 did NOT emit bogus looping static OFFERs to r3!
@@ -329,10 +368,8 @@ public final class SymbolicStarLoomE2ETest {
 
     // CRITICAL: r1's CertifiedContract MUST preserve the relative OSPF neighbor metric relation!
     CertifiedContract r1Contract = best.getContracts().getContractsByDevice().get("r1");
-    ObservationRef r2Metric =
-        ObservationRef.advertisement("r2", ChannelKind.OSPF, "r1", pTarget, Field.METRIC);
-    ObservationRef r3Metric =
-        ObservationRef.advertisement("r3", ChannelKind.OSPF, "r1", pTarget, Field.METRIC);
+    ObservationRef r2Metric = ObservationRef.bestRoute("r2", pTarget, Field.METRIC);
+    ObservationRef r3Metric = ObservationRef.bestRoute("r3", pTarget, Field.METRIC);
     // cost(r1->r2)=20, cost(r1->r3)=25 => D_r3 + 25 == D_r2 + 20 => D_r3 == D_r2 - 5!
     AffineConstraint expectedMetricTie =
         new AffineConstraint(r3Metric, Op.EQ, Value.relativeRef(r2Metric, -5L));
@@ -695,18 +732,20 @@ public final class SymbolicStarLoomE2ETest {
     assertTrue(best.getContracts().isFullyCertified());
 
     CertifiedContract r2c = best.getContracts().getContractsByDevice().get("r2");
-    ObservationRef advComms =
-        ObservationRef.advertisement("r1", ChannelKind.EBGP, "r2", pTarget, Field.COMMUNITIES);
+    ObservationRef r1BestComms = ObservationRef.bestRoute("r1", pTarget, Field.COMMUNITIES);
     AffineConstraint posGuard =
-        new AffineConstraint(advComms, Op.CONTAINS, Value.ofCommunity(commPermit));
+        new AffineConstraint(r1BestComms, Op.CONTAINS, Value.ofCommunity(commPermit));
     AffineConstraint negGuard =
-        new AffineConstraint(advComms, Op.NOT_CONTAINS, Value.ofCommunity(commDeny));
-    assertTrue(
-        "r2 contract must include positive matched community guard CONTAINS 500:200, got: "
+        new AffineConstraint(r1BestComms, Op.NOT_CONTAINS, Value.ofCommunity(commDeny));
+    // In 2-stage Slice(r2), Stage A (`r1`'s `TAG_OUT` export) unconditionally adds 500:200,
+    // so A_r2 must NOT redundantly require r1.best to already carry 500:200, while it MUST require
+    // r1.best NOT_CONTAINS 65000:666!
+    assertFalse(
+        "Stage A (`TAG_OUT`) adds 500:200 inside Slice(r2), so A_r2 must NOT over-constrain r1.best to already carry 500:200: "
             + r2c.getAssumptions(),
         r2c.getAssumptions().contains(posGuard));
     assertTrue(
-        "r2 contract must include negative bypassed community guard NOT_CONTAINS 65000:666, got: "
+        "r2 contract must include negative bypassed community guard NOT_CONTAINS 65000:666 on r1.best, got: "
             + r2c.getAssumptions(),
         r2c.getAssumptions().contains(negGuard));
   }

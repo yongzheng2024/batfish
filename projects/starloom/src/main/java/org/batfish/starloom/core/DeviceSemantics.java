@@ -228,14 +228,23 @@ public final class DeviceSemantics {
     }
   }
 
-  /** Record of one defeated BGP competitor paired with the exact decisive criterion. */
+  /** Record of one defeated BGP competitor paired with the exact decisive criterion (and eliminator for MED). */
   public static final class DefeatedCompetitor {
     @Nonnull public final BgpCandidate candidate;
     @Nonnull public final DefeatReason reason;
+    @Nullable public final String defeatedBySender;
 
     public DefeatedCompetitor(@Nonnull BgpCandidate candidate, @Nonnull DefeatReason reason) {
+      this(candidate, reason, null);
+    }
+
+    public DefeatedCompetitor(
+        @Nonnull BgpCandidate candidate,
+        @Nonnull DefeatReason reason,
+        @Nullable String defeatedBySender) {
       this.candidate = requireNonNull(candidate, "candidate");
       this.reason = requireNonNull(reason, "reason");
+      this.defeatedBySender = defeatedBySender;
     }
   }
 
@@ -364,27 +373,41 @@ public final class DeviceSemantics {
     survivors = next;
 
     // Stage 5: RFC 4271 §9.1.2.2(c) MED elimination — per neighboring-AS group unless alwaysCompareMed!
-    // Guaranteed order-independent and cycle-free (eliminates non-transitive Comparator bugs!).
+    // Guaranteed order-independent and cycle-free (eliminates non-transitive Comparator bugs!), and
+    // records the exact same-AS eliminator sender so CertifiedContract builds sound MED proofs.
     if (cfg.isAlwaysCompareMed()) {
       long minMed = Long.MAX_VALUE;
+      String minMedSender = null;
       for (BgpCandidate c : survivors) {
-        minMed = Math.min(minMed, c.importedAttrs.getMed().getConcreteWitness());
+        long med = c.importedAttrs.getMed().getConcreteWitness();
+        if (med < minMed
+            || (med == minMed && (minMedSender == null || c.sender.compareTo(minMedSender) < 0))) {
+          minMed = med;
+          minMedSender = c.sender;
+        }
       }
       next = new ArrayList<>();
       for (BgpCandidate c : survivors) {
         if (c.importedAttrs.getMed().getConcreteWitness() == minMed) {
           next.add(c);
         } else {
-          defeated.add(new DefeatedCompetitor(c, DefeatReason.HIGHER_MED));
+          defeated.add(new DefeatedCompetitor(c, DefeatReason.HIGHER_MED, minMedSender));
         }
       }
       survivors = next;
     } else {
       Map<String, Long> minMedByNas = new HashMap<>();
+      Map<String, String> minMedSenderByNas = new HashMap<>();
       for (BgpCandidate c : survivors) {
         String nasKey = Objects.toString(c.importedAttrs.getNeighboringAs(), "<INTERNAL>");
         long med = c.importedAttrs.getMed().getConcreteWitness();
-        minMedByNas.merge(nasKey, med, Math::min);
+        Long cur = minMedByNas.get(nasKey);
+        if (cur == null
+            || med < cur
+            || (med == cur && c.sender.compareTo(minMedSenderByNas.get(nasKey)) < 0)) {
+          minMedByNas.put(nasKey, med);
+          minMedSenderByNas.put(nasKey, c.sender);
+        }
       }
       next = new ArrayList<>();
       for (BgpCandidate c : survivors) {
@@ -393,7 +416,8 @@ public final class DeviceSemantics {
         if (med == minMedByNas.get(nasKey)) {
           next.add(c);
         } else {
-          defeated.add(new DefeatedCompetitor(c, DefeatReason.HIGHER_MED));
+          defeated.add(
+              new DefeatedCompetitor(c, DefeatReason.HIGHER_MED, minMedSenderByNas.get(nasKey)));
         }
       }
       survivors = next;
@@ -656,6 +680,10 @@ public final class DeviceSemantics {
     public final long effectiveLpShift;
     @Nonnull public final ImmutableSortedSet<StandardCommunity> matchedCommunities;
     @Nonnull public final ImmutableSortedSet<StandardCommunity> excludedBypassedCommunities;
+    @Nonnull public final ImmutableSortedSet<StandardCommunity> addedCommunities;
+    @Nonnull public final ImmutableSortedSet<StandardCommunity> removedCommunities;
+    public final boolean replacedAllCommunities;
+    @Nonnull public final ImmutableList<TransferRouteDiff> appliedOverrides;
     public final boolean hasUnenumerableBypassedGuard;
     public final boolean hasUnsupportedAttributeTransform;
     public final boolean baselineEvaluated;
@@ -682,6 +710,10 @@ public final class DeviceSemantics {
           0L,
           matchedCommunities,
           excludedBypassedCommunities,
+          Collections.emptySet(),
+          Collections.emptySet(),
+          false,
+          Collections.emptyList(),
           hasUnenumerableBypassedGuard,
           false,
           baselineEvaluated);
@@ -701,6 +733,44 @@ public final class DeviceSemantics {
         boolean hasUnenumerableBypassedGuard,
         boolean hasUnsupportedAttributeTransform,
         boolean baselineEvaluated) {
+      this(
+          permitted,
+          outputAttrs,
+          overwroteLocalPref,
+          overwroteMed,
+          overwroteNextHop,
+          effectivePrependDelta,
+          effectiveMedShift,
+          effectiveLpShift,
+          matchedCommunities,
+          excludedBypassedCommunities,
+          Collections.emptySet(),
+          Collections.emptySet(),
+          false,
+          Collections.emptyList(),
+          hasUnenumerableBypassedGuard,
+          hasUnsupportedAttributeTransform,
+          baselineEvaluated);
+    }
+
+    public PolicyEvalTrace(
+        boolean permitted,
+        @Nullable BgpRouteAttrs outputAttrs,
+        boolean overwroteLocalPref,
+        boolean overwroteMed,
+        boolean overwroteNextHop,
+        long effectivePrependDelta,
+        long effectiveMedShift,
+        long effectiveLpShift,
+        @Nonnull Collection<StandardCommunity> matchedCommunities,
+        @Nonnull Collection<StandardCommunity> excludedBypassedCommunities,
+        @Nonnull Collection<StandardCommunity> addedCommunities,
+        @Nonnull Collection<StandardCommunity> removedCommunities,
+        boolean replacedAllCommunities,
+        @Nonnull List<TransferRouteDiff> appliedOverrides,
+        boolean hasUnenumerableBypassedGuard,
+        boolean hasUnsupportedAttributeTransform,
+        boolean baselineEvaluated) {
       this.permitted = permitted;
       this.outputAttrs = outputAttrs;
       this.overwroteLocalPref = overwroteLocalPref;
@@ -711,6 +781,10 @@ public final class DeviceSemantics {
       this.effectiveLpShift = effectiveLpShift;
       this.matchedCommunities = ImmutableSortedSet.copyOf(matchedCommunities);
       this.excludedBypassedCommunities = ImmutableSortedSet.copyOf(excludedBypassedCommunities);
+      this.addedCommunities = ImmutableSortedSet.copyOf(addedCommunities);
+      this.removedCommunities = ImmutableSortedSet.copyOf(removedCommunities);
+      this.replacedAllCommunities = replacedAllCommunities;
+      this.appliedOverrides = ImmutableList.copyOf(appliedOverrides);
       this.hasUnenumerableBypassedGuard = hasUnenumerableBypassedGuard;
       this.hasUnsupportedAttributeTransform = hasUnsupportedAttributeTransform;
       this.baselineEvaluated = baselineEvaluated;
@@ -729,6 +803,10 @@ public final class DeviceSemantics {
           0L,
           Collections.emptySet(),
           Collections.emptySet(),
+          Collections.emptySet(),
+          Collections.emptySet(),
+          false,
+          Collections.emptyList(),
           false,
           false,
           false);
@@ -782,7 +860,23 @@ public final class DeviceSemantics {
     for (TransferRouteDiff d : overrides) {
       if (d.getOperation() == TransferRouteDiff.OperationKind.BLOCK_ROUTE) {
         return new PolicyEvalTrace(
-            false, null, false, false, false, 0L, Collections.emptySet(), Collections.emptySet(), false, false);
+            false,
+            null,
+            false,
+            false,
+            false,
+            0L,
+            0L,
+            0L,
+            Collections.emptySet(),
+            Collections.emptySet(),
+            Collections.emptySet(),
+            Collections.emptySet(),
+            false,
+            overrides,
+            false,
+            false,
+            false);
       }
     }
 
@@ -798,6 +892,9 @@ public final class DeviceSemantics {
     long baseLpShift = 0L;
     Set<StandardCommunity> matchedComms = new TreeSet<>();
     Set<StandardCommunity> excludedComms = new TreeSet<>();
+    Set<StandardCommunity> baseAddedComms = new TreeSet<>();
+    Set<StandardCommunity> baseRemovedComms = new TreeSet<>();
+    boolean baseReplacedAllComms = false;
     boolean unenumerableBypass = false;
     boolean unsupportedAttrTransform = false;
     boolean baselineEvaluated = false;
@@ -866,6 +963,14 @@ public final class DeviceSemantics {
         }
         Bgpv4Route outRoute = outBuilder.build();
         basePrependDelta = outRoute.getAsPath().length() - inRoute.getAsPath().length();
+
+        // Exact community transformation provenance (detects unconditional add/remove/replace even
+        // when the witness input already carries the added community!).
+        CommunityTransformClass commClass =
+            classifyCommunityTransform(policy, inRoute, outRoute, envDir, matchedComms);
+        baseAddedComms.addAll(commClass.added);
+        baseRemovedComms.addAll(commClass.removed);
+        baseReplacedAllComms = commClass.replacedAll;
 
         // Exact 3-point linearity + constant classification (distinguishes `set metric 50` from
         // `set metric +10` AND flags non-affine conditional transforms as UNSUPPORTED!).
@@ -938,6 +1043,10 @@ public final class DeviceSemantics {
           baseLpShift,
           matchedComms,
           excludedComms,
+          baseAddedComms,
+          baseRemovedComms,
+          baseReplacedAllComms,
+          Collections.emptyList(),
           unenumerableBypass,
           unsupportedAttrTransform,
           baselineEvaluated);
@@ -980,9 +1089,16 @@ public final class DeviceSemantics {
           false,
           false,
           0L,
+          0L,
+          0L,
           matchedComms,
           excludedComms,
+          Collections.emptySet(),
+          Collections.emptySet(),
+          false,
+          overrides,
           unenumerableBypass,
+          false,
           baselineEvaluated);
     }
 
@@ -1018,6 +1134,14 @@ public final class DeviceSemantics {
     outComms.removeAll(delComms);
     outComms.addAll(addComms);
 
+    Set<StandardCommunity> finalAdded = new TreeSet<>(baselinePermitted ? baseAddedComms : Collections.emptySet());
+    finalAdded.removeAll(delComms);
+    finalAdded.addAll(addComms);
+    Set<StandardCommunity> finalRemoved = new TreeSet<>(baselinePermitted ? baseRemovedComms : Collections.emptySet());
+    finalRemoved.removeAll(addComms);
+    finalRemoved.addAll(delComms);
+    boolean finalReplacedAll = baselinePermitted && baseReplacedAllComms;
+
     // If ALLOW_ROUTE bypassed a denied baseline, baseline guards do not apply to the allow branch.
     Set<StandardCommunity> finalMatched = baselinePermitted ? matchedComms : Collections.emptySet();
     Set<StandardCommunity> finalExcluded = baselinePermitted ? excludedComms : Collections.emptySet();
@@ -1051,9 +1175,97 @@ public final class DeviceSemantics {
         finalLpShift,
         finalMatched,
         finalExcluded,
+        finalAdded,
+        finalRemoved,
+        finalReplacedAll,
+        overrides,
         finalUnenum,
         finalUnsupAttr,
         baselineEvaluated);
+  }
+
+  private static final StandardCommunity PROBE_COMMUNITY = StandardCommunity.of(65534, 65534);
+
+  private static final class CommunityTransformClass {
+    final Set<StandardCommunity> added;
+    final Set<StandardCommunity> removed;
+    final boolean replacedAll;
+
+    CommunityTransformClass(
+        Set<StandardCommunity> added, Set<StandardCommunity> removed, boolean replacedAll) {
+      this.added = added;
+      this.removed = removed;
+      this.replacedAll = replacedAll;
+    }
+  }
+
+  /**
+   * Probes a permitted baseline {@link RoutingPolicy} to classify exact community additions,
+   * deletions, and full-set replacements without relying on witness input==output equality.
+   */
+  private static CommunityTransformClass classifyCommunityTransform(
+      RoutingPolicy policy,
+      Bgpv4Route baseIn,
+      Bgpv4Route baseOut,
+      Environment.Direction dir,
+      Set<StandardCommunity> matchedComms) {
+    Set<StandardCommunity> inComms = baseIn.getStandardCommunities();
+    Set<StandardCommunity> outComms = baseOut.getStandardCommunities();
+    Set<StandardCommunity> added = new TreeSet<>();
+    Set<StandardCommunity> removed = new TreeSet<>();
+
+    for (StandardCommunity c : outComms) {
+      if (!inComms.contains(c)) {
+        added.add(c);
+      }
+    }
+    for (StandardCommunity c : inComms) {
+      if (!outComms.contains(c)) {
+        removed.add(c);
+      }
+    }
+
+    boolean replacedAll = false;
+    // Probe 1: add sentinel community to test whether the policy replaces the whole community set.
+    if (!inComms.contains(PROBE_COMMUNITY)) {
+      Set<org.batfish.datamodel.bgp.community.Community> withProbe =
+          new java.util.HashSet<>(baseIn.getCommunities().getCommunities());
+      withProbe.add(PROBE_COMMUNITY);
+      Bgpv4Route probeIn = baseIn.toBuilder().setCommunities(withProbe).build();
+      Bgpv4Route.Builder probeOut = probeIn.toBuilder();
+      if (dir == Environment.Direction.OUT) {
+        probeOut.setNextHopIp(Route.UNSET_ROUTE_NEXT_HOP_IP);
+      }
+      if (policy.process(probeIn, probeOut, dir)) {
+        if (!probeOut.build().getStandardCommunities().contains(PROBE_COMMUNITY)) {
+          replacedAll = true;
+          added.addAll(outComms);
+        }
+      }
+    }
+
+    // Probe 2: for communities present in BOTH input and output that were not matched as a guard,
+    // probe removing `c` from input to distinguish `set community c additive` from passthrough!
+    if (!replacedAll) {
+      for (StandardCommunity c : inComms) {
+        if (!outComms.contains(c) || matchedComms.contains(c)) {
+          continue;
+        }
+        Set<org.batfish.datamodel.bgp.community.Community> withoutC =
+            new java.util.HashSet<>(baseIn.getCommunities().getCommunities());
+        withoutC.remove(c);
+        Bgpv4Route probeIn = baseIn.toBuilder().setCommunities(withoutC).build();
+        Bgpv4Route.Builder probeOut = probeIn.toBuilder();
+        if (dir == Environment.Direction.OUT) {
+          probeOut.setNextHopIp(Route.UNSET_ROUTE_NEXT_HOP_IP);
+        }
+        if (policy.process(probeIn, probeOut, dir)
+            && probeOut.build().getStandardCommunities().contains(c)) {
+          added.add(c);
+        }
+      }
+    }
+    return new CommunityTransformClass(added, removed, replacedAll);
   }
 
   /**

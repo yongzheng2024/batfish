@@ -71,6 +71,7 @@ public final class SymbolicStarLoomEngine {
     private final int _maxHopDepth;
     private final int _maxMessages;
     private final boolean _firstOptimalOnly;
+    private final int _maxDiverseSolutions;
 
     public Config(
         int maxSupportWeight,
@@ -78,7 +79,7 @@ public final class SymbolicStarLoomEngine {
         int maxHopDepth,
         int maxMessages,
         boolean firstOptimalOnly) {
-      this(maxSupportWeight, maxSimulations, 3, maxHopDepth, maxMessages, firstOptimalOnly);
+      this(maxSupportWeight, maxSimulations, 3, maxHopDepth, maxMessages, firstOptimalOnly, 1);
     }
 
     public Config(
@@ -88,18 +89,40 @@ public final class SymbolicStarLoomEngine {
         int maxHopDepth,
         int maxMessages,
         boolean firstOptimalOnly) {
-      checkArgument(maxSupportWeight >= 0 && maxSimulations > 0 && maxDepth >= 1);
+      this(maxSupportWeight, maxSimulations, maxDepth, maxHopDepth, maxMessages, firstOptimalOnly, 1);
+    }
+
+    public Config(
+        int maxSupportWeight,
+        int maxSimulations,
+        int maxDepth,
+        int maxHopDepth,
+        int maxMessages,
+        boolean firstOptimalOnly,
+        int maxDiverseSolutions) {
+      checkArgument(
+          maxSupportWeight >= 0
+              && maxSimulations > 0
+              && maxDepth >= 1
+              && maxDiverseSolutions >= 1);
       _maxSupportWeight = maxSupportWeight;
       _maxSimulations = maxSimulations;
       _maxDepth = maxDepth;
       _maxHopDepth = maxHopDepth;
       _maxMessages = maxMessages;
       _firstOptimalOnly = firstOptimalOnly;
+      _maxDiverseSolutions = maxDiverseSolutions;
     }
 
     @Nonnull
     public static Config defaults() {
-      return new Config(12, 80, 3, 4, 256, true);
+      return new Config(12, 80, 3, 4, 256, true, 1);
+    }
+
+    /** Returns a flexible Top-K config that explores up to {@code k} distinct repair-location contracts. */
+    @Nonnull
+    public static Config topKDiverse(int k) {
+      return new Config(12, 120, 3, 4, 384, false, Math.max(1, k));
     }
 
     public int getMaxSupportWeight() {
@@ -124,6 +147,10 @@ public final class SymbolicStarLoomEngine {
 
     public boolean isFirstOptimalOnly() {
       return _firstOptimalOnly;
+    }
+
+    public int getMaxDiverseSolutions() {
+      return _maxDiverseSolutions;
     }
   }
 
@@ -328,12 +355,17 @@ public final class SymbolicStarLoomEngine {
               SearchTerminationStatus.OPTIMAL_WITHIN_DECLARED_SPACE,
               ImmutableList.of());
         }
+        // Never report NO_SOLUTION_IN_SPACE when a feasible witness exists but certification failed!
+        SearchTerminationStatus failStatus =
+            syn.getStatus() == CapabilityProfile.CertificationStatus.UNSUPPORTED
+                ? SearchTerminationStatus.UNSUPPORTED
+                : SearchTerminationStatus.EXHAUSTED_BUDGET;
         return new EngineResult(
             ImmutableList.of(),
             1,
             0,
             ImmutableList.of(),
-            SearchTerminationStatus.NO_SOLUTION_IN_SPACE,
+            failStatus,
             syn.getCertificationErrors());
       }
       // Baseline localizer said all satisfied, but Clean Core semantics detected a real violation
@@ -459,20 +491,30 @@ public final class SymbolicStarLoomEngine {
     }
 
     List<SymbolicSolution> solutions = new ArrayList<>();
+    Set<String> seenLocationSignatures = new TreeSet<>();
     CostTuple bestCost = null;
     int simulationsRun = 0;
     int totalMessages = negotiator.getMessagesDispatched();
     List<TraceEvent> allTrace = new ArrayList<>(negotiator.getTrace());
     List<String> unsupportedDiagnostics = new ArrayList<>();
 
+    // Precompute exact baseline forward wavefront once for O(|dirtyPrefixes|) candidate reuse!
+    SimulationResult baselineWaveCache =
+        SymbolicRouteSimulator.simulate(
+            baseSnapshot, baseInspector, Collections.emptyList(), intents);
+
     while (!pq.isEmpty() && simulationsRun < config.getMaxSimulations()) {
       CandidateNode node = pq.poll();
-      if (bestCost != null && node.cost.compareTo(bestCost) > 0) {
+      boolean needMoreDiverse =
+          !config.isFirstOptimalOnly()
+              && seenLocationSignatures.size() < config.getMaxDiverseSolutions();
+      if (bestCost != null && node.cost.compareTo(bestCost) > 0 && !needMoreDiverse) {
         break;
       }
 
       SimulationResult sim =
-          SymbolicRouteSimulator.simulate(baseSnapshot, baseInspector, node.diffs, intents);
+          SymbolicRouteSimulator.simulate(
+              baseSnapshot, baseInspector, node.diffs, intents, baselineWaveCache);
       simulationsRun++;
       if (!sim.isSupportedByCapabilityProfile() && unsupportedDiagnostics.isEmpty()) {
         unsupportedDiagnostics.addAll(sim.getCapabilityReport().getUnsupportedReasons());
@@ -486,6 +528,11 @@ public final class SymbolicStarLoomEngine {
           solutions.add(
               new SymbolicSolution(
                   node.diffs, node.cost, sim.getConvergedRibDiffCount(), sim, syn));
+          Set<String> locObjs = new TreeSet<>();
+          for (TransferRouteDiff d : node.diffs) {
+            locObjs.add(d.getTarget().objectId());
+          }
+          seenLocationSignatures.add(locObjs.toString());
           if (bestCost == null || node.cost.compareTo(bestCost) < 0) {
             bestCost = node.cost;
           }
@@ -495,7 +542,7 @@ public final class SymbolicStarLoomEngine {
         }
       }
 
-      if (bestCost != null) {
+      if (bestCost != null && !needMoreDiverse) {
         // Already found a solution at bestCost; do not expand deeper branches strictly above it.
         continue;
       }

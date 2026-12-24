@@ -540,6 +540,13 @@ class UnitTranslator:
                 count_expr = z3.Sum(*[z3.If(c, z3.IntVal(1), z3.IntVal(0)) for c in all_ctrls])
                 return z3.Implies(guard, compare_int(count_expr, op, z3.IntVal(int(rhs['value']))))
 
+            if field == 'LOCALLY_ACCEPTED':
+                # Local sink acceptance is natively encoded via CONNECTED/LOCAL routing on dev.
+                self.warnings.append(
+                    f'Skipping FORWARDING/LOCALLY_ACCEPTED on {dev} (covered natively by local routing)'
+                )
+                return None
+
             if field == 'LOAD_BALANCING_MATCH':
                 k = int(qualifier)
                 val = bool(rhs['value'])
