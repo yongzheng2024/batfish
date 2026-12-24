@@ -108,7 +108,7 @@ class PropertyAdder {
   }
 
   /** Terminate only on local receipt or a permitted exit from the modeled network. */
-  private BoolExpr delivered(List<GraphEdge> edges, Set<GraphEdge> destinations) {
+  BoolExpr delivered(List<GraphEdge> edges, Set<GraphEdge> destinations) {
     BoolExpr result = _encoderSlice.mkFalse();
     for (GraphEdge edge : edges) {
       if (edge.isAbstract() || edge.isNullEdge() || !destinations.contains(edge)) {

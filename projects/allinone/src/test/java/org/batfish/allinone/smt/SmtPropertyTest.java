@@ -52,7 +52,7 @@ public class SmtPropertyTest {
     }
 
     /**
-     * Test network property: Reachability (or Isolation with negated) via SMT.
+     * Verify the selected global forwarding property via SMT.
      * You can set node failures (or not) or edge failures (or not).
      */
     @Test

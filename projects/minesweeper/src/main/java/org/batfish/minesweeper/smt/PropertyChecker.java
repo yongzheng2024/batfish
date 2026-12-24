@@ -23,6 +23,7 @@ import java.util.SortedMap;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -675,6 +676,51 @@ public class PropertyChecker {
           return eqVars;
         },
         (vp) -> new SmtOneAnswerElement(vp.getResult()));
+  }
+
+  private AnswerElement checkForwardingProperty(
+      NetworkSnapshot snapshot,
+      HeaderLocationQuestion q,
+      BiFunction<ForwardingProperty, Set<String>, Map<String, BoolExpr>> predicate) {
+    // Use concrete router identities for sources, neighbors, waypoints and delivery.
+    HeaderLocationQuestion copy = new HeaderLocationQuestion(q);
+    copy.setUseAbstraction(false);
+    return checkProperty(
+        snapshot,
+        copy,
+        (enc, sources, ports) ->
+            predicate.apply(new ForwardingProperty(enc.getMainSlice(), ports), sources),
+        vp -> new SmtOneAnswerElement(vp.getResult()));
+  }
+
+  /** Require at least one successful path for each source and packet. */
+  public AnswerElement checkReachabilityNew(NetworkSnapshot snapshot, HeaderLocationQuestion q) {
+    return checkForwardingProperty(snapshot, q, ForwardingProperty::reachability);
+  }
+
+  /** Require no successful path for each source and packet. */
+  public AnswerElement checkIsolationNew(NetworkSnapshot snapshot, HeaderLocationQuestion q) {
+    return checkForwardingProperty(snapshot, q, ForwardingProperty::isolation);
+  }
+
+  /** Count distinct data-plane neighbors at each reachable source, before downstream filtering. */
+  public AnswerElement checkLoadBalancingNew(
+      NetworkSnapshot snapshot, HeaderLocationQuestion q, int numRoutes) {
+    if (numRoutes < 2) {
+      throw new IllegalArgumentException("numRoutes must be at least 2");
+    }
+    return checkForwardingProperty(
+        snapshot, q, (property, sources) -> property.loadBalancing(sources, numRoutes));
+  }
+
+  /** Require a successful delivery and exclude any successful path bypassing the waypoint. */
+  public AnswerElement checkWaypointingNew(
+      NetworkSnapshot snapshot, HeaderLocationQuestion q, String waypoint) {
+    if (waypoint == null || waypoint.trim().isEmpty()) {
+      throw new IllegalArgumentException("waypoint must be a router name");
+    }
+    return checkForwardingProperty(
+        snapshot, q, (property, sources) -> property.waypointing(sources, waypoint));
   }
 
   /*

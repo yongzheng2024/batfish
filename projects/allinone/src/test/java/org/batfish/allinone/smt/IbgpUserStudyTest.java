@@ -80,7 +80,9 @@ public class IbgpUserStudyTest {
                                 .getNode()
                                 .getName()
                                 .equals(property.get("finalNodeRegex").asText()));
-        observed.add(property.path("negate").asBoolean(false) ? !reached : reached);
+        boolean satisfied =
+            property.path("type").asText().equals("isolation_new") ? !reached : reached;
+        observed.add(property.path("negate").asBoolean(false) ? !satisfied : satisfied);
         for (Trace trace : traces) {
           Map<String, Object> entry = new LinkedHashMap<>();
           entry.put("destination", destination.toString());
