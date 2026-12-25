@@ -66,6 +66,8 @@ import org.batfish.starloom.reactive.StarLoomEngine.StarLoomResult;
 import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
 import org.batfish.starloom.sim.PolicySliceInspector;
+import org.batfish.starloom.slice.SlicePartitioner.PartitionObject;
+import org.batfish.starloom.slice.SlicePartitioner.RepairPartition;
 import org.batfish.starloom.slice.SliceModel.SliceAction;
 import org.batfish.starloom.slice.SliceNegotiator.SearchConfig;
 import org.batfish.starloom.slice.SliceStarLoom;
@@ -804,14 +806,24 @@ public final class StarLoomHandoffExporter {
       unit.put(
           "peerBindings",
           buildCleanPeerBindings(device, vrf, cc, allTargetPrefixes, base, null));
+      List<RepairPartition> devPartitions =
+          res.partitionsByDevice.getOrDefault(device, com.google.common.collect.ImmutableList.of());
+      unit.put("repairPartitions", serializeRepairPartitions(devPartitions));
       allSliceUnits.add(unit);
       if (cc.isModified()) {
         synthesisUnits.add(unit);
         Path devUnitDir = unitsDir.resolve(device);
         exportIsolatedDeviceSlice(configsDir, device, allTargetPrefixes, devUnitDir);
+        StringBuilder summary = new StringBuilder(formatCleanContractSummary(cc));
+        if (!devPartitions.isEmpty()) {
+          summary.append("  repairPartitions (StarLoom Component 3):\n");
+          for (RepairPartition part : devPartitions) {
+            summary.append("    ").append(part.formatSummary()).append('\n');
+          }
+        }
         Files.write(
             devUnitDir.resolve("contract_summary.txt"),
-            formatCleanContractSummary(cc).getBytes(StandardCharsets.UTF_8));
+            summary.toString().getBytes(StandardCharsets.UTF_8));
       }
     }
 
@@ -840,6 +852,63 @@ public final class StarLoomHandoffExporter {
     System.out.printf(
         "[Handoff SlicePE] Wrote %s (%d modified unit(s), %d total slice unit(s))%n",
         handoffPath, synthesisUnits.size(), allSliceUnits.size());
+  }
+
+  private static List<Map<String, Object>> serializeRepairPartitions(
+      List<RepairPartition> partitions) {
+    List<Map<String, Object>> out = new ArrayList<>();
+    for (RepairPartition part : partitions) {
+      Map<String, Object> m = new LinkedHashMap<>();
+      m.put("partitionId", part.partitionId);
+      m.put("device", part.device);
+      m.put("hasRepair", part.hasRepair);
+      List<String> rp = new ArrayList<>();
+      for (Prefix p : part.repairPrefixes) {
+        rp.add(p.toString());
+      }
+      List<String> pp = new ArrayList<>();
+      for (Prefix p : part.protectedPrefixes) {
+        pp.add(p.toString());
+      }
+      List<String> ap = new ArrayList<>();
+      for (Prefix p : part.allPrefixes) {
+        ap.add(p.toString());
+      }
+      m.put("repairPrefixes", rp);
+      m.put("protectedPrefixes", pp);
+      m.put("allPrefixes", ap);
+      m.put("activeEdges", new ArrayList<>(part.activeEdges));
+      m.put("affectedEdges", new ArrayList<>(part.affectedEdges));
+      List<Map<String, String>> objs = new ArrayList<>();
+      for (PartitionObject obj : part.objects) {
+        Map<String, String> om = new LinkedHashMap<>();
+        om.put("device", obj.device);
+        om.put("kind", obj.kind);
+        om.put("name", obj.name);
+        objs.add(om);
+      }
+      List<Map<String, String>> affObjs = new ArrayList<>();
+      for (PartitionObject obj : part.affectedEdgeObjects) {
+        Map<String, String> om = new LinkedHashMap<>();
+        om.put("device", obj.device);
+        om.put("kind", obj.kind);
+        om.put("name", obj.name);
+        affObjs.add(om);
+      }
+      List<Map<String, String>> shared = new ArrayList<>();
+      for (PartitionObject obj : part.sharedObjects) {
+        Map<String, String> om = new LinkedHashMap<>();
+        om.put("device", obj.device);
+        om.put("kind", obj.kind);
+        om.put("name", obj.name);
+        shared.add(om);
+      }
+      m.put("objects", objs);
+      m.put("affectedEdgeObjects", affObjs);
+      m.put("sharedObjects", shared);
+      out.add(m);
+    }
+    return out;
   }
 
   private static Map<String, Object> serializeCleanContract(CertifiedContract cc) {

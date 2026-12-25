@@ -2,6 +2,8 @@ package org.batfish.starloom.slice;
 
 import static java.util.Objects.requireNonNull;
 
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSortedMap;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -18,6 +20,7 @@ import org.batfish.starloom.core.SymbolicExpr.AffineConstraint;
 import org.batfish.starloom.model.SpecPredicate;
 import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
+import org.batfish.starloom.slice.SlicePartitioner.RepairPartition;
 import org.batfish.starloom.slice.SliceModel.LocalIntent;
 import org.batfish.starloom.slice.SliceModel.SliceAction;
 import org.batfish.starloom.slice.SliceNegotiator.NegotiationResult;
@@ -35,16 +38,19 @@ public final class SliceStarLoom {
     @Nonnull public final SliceNetwork network;
     @Nonnull public final NegotiationResult negotiation;
     @Nullable public final SynthesisBundle contracts;
+    @Nonnull public final ImmutableSortedMap<String, ImmutableList<RepairPartition>> partitionsByDevice;
 
     public SliceResult(
         boolean solved,
         @Nonnull SliceNetwork network,
         @Nonnull NegotiationResult negotiation,
-        @Nullable SynthesisBundle contracts) {
+        @Nullable SynthesisBundle contracts,
+        @Nonnull Map<String, ImmutableList<RepairPartition>> partitionsByDevice) {
       this.solved = solved;
       this.network = requireNonNull(network, "network");
       this.negotiation = requireNonNull(negotiation, "negotiation");
       this.contracts = contracts;
+      this.partitionsByDevice = ImmutableSortedMap.copyOf(partitionsByDevice);
     }
 
     /** Formats a human-readable summary of actions, message counts, and certified contracts. */
@@ -78,6 +84,13 @@ public final class SliceStarLoom {
             .append("]:\n");
         if (!cc.getAffectedEdges().isEmpty()) {
           sb.append("    affectedEdges: ").append(cc.getAffectedEdges()).append('\n');
+        }
+        ImmutableList<RepairPartition> devPartitions = partitionsByDevice.get(cc.getOwner());
+        if (devPartitions != null && !devPartitions.isEmpty()) {
+          sb.append("    repairPartitions:\n");
+          for (RepairPartition part : devPartitions) {
+            sb.append("      ").append(part.formatSummary()).append('\n');
+          }
         }
         sb.append("    assume (A_R):\n");
         for (AffineConstraint a : cc.getAssumptions()) {
@@ -145,7 +158,11 @@ public final class SliceStarLoom {
     SliceNetwork net = SliceNetwork.fromSnapshot(snap, intents);
     NegotiationResult neg = SliceNegotiator.solve(net, config);
     SynthesisBundle bundle = neg.solved ? SliceContractBuilder.buildContracts(net, neg) : null;
-    return new SliceResult(neg.solved, net, neg, bundle);
+    ImmutableSortedMap<String, ImmutableList<RepairPartition>> partitions =
+        bundle != null
+            ? SlicePartitioner.partitionAll(net, neg, bundle)
+            : ImmutableSortedMap.of();
+    return new SliceResult(neg.solved, net, neg, bundle, partitions);
   }
 
   /** CLI entry point: {@code SliceStarLoom <configsDir> <specsCsv> [--all]}. */

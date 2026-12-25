@@ -23,6 +23,7 @@ import org.batfish.starloom.core.CertifiedContract.SynthesisBundle;
 import org.batfish.starloom.core.ObservationRef;
 import org.batfish.starloom.core.ObservationRef.Field;
 import org.batfish.starloom.core.SymbolicExpr.AffineConstraint;
+import org.batfish.starloom.core.SymbolicExpr.ConstantSource;
 import org.batfish.starloom.core.SymbolicExpr.Op;
 import org.batfish.starloom.core.SymbolicExpr.Value;
 import org.batfish.starloom.fixtures.IosFixtures;
@@ -31,6 +32,8 @@ import org.batfish.starloom.model.SpecPredicate.SourceLabel;
 import org.batfish.starloom.model.SpecPredicate.Type;
 import org.batfish.starloom.sim.BatfishSimulationAdapter;
 import org.batfish.starloom.sim.BatfishSimulationAdapter.SimulationSnapshot;
+import org.batfish.starloom.slice.SlicePartitioner.PartitionObject;
+import org.batfish.starloom.slice.SlicePartitioner.RepairPartition;
 import org.batfish.starloom.slice.SliceModel.LocalIntent;
 import org.batfish.starloom.slice.SliceModel.OfferMessage;
 import org.batfish.starloom.slice.SliceModel.SliceAction;
@@ -218,15 +221,24 @@ public final class SliceStarLoomTest {
     // G_r3 guarantees 2-way ECMP on 203.0.113.0/24 and ABSENT on 192.168.129.0/24!
     assertThat(r3.getBehaviorContract().getGuaranteedRouteCases().get(p203).size(), is(2));
     assertThat(r3.getBehaviorContract().getGuaranteedRouteCases().get(p129), is(empty()));
-    // A_r3 assumes strictly 1-hop r2.best[203].len == r1.best[203].len - 1 and 500:200 on r2!
+    // A_r3 assumes strictly 1-hop concrete forward-propagated lengths on unchanged upstream
+    // (isp2=0 -> r2=1 -> r1=2 on 203.0.113.0/24; isp1/2=0 -> r1=1, r2=1 on 192/198) + 500:200!
     assertTrue(
-        "A_r3 must assume r2.best[203].len == r1.best[203].len - 1",
+        "A_r3 must assume concrete r1.best[203].len == 2 (forward-propagated from unchanged isp2->r2->r1)",
+        r3.getAssumptions()
+            .contains(
+                new AffineConstraint(
+                    ObservationRef.bestRoute("r1", p203, Field.AS_PATH_LEN),
+                    Op.EQ,
+                    Value.ofLong(2L, ConstantSource.PROTOCOL_SEMANTICS))));
+    assertTrue(
+        "A_r3 must assume concrete r2.best[203].len == 1 (forward-propagated from unchanged isp2->r2)",
         r3.getAssumptions()
             .contains(
                 new AffineConstraint(
                     ObservationRef.bestRoute("r2", p203, Field.AS_PATH_LEN),
                     Op.EQ,
-                    Value.relativeRef(ObservationRef.bestRoute("r1", p203, Field.AS_PATH_LEN), -1L))));
+                    Value.ofLong(1L, ConstantSource.PROTOCOL_SEMANTICS))));
     assertTrue(
         "A_r3 must assume r2.best[203].communities contains 500:200",
         r3.getAssumptions()
@@ -236,7 +248,7 @@ public final class SliceStarLoomTest {
                     Op.CONTAINS,
                     Value.ofCommunity(comm500))));
 
-    // 2. G_r1[203] discharges r1.best == r2.best + 1 and carries 500:200 for isp1 No-Transit!
+    // 2. G_r1[203] discharges concrete r1.best == 2 and carries 500:200 for isp1 No-Transit!
     CertifiedContract r1 = bundle.getContractsByDevice().get("r1");
     assertFalse(r1.isModified());
     assertTrue(
@@ -245,7 +257,7 @@ public final class SliceStarLoomTest {
                 new AffineConstraint(
                     ObservationRef.bestRoute("r1", p203, Field.AS_PATH_LEN),
                     Op.EQ,
-                    Value.relativeRef(ObservationRef.bestRoute("r2", p203, Field.AS_PATH_LEN), 1L))));
+                    Value.ofLong(2L, ConstantSource.PROTOCOL_SEMANTICS))));
     assertTrue(
         r1.getGuarantees()
             .contains(
@@ -254,7 +266,7 @@ public final class SliceStarLoomTest {
                     Op.CONTAINS,
                     Value.ofCommunity(comm500))));
 
-    // 3. G_r2[203] carries 500:200 (set by R2_IN_FROM_ISP2!) and needs ZERO as_path_len constraint!
+    // 3. G_r2[203] discharges concrete r2.best == 1 and carries 500:200 (set by R2_IN_FROM_ISP2)!
     CertifiedContract r2 = bundle.getContractsByDevice().get("r2");
     assertFalse(r2.isModified());
     assertTrue(
@@ -264,21 +276,140 @@ public final class SliceStarLoomTest {
                     ObservationRef.bestRoute("r2", p203, Field.COMMUNITIES),
                     Op.CONTAINS,
                     Value.ofCommunity(comm500))));
-    for (AffineConstraint g : r2.getGuarantees()) {
-      if (p203.equals(g.getLhs().getRouteKey().getPrefix())) {
-        assertFalse("G_r2[203] must keep length k free: " + g, g.getLhs().getField() == Field.AS_PATH_LEN);
-      }
-    }
+    assertTrue(
+        r2.getGuarantees()
+            .contains(
+                new AffineConstraint(
+                    ObservationRef.bestRoute("r2", p203, Field.AS_PATH_LEN),
+                    Op.EQ,
+                    Value.ofLong(1L, ConstantSource.PROTOCOL_SEMANTICS))));
 
-    // 4. Community pullback MUST STOP at r2: G_isp2[203] needs neither 500:200 nor as_path_len!
+    // 4. Community pullback MUST STOP at r2: G_isp2[203] never demands 500:200, and discharges len == 0!
     CertifiedContract isp2 = bundle.getContractsByDevice().get("isp2");
     assertFalse(isp2.isModified());
+    assertTrue(
+        isp2.getGuarantees()
+            .contains(
+                new AffineConstraint(
+                    ObservationRef.bestRoute("isp2", p203, Field.AS_PATH_LEN),
+                    Op.EQ,
+                    Value.ofLong(0L, ConstantSource.PROTOCOL_SEMANTICS))));
     for (AffineConstraint g : isp2.getGuarantees()) {
       if (p203.equals(g.getLhs().getRouteKey().getPrefix())) {
         assertFalse("G_isp2[203] must not demand 500:200: " + g, g.getLhs().getField() == Field.COMMUNITIES);
-        assertFalse("G_isp2[203] must keep origin length k free: " + g, g.getLhs().getField() == Field.AS_PATH_LEN);
       }
     }
+
+    // 5. StarLoom Component 3: Independent Repair Partitioning on r3!
+    //    Must partition r3 cleanly into 2 strictly disjoint repair partitions:
+    //    - Customer Partition: {192.168.128.0/24 [P], 192.168.129.0/24 [R]} <-> {customer1->r3, customer2->r3}
+    //    - ISP Partition:      {192.0.2.0/24 [P], 198.51.100.0/24 [P], 203.0.113.0/24 [R]} <-> {r1->r3, r2->r3}
+    ImmutableList<RepairPartition> r3Parts = res.partitionsByDevice.get("r3");
+    assertNotNull(r3Parts);
+    assertThat("r3 must partition into exactly 2 independent repair partitions", r3Parts.size(), is(2));
+    RepairPartition partA = r3Parts.get(0);
+    RepairPartition partB = r3Parts.get(1);
+    assertTrue(partA.hasRepair);
+    assertTrue(partB.hasRepair);
+    // Strictly disjoint prefixes, edges, and objects!
+    for (Prefix p : partA.allPrefixes) {
+      assertFalse("Partitions must have disjoint prefixes", partB.allPrefixes.contains(p));
+    }
+    for (String e : partA.activeEdges) {
+      assertFalse("Partitions must have disjoint active edges", partB.activeEdges.contains(e));
+    }
+    for (PartitionObject o : partA.objects) {
+      assertFalse("Partitions must have disjoint objects", partB.objects.contains(o));
+    }
+    RepairPartition custPart = partA.allPrefixes.contains(p129) ? partA : partB;
+    RepairPartition ispPart = custPart == partA ? partB : partA;
+    assertThat(custPart.repairPrefixes, containsInAnyOrder(p129));
+    assertThat(custPart.protectedPrefixes, containsInAnyOrder(p128));
+    assertThat(custPart.activeEdges, containsInAnyOrder("customer1->r3", "customer2->r3"));
+    assertThat(custPart.affectedEdges, containsInAnyOrder("customer2->r3"));
+    assertTrue(
+        "Customer partition must detect shared private_ips",
+        custPart.sharedObjects.contains(new PartitionObject("r3", "prefix_list", "private_ips")));
+    assertThat(ispPart.repairPrefixes, containsInAnyOrder(p203));
+    assertThat(ispPart.protectedPrefixes, containsInAnyOrder(p192, p198));
+    assertThat(ispPart.activeEdges, containsInAnyOrder("r1->r3", "r2->r3"));
+    assertThat(ispPart.affectedEdges, containsInAnyOrder("r2->r3"));
+    assertTrue(
+        "ISP partition must contain R3_IN_FROM_R2",
+        ispPart.objects.contains(new PartitionObject("r3", "route_map", "R3_IN_FROM_R2")));
+  }
+
+  @Test
+  public void testIntactOnlyRepairPartitionIsSeparatedFromBrokenPartition() throws Exception {
+    // r3 has two completely independent peers:
+    // - p1 (broken: leaks 192.168.10.0/24 that r3 must isolate)
+    // - p2 (intact: advertises 198.51.100.0/24 that r3 already reaches)
+    // SlicePartitioner must split them into 1 REPAIR partition and 1 INTACT_ONLY partition!
+    Map<String, String> cfgs =
+        ImmutableMap.of(
+            "p1.cfg",
+            String.join(
+                "\n",
+                "hostname p1",
+                "interface GigabitEthernet0/0",
+                " ip address 10.0.1.1 255.255.255.252",
+                "interface Loopback0",
+                " ip address 192.168.10.1 255.255.255.0",
+                "router bgp 65001",
+                " bgp router-id 1.1.1.1",
+                " network 192.168.10.0 mask 255.255.255.0",
+                " neighbor 10.0.1.2 remote-as 65003",
+                "!"),
+            "p2.cfg",
+            String.join(
+                "\n",
+                "hostname p2",
+                "interface GigabitEthernet0/0",
+                " ip address 10.0.2.1 255.255.255.252",
+                "interface Loopback0",
+                " ip address 198.51.100.1 255.255.255.0",
+                "router bgp 65002",
+                " bgp router-id 2.2.2.2",
+                " network 198.51.100.0 mask 255.255.255.0",
+                " neighbor 10.0.2.2 remote-as 65003",
+                "!"),
+            "r3.cfg",
+            String.join(
+                "\n",
+                "hostname r3",
+                "interface GigabitEthernet0/0",
+                " ip address 10.0.1.2 255.255.255.252",
+                "interface GigabitEthernet0/1",
+                " ip address 10.0.2.2 255.255.255.252",
+                "route-map IN_P1 permit 10",
+                "route-map IN_P2 permit 10",
+                "router bgp 65003",
+                " bgp router-id 3.3.3.3",
+                " neighbor 10.0.1.1 remote-as 65001",
+                " neighbor 10.0.1.1 route-map IN_P1 in",
+                " neighbor 10.0.2.1 remote-as 65002",
+                " neighbor 10.0.2.1 route-map IN_P2 in",
+                "!"));
+
+    SimulationSnapshot snap = simulateFromStrings(cfgs);
+    Prefix pBroken = Prefix.parse("192.168.10.0/24");
+    Prefix pIntact = Prefix.parse("198.51.100.0/24");
+    SliceResult res =
+        SliceStarLoom.solveIntents(
+            snap,
+            ImmutableList.of(
+                LocalIntent.isolated("r3", pBroken), LocalIntent.reachable("r3", pIntact)),
+            SearchConfig.defaults());
+    assertTrue(res.solved);
+    ImmutableList<RepairPartition> parts = res.partitionsByDevice.get("r3");
+    assertNotNull(parts);
+    assertThat(parts.size(), is(2));
+    assertTrue("First partition must be the REPAIR partition", parts.get(0).hasRepair);
+    assertThat(parts.get(0).repairPrefixes, containsInAnyOrder(pBroken));
+    assertThat(parts.get(0).objects, containsInAnyOrder(new PartitionObject("r3", "route_map", "IN_P1")));
+    assertFalse("Second partition must be INTACT_ONLY (skippable by SpecLoom)", parts.get(1).hasRepair);
+    assertThat(parts.get(1).protectedPrefixes, containsInAnyOrder(pIntact));
+    assertThat(parts.get(1).objects, containsInAnyOrder(new PartitionObject("r3", "route_map", "IN_P2")));
   }
 
   @Test

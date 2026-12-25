@@ -67,6 +67,8 @@ public final class SliceContractBuilder {
     boolean present;
     boolean absent;
     boolean fibNextHops;
+    /** Exact concrete AS-path length demanded when forward propagation proved it constant. */
+    boolean concreteAsPathLen;
     final Set<StandardCommunity> commPresent = new TreeSet<>();
     final Set<StandardCommunity> commAbsent = new TreeSet<>();
     /** Direct 1-hop length relation demanded on this router: this.best.len == peer.best.len + offset. */
@@ -78,6 +80,7 @@ public final class SliceContractBuilder {
       return !present
           && !absent
           && !fibNextHops
+          && !concreteAsPathLen
           && commPresent.isEmpty()
           && commAbsent.isEmpty()
           && relLenToPeer.isEmpty()
@@ -96,7 +99,11 @@ public final class SliceContractBuilder {
     PlanState plan = conv.plan;
     Set<LocalIntent> baselineBroken = new LinkedHashSet<>(result.baseline.brokenIntents);
 
-    // 1. Seed demands directly from all intents (both repaired and intact).
+    // 1. Forward Pass: exact concrete AS-path length propagation along UNCHANGED closed routers
+    //    rooted at local originations (modified routers or unknown external origins stay symbolic!).
+    Map<String, Map<Prefix, Long>> concreteLen = computeForwardConcreteLengths(network, conv, plan);
+
+    // 2. Seed demands directly from all intents (both repaired and intact).
     Map<String, Map<Prefix, PrefixDemands>> demands = new TreeMap<>();
     Map<String, Set<Prefix>> repairPrefixesByDev = new TreeMap<>();
     Map<String, Set<Prefix>> protectedPrefixesByDev = new TreeMap<>();
@@ -218,8 +225,12 @@ public final class SliceContractBuilder {
             }
           }
 
-          // Pullback B: PRESENT / FIB / COMMUNITY / REL_LEN demands on (r, p).
-          if ((d.present || d.fibNextHops || !d.commPresent.isEmpty() || !d.commAbsent.isEmpty()
+          // Pullback B: PRESENT / FIB / CONCRETE_LEN / COMMUNITY / REL_LEN demands on (r, p).
+          if ((d.present
+                  || d.fibNextHops
+                  || d.concreteAsPathLen
+                  || !d.commPresent.isEmpty()
+                  || !d.commAbsent.isEmpty()
                   || !d.relLenToPeer.isEmpty())
               && best.isPresent()
               && !best.locallyOriginated) {
@@ -236,6 +247,21 @@ public final class SliceContractBuilder {
                           ObservationRef.bestRoute(w, p, Field.PRESENT),
                           Op.EQ,
                           Value.ofBool(true)));
+              if (d.concreteAsPathLen) {
+                Long wConcrete = concreteLenOf(concreteLen, w, p);
+                if (wConcrete != null) {
+                  if (addConcreteAsPathLen(demands, w, p)) {
+                    changed = true;
+                  }
+                  assumptionsByDev
+                      .get(r)
+                      .add(
+                          new AffineConstraint(
+                              ObservationRef.bestRoute(w, p, Field.AS_PATH_LEN),
+                              Op.EQ,
+                              Value.ofLong(wConcrete, ConstantSource.PROTOCOL_SEMANTICS)));
+                }
+              }
 
               EdgeTransferResult er = eval.edgeResults.get(w);
               boolean edgePermittedOverride = hasEdgePermit(plan, r, w, p);
@@ -341,8 +367,14 @@ public final class SliceContractBuilder {
             }
 
             // Pullback C: Multi-peer ECMP & competitor beating constraints (strictly 1-hop!).
+            // Bidirectional intersection (Forward ∩ Backward):
+            //   - When Forward Pass proved BOTH compared peers have exact concrete lengths (all
+            //     upstream hops UNCHANGED local originations), emit concrete 1-hop equalities.
+            //   - Otherwise (upstream MODIFIED or external symbolic origin), keep symbolic
+            //     1-hop relational constraints.
             boolean selectionSensitive =
                 d.fibNextHops
+                    || d.concreteAsPathLen
                     || !d.relLenToPeer.isEmpty()
                     || !d.commPresent.isEmpty()
                     || !d.commAbsent.isEmpty();
@@ -350,6 +382,7 @@ public final class SliceContractBuilder {
               String w0 = winners.get(0);
               SymbolicRoute r0 = best.winnersByPeer.get(w0);
               long w0PeerLen = conv.bestOf(w0, p).exportBest.asPathLen();
+              Long w0Concrete = concreteLenOf(concreteLen, w0, p);
               EdgeTransferResult er0 = eval.edgeResults.get(w0);
               long w0Prepend = er0 != null ? er0.totalPrependDelta : 1L;
 
@@ -358,17 +391,41 @@ public final class SliceContractBuilder {
                 for (int i = 1; i < winners.size(); i++) {
                   String wi = winners.get(i);
                   long wiPeerLen = conv.bestOf(wi, p).exportBest.asPathLen();
-                  long delta = wiPeerLen - w0PeerLen;
-                  assumptionsByDev
-                      .get(r)
-                      .add(
-                          new AffineConstraint(
-                              ObservationRef.bestRoute(wi, p, Field.AS_PATH_LEN),
-                              Op.EQ,
-                              Value.relativeRef(
-                                  ObservationRef.bestRoute(w0, p, Field.AS_PATH_LEN), delta)));
-                  if (pullBackPeerLenRelation(wi, w0, delta, p, conv, demands)) {
-                    changed = true;
+                  Long wiConcrete = concreteLenOf(concreteLen, wi, p);
+                  if (w0Concrete != null && wiConcrete != null) {
+                    assumptionsByDev
+                        .get(r)
+                        .add(
+                            new AffineConstraint(
+                                ObservationRef.bestRoute(w0, p, Field.AS_PATH_LEN),
+                                Op.EQ,
+                                Value.ofLong(w0Concrete, ConstantSource.PROTOCOL_SEMANTICS)));
+                    assumptionsByDev
+                        .get(r)
+                        .add(
+                            new AffineConstraint(
+                                ObservationRef.bestRoute(wi, p, Field.AS_PATH_LEN),
+                                Op.EQ,
+                                Value.ofLong(wiConcrete, ConstantSource.PROTOCOL_SEMANTICS)));
+                    if (addConcreteAsPathLen(demands, w0, p)) {
+                      changed = true;
+                    }
+                    if (addConcreteAsPathLen(demands, wi, p)) {
+                      changed = true;
+                    }
+                  } else {
+                    long delta = wiPeerLen - w0PeerLen;
+                    assumptionsByDev
+                        .get(r)
+                        .add(
+                            new AffineConstraint(
+                                ObservationRef.bestRoute(wi, p, Field.AS_PATH_LEN),
+                                Op.EQ,
+                                Value.relativeRef(
+                                    ObservationRef.bestRoute(w0, p, Field.AS_PATH_LEN), delta)));
+                    if (pullBackPeerLenRelation(wi, w0, delta, p, conv, demands)) {
+                      changed = true;
+                    }
                   }
                 }
               }
@@ -404,17 +461,41 @@ public final class SliceContractBuilder {
                 }
                 SymbolicRoute ur = uer.importedRoute;
                 if (ur.localPref == r0.localPref) {
-                  long uPrepend = uer.totalPrependDelta;
-                  // Need: w0.len + w0Prepend < u.len + uPrepend <=> w0.len < u.len + (uPrepend - w0Prepend)
-                  long offset = uPrepend - w0Prepend;
-                  assumptionsByDev
-                      .get(r)
-                      .add(
-                          new AffineConstraint(
-                              ObservationRef.bestRoute(w0, p, Field.AS_PATH_LEN),
-                              Op.LT,
-                              Value.relativeRef(
-                                  ObservationRef.bestRoute(u, p, Field.AS_PATH_LEN), offset)));
+                  Long uConcrete = concreteLenOf(concreteLen, u, p);
+                  if (w0Concrete != null && uConcrete != null) {
+                    assumptionsByDev
+                        .get(r)
+                        .add(
+                            new AffineConstraint(
+                                ObservationRef.bestRoute(w0, p, Field.AS_PATH_LEN),
+                                Op.EQ,
+                                Value.ofLong(w0Concrete, ConstantSource.PROTOCOL_SEMANTICS)));
+                    assumptionsByDev
+                        .get(r)
+                        .add(
+                            new AffineConstraint(
+                                ObservationRef.bestRoute(u, p, Field.AS_PATH_LEN),
+                                Op.EQ,
+                                Value.ofLong(uConcrete, ConstantSource.PROTOCOL_SEMANTICS)));
+                    if (addConcreteAsPathLen(demands, w0, p)) {
+                      changed = true;
+                    }
+                    if (addConcreteAsPathLen(demands, u, p)) {
+                      changed = true;
+                    }
+                  } else {
+                    long uPrepend = uer.totalPrependDelta;
+                    // Need: w0.len + w0Prepend < u.len + uPrepend <=> w0.len < u.len + (uPrepend - w0Prepend)
+                    long offset = uPrepend - w0Prepend;
+                    assumptionsByDev
+                        .get(r)
+                        .add(
+                            new AffineConstraint(
+                                ObservationRef.bestRoute(w0, p, Field.AS_PATH_LEN),
+                                Op.LT,
+                                Value.relativeRef(
+                                    ObservationRef.bestRoute(u, p, Field.AS_PATH_LEN), offset)));
+                  }
                 }
               }
             }
@@ -485,24 +566,38 @@ public final class SliceContractBuilder {
             guarantees.add(cc);
             bestCaseConstraints.add(cc);
           }
-          for (Map.Entry<String, Long> re : d.relLenToPeer.entrySet()) {
-            AffineConstraint rl =
-                new AffineConstraint(
-                    ObservationRef.bestRoute(r, p, Field.AS_PATH_LEN),
-                    Op.EQ,
-                    Value.relativeRef(
-                        ObservationRef.bestRoute(re.getKey(), p, Field.AS_PATH_LEN), re.getValue()));
-            guarantees.add(rl);
-            bestCaseConstraints.add(rl);
-          }
-          if (d.anchorOriginLenZero && best.locallyOriginated) {
-            AffineConstraint oz =
-                new AffineConstraint(
-                    ObservationRef.bestRoute(r, p, Field.AS_PATH_LEN),
-                    Op.EQ,
-                    Value.ofLong(0L, ConstantSource.PROTOCOL_SEMANTICS));
-            guarantees.add(oz);
-            bestCaseConstraints.add(oz);
+          if (d.concreteAsPathLen) {
+            Long myConcrete = concreteLenOf(concreteLen, r, p);
+            if (myConcrete != null) {
+              AffineConstraint cl =
+                  new AffineConstraint(
+                      ObservationRef.bestRoute(r, p, Field.AS_PATH_LEN),
+                      Op.EQ,
+                      Value.ofLong(myConcrete, ConstantSource.PROTOCOL_SEMANTICS));
+              guarantees.add(cl);
+              bestCaseConstraints.add(cl);
+            }
+          } else {
+            for (Map.Entry<String, Long> re : d.relLenToPeer.entrySet()) {
+              AffineConstraint rl =
+                  new AffineConstraint(
+                      ObservationRef.bestRoute(r, p, Field.AS_PATH_LEN),
+                      Op.EQ,
+                      Value.relativeRef(
+                          ObservationRef.bestRoute(re.getKey(), p, Field.AS_PATH_LEN),
+                          re.getValue()));
+              guarantees.add(rl);
+              bestCaseConstraints.add(rl);
+            }
+            if (d.anchorOriginLenZero && best.locallyOriginated) {
+              AffineConstraint oz =
+                  new AffineConstraint(
+                      ObservationRef.bestRoute(r, p, Field.AS_PATH_LEN),
+                      Op.EQ,
+                      Value.ofLong(0L, ConstantSource.PROTOCOL_SEMANTICS));
+              guarantees.add(oz);
+              bestCaseConstraints.add(oz);
+            }
           }
 
           // Build multipath OR RouteCases strictly from demanded constraints!
@@ -555,7 +650,7 @@ public final class SliceContractBuilder {
                     : PeerBoundaryAssumption.Role.UPSTREAM_ADVERTISES;
             // Project peer's RouteCases strictly to 1-hop unary constraints (zero 2-hop leakage!).
             Set<AffineConstraint> peerUnary =
-                projectPeerUnaryConstraints(peer, p, demands.get(peer).get(p));
+                projectPeerUnaryConstraints(peer, p, demands.get(peer).get(p), concreteLen);
             List<RouteCase> pCases = new ArrayList<>();
             if (pb.locallyOriginated && pb.localRoute != null) {
               pCases.add(new RouteCase(peer, p, null, peerUnary, pb.localRoute.originChain));
@@ -718,13 +813,108 @@ public final class SliceContractBuilder {
     }
   }
 
+  /**
+   * Forward Pass: computes exact concrete {@code OVERALL_BEST} AS-path lengths for every
+   * {@code (router, prefix)} whose entire upstream derivation tree consists exclusively of
+   * UNCHANGED closed routers rooted at local originations. Modified routers (and anything
+   * downstream of them, or external unknown origins) stay {@code null} (symbolic).
+   */
+  private static Map<String, Map<Prefix, Long>> computeForwardConcreteLengths(
+      SliceNetwork network, ConvergedState conv, PlanState plan) {
+    Map<String, Map<Prefix, Long>> out = new TreeMap<>();
+    for (String r : network.slices.keySet()) {
+      out.put(r, new TreeMap<>());
+    }
+    boolean changed = true;
+    int iter = 0;
+    while (changed && iter < 32) {
+      changed = false;
+      iter++;
+      for (String r : network.slices.keySet()) {
+        if (plan.isSliceModified(r)) {
+          continue;
+        }
+        for (Prefix p : network.trackedPrefixes) {
+          if (out.get(r).containsKey(p)) {
+            continue;
+          }
+          SliceEvalResult eval = conv.evalsByPrefix.get(p).get(r);
+          if (eval == null || !eval.bestRoute.isPresent()) {
+            continue;
+          }
+          BestRoute best = eval.bestRoute;
+          if (best.locallyOriginated) {
+            out.get(r).put(p, best.exportBest.asPathLen());
+            changed = true;
+            continue;
+          }
+          if (best.selectedPeers().isEmpty()) {
+            continue;
+          }
+          Long agreedLen = null;
+          boolean allConcrete = true;
+          for (String w : best.selectedPeers()) {
+            Long wLen = concreteLenOf(out, w, p);
+            EdgeTransferResult er = eval.edgeResults.get(w);
+            if (wLen == null || er == null || !er.permitted) {
+              allConcrete = false;
+              break;
+            }
+            long hopLen = wLen + er.totalPrependDelta;
+            if (agreedLen == null) {
+              agreedLen = hopLen;
+            } else if (agreedLen != hopLen) {
+              allConcrete = false;
+              break;
+            }
+          }
+          if (allConcrete && agreedLen != null) {
+            out.get(r).put(p, agreedLen);
+            changed = true;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  @javax.annotation.Nullable
+  private static Long concreteLenOf(
+      Map<String, Map<Prefix, Long>> concreteLen, String dev, Prefix p) {
+    Map<Prefix, Long> byP = concreteLen.get(dev);
+    return byP != null ? byP.get(p) : null;
+  }
+
+  private static boolean addConcreteAsPathLen(
+      Map<String, Map<Prefix, PrefixDemands>> demands, String dev, Prefix p) {
+    PrefixDemands d = demandsFor(demands, dev, p);
+    if (!d.concreteAsPathLen) {
+      d.concreteAsPathLen = true;
+      return true;
+    }
+    return false;
+  }
+
   private static Set<AffineConstraint> projectPeerUnaryConstraints(
-      String peer, Prefix p, PrefixDemands peerDemands) {
+      String peer,
+      Prefix p,
+      PrefixDemands peerDemands,
+      Map<String, Map<Prefix, Long>> concreteLen) {
     Set<AffineConstraint> out = new LinkedHashSet<>();
     out.add(
         new AffineConstraint(
             ObservationRef.bestRoute(peer, p, Field.PRESENT), Op.EQ, Value.ofBool(true)));
     if (peerDemands != null) {
+      if (peerDemands.concreteAsPathLen) {
+        Long pLen = concreteLenOf(concreteLen, peer, p);
+        if (pLen != null) {
+          out.add(
+              new AffineConstraint(
+                  ObservationRef.bestRoute(peer, p, Field.AS_PATH_LEN),
+                  Op.EQ,
+                  Value.ofLong(pLen, ConstantSource.PROTOCOL_SEMANTICS)));
+        }
+      }
       for (StandardCommunity c : peerDemands.commPresent) {
         out.add(
             new AffineConstraint(
