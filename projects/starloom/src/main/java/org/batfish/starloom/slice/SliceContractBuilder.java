@@ -1,5 +1,6 @@
 package org.batfish.starloom.slice;
 
+import com.google.common.collect.ImmutableSortedSet;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -62,6 +63,19 @@ public final class SliceContractBuilder {
 
   private SliceContractBuilder() {}
 
+  /** Forward-propagated exact concrete route fields on UNCHANGED closed routers. */
+  private static final class ForwardConcrete {
+    @javax.annotation.Nullable final Long asPathLen;
+    @javax.annotation.Nullable final ImmutableSortedSet<StandardCommunity> communities;
+
+    ForwardConcrete(
+        @javax.annotation.Nullable Long asPathLen,
+        @javax.annotation.Nullable Set<StandardCommunity> communities) {
+      this.asPathLen = asPathLen;
+      this.communities = communities != null ? ImmutableSortedSet.copyOf(communities) : null;
+    }
+  }
+
   /** Per-(router, prefix) demanded obligations propagated backward from intents. */
   private static final class PrefixDemands {
     boolean present;
@@ -69,6 +83,8 @@ public final class SliceContractBuilder {
     boolean fibNextHops;
     /** Exact concrete AS-path length demanded when forward propagation proved it constant. */
     boolean concreteAsPathLen;
+    /** Exact concrete community set demanded when forward propagation proved it constant. */
+    boolean concreteCommunities;
     final Set<StandardCommunity> commPresent = new TreeSet<>();
     final Set<StandardCommunity> commAbsent = new TreeSet<>();
     /** Direct 1-hop length relation demanded on this router: this.best.len == peer.best.len + offset. */
@@ -81,6 +97,7 @@ public final class SliceContractBuilder {
           && !absent
           && !fibNextHops
           && !concreteAsPathLen
+          && !concreteCommunities
           && commPresent.isEmpty()
           && commAbsent.isEmpty()
           && relLenToPeer.isEmpty()
@@ -99,9 +116,11 @@ public final class SliceContractBuilder {
     PlanState plan = conv.plan;
     Set<LocalIntent> baselineBroken = new LinkedHashSet<>(result.baseline.brokenIntents);
 
-    // 1. Forward Pass: exact concrete AS-path length propagation along UNCHANGED closed routers
-    //    rooted at local originations (modified routers or unknown external origins stay symbolic!).
-    Map<String, Map<Prefix, Long>> concreteLen = computeForwardConcreteLengths(network, conv, plan);
+    // 1. Forward Pass: exact concrete AS-path length & community set propagation along UNCHANGED
+    //    closed routers rooted at local originations (modified routers or unknown external origins
+    //    stay symbolic!).
+    Map<String, Map<Prefix, ForwardConcrete>> concrete =
+        computeForwardConcreteRoutes(network, conv, plan);
 
     // 2. Seed demands directly from all intents (both repaired and intact).
     Map<String, Map<Prefix, PrefixDemands>> demands = new TreeMap<>();
@@ -171,6 +190,50 @@ public final class SliceContractBuilder {
           }
           BestRoute best = eval.bestRoute;
 
+          // Forward-Closed Concrete Peer Boundary (Option 1):
+          // For EVERY UPSTREAM_ADVERTISES peer whose upstream derivation tree is UNCHANGED,
+          // expose its exact forward-propagated concrete AS-path length & community set in A_r
+          // and pull those concrete obligations back to G_peer so all unchanged boundaries are
+          // uniform, minimal, and formally verifiable!
+          for (String peer : eval.activePeers) {
+            BestRoute pb = conv.bestOf(peer, p);
+            if (!pb.isPresent() || pb.selectedPeers().contains(r)) {
+              continue;
+            }
+            EdgeTransferResult per = eval.edgeResults.get(peer);
+            if (per != null && per.loopBlocked) {
+              continue;
+            }
+            ForwardConcrete pfc = concreteOf(concrete, peer, p);
+            if (pfc == null) {
+              continue;
+            }
+            if (pfc.asPathLen != null) {
+              if (addConcreteAsPathLen(demands, peer, p)) {
+                changed = true;
+              }
+              assumptionsByDev
+                  .get(r)
+                  .add(
+                      new AffineConstraint(
+                          ObservationRef.bestRoute(peer, p, Field.AS_PATH_LEN),
+                          Op.EQ,
+                          Value.ofLong(pfc.asPathLen, ConstantSource.PROTOCOL_SEMANTICS)));
+            }
+            if (pfc.communities != null) {
+              if (addConcreteCommunities(demands, peer, p)) {
+                changed = true;
+              }
+              assumptionsByDev
+                  .get(r)
+                  .add(
+                      new AffineConstraint(
+                          ObservationRef.bestRoute(peer, p, Field.COMMUNITIES),
+                          Op.EQ,
+                          Value.ofCommunitySet(pfc.communities)));
+            }
+          }
+
           // Pullback A: ABSENT demand on (r, p).
           if (d.absent && !best.isPresent()) {
             for (String peer : eval.activePeers) {
@@ -225,10 +288,11 @@ public final class SliceContractBuilder {
             }
           }
 
-          // Pullback B: PRESENT / FIB / CONCRETE_LEN / COMMUNITY / REL_LEN demands on (r, p).
+          // Pullback B: PRESENT / FIB / CONCRETE_LEN / CONCRETE_COMM / COMMUNITY / REL_LEN demands.
           if ((d.present
                   || d.fibNextHops
                   || d.concreteAsPathLen
+                  || d.concreteCommunities
                   || !d.commPresent.isEmpty()
                   || !d.commAbsent.isEmpty()
                   || !d.relLenToPeer.isEmpty())
@@ -248,7 +312,7 @@ public final class SliceContractBuilder {
                           Op.EQ,
                           Value.ofBool(true)));
               if (d.concreteAsPathLen) {
-                Long wConcrete = concreteLenOf(concreteLen, w, p);
+                Long wConcrete = concreteLenOf(concrete, w, p);
                 if (wConcrete != null) {
                   if (addConcreteAsPathLen(demands, w, p)) {
                     changed = true;
@@ -260,6 +324,21 @@ public final class SliceContractBuilder {
                               ObservationRef.bestRoute(w, p, Field.AS_PATH_LEN),
                               Op.EQ,
                               Value.ofLong(wConcrete, ConstantSource.PROTOCOL_SEMANTICS)));
+                }
+              }
+              if (d.concreteCommunities) {
+                ImmutableSortedSet<StandardCommunity> wComms = concreteCommsOf(concrete, w, p);
+                if (wComms != null) {
+                  if (addConcreteCommunities(demands, w, p)) {
+                    changed = true;
+                  }
+                  assumptionsByDev
+                      .get(r)
+                      .add(
+                          new AffineConstraint(
+                              ObservationRef.bestRoute(w, p, Field.COMMUNITIES),
+                              Op.EQ,
+                              Value.ofCommunitySet(wComms)));
                 }
               }
 
@@ -375,6 +454,7 @@ public final class SliceContractBuilder {
             boolean selectionSensitive =
                 d.fibNextHops
                     || d.concreteAsPathLen
+                    || d.concreteCommunities
                     || !d.relLenToPeer.isEmpty()
                     || !d.commPresent.isEmpty()
                     || !d.commAbsent.isEmpty();
@@ -382,7 +462,7 @@ public final class SliceContractBuilder {
               String w0 = winners.get(0);
               SymbolicRoute r0 = best.winnersByPeer.get(w0);
               long w0PeerLen = conv.bestOf(w0, p).exportBest.asPathLen();
-              Long w0Concrete = concreteLenOf(concreteLen, w0, p);
+              Long w0Concrete = concreteLenOf(concrete, w0, p);
               EdgeTransferResult er0 = eval.edgeResults.get(w0);
               long w0Prepend = er0 != null ? er0.totalPrependDelta : 1L;
 
@@ -391,7 +471,7 @@ public final class SliceContractBuilder {
                 for (int i = 1; i < winners.size(); i++) {
                   String wi = winners.get(i);
                   long wiPeerLen = conv.bestOf(wi, p).exportBest.asPathLen();
-                  Long wiConcrete = concreteLenOf(concreteLen, wi, p);
+                  Long wiConcrete = concreteLenOf(concrete, wi, p);
                   if (w0Concrete != null && wiConcrete != null) {
                     assumptionsByDev
                         .get(r)
@@ -461,7 +541,7 @@ public final class SliceContractBuilder {
                 }
                 SymbolicRoute ur = uer.importedRoute;
                 if (ur.localPref == r0.localPref) {
-                  Long uConcrete = concreteLenOf(concreteLen, u, p);
+                  Long uConcrete = concreteLenOf(concrete, u, p);
                   if (w0Concrete != null && uConcrete != null) {
                     assumptionsByDev
                         .get(r)
@@ -548,26 +628,36 @@ public final class SliceContractBuilder {
                     Op.EQ,
                     Value.ofLong(best.selectedPeers().size(), ConstantSource.USER_SPEC)));
           }
-          for (StandardCommunity c : d.commPresent) {
+          if (d.concreteCommunities && concreteCommsOf(concrete, r, p) != null) {
             AffineConstraint cc =
                 new AffineConstraint(
                     ObservationRef.bestRoute(r, p, Field.COMMUNITIES),
-                    Op.CONTAINS,
-                    Value.ofCommunity(c));
+                    Op.EQ,
+                    Value.ofCommunitySet(concreteCommsOf(concrete, r, p)));
             guarantees.add(cc);
             bestCaseConstraints.add(cc);
-          }
-          for (StandardCommunity c : d.commAbsent) {
-            AffineConstraint cc =
-                new AffineConstraint(
-                    ObservationRef.bestRoute(r, p, Field.COMMUNITIES),
-                    Op.NOT_CONTAINS,
-                    Value.ofCommunity(c));
-            guarantees.add(cc);
-            bestCaseConstraints.add(cc);
+          } else {
+            for (StandardCommunity c : d.commPresent) {
+              AffineConstraint cc =
+                  new AffineConstraint(
+                      ObservationRef.bestRoute(r, p, Field.COMMUNITIES),
+                      Op.CONTAINS,
+                      Value.ofCommunity(c));
+              guarantees.add(cc);
+              bestCaseConstraints.add(cc);
+            }
+            for (StandardCommunity c : d.commAbsent) {
+              AffineConstraint cc =
+                  new AffineConstraint(
+                      ObservationRef.bestRoute(r, p, Field.COMMUNITIES),
+                      Op.NOT_CONTAINS,
+                      Value.ofCommunity(c));
+              guarantees.add(cc);
+              bestCaseConstraints.add(cc);
+            }
           }
           if (d.concreteAsPathLen) {
-            Long myConcrete = concreteLenOf(concreteLen, r, p);
+            Long myConcrete = concreteLenOf(concrete, r, p);
             if (myConcrete != null) {
               AffineConstraint cl =
                   new AffineConstraint(
@@ -650,7 +740,7 @@ public final class SliceContractBuilder {
                     : PeerBoundaryAssumption.Role.UPSTREAM_ADVERTISES;
             // Project peer's RouteCases strictly to 1-hop unary constraints (zero 2-hop leakage!).
             Set<AffineConstraint> peerUnary =
-                projectPeerUnaryConstraints(peer, p, demands.get(peer).get(p), concreteLen);
+                projectPeerUnaryConstraints(peer, p, demands.get(peer).get(p), concrete);
             List<RouteCase> pCases = new ArrayList<>();
             if (pb.locallyOriginated && pb.localRoute != null) {
               pCases.add(new RouteCase(peer, p, null, peerUnary, pb.localRoute.originChain));
@@ -666,6 +756,9 @@ public final class SliceContractBuilder {
         }
       }
 
+      // Deduplicate redundant CONTAINS/NOT_CONTAINS in A_r when exact COMMUNITIES EQ is present.
+      Set<AffineConstraint> cleanedAssumptions = pruneRedundantCommAssumptions(assumptionsByDev.get(r));
+
       BehaviorContract bc =
           new BehaviorContract(
               r,
@@ -675,7 +768,7 @@ public final class SliceContractBuilder {
               affectedEdges,
               repairPrefixesByDev.get(r),
               protectedPrefixesByDev.get(r),
-              assumptionsByDev.get(r),
+              cleanedAssumptions,
               guarantees,
               coveredIntentsByDev.get(r),
               routeCasesByPrefix,
@@ -814,14 +907,14 @@ public final class SliceContractBuilder {
   }
 
   /**
-   * Forward Pass: computes exact concrete {@code OVERALL_BEST} AS-path lengths for every
-   * {@code (router, prefix)} whose entire upstream derivation tree consists exclusively of
-   * UNCHANGED closed routers rooted at local originations. Modified routers (and anything
+   * Forward Pass: computes exact concrete {@code OVERALL_BEST} AS-path lengths and community sets
+   * for every {@code (router, prefix)} whose entire upstream derivation tree consists exclusively
+   * of UNCHANGED closed routers rooted at local originations. Modified routers (and anything
    * downstream of them, or external unknown origins) stay {@code null} (symbolic).
    */
-  private static Map<String, Map<Prefix, Long>> computeForwardConcreteLengths(
+  private static Map<String, Map<Prefix, ForwardConcrete>> computeForwardConcreteRoutes(
       SliceNetwork network, ConvergedState conv, PlanState plan) {
-    Map<String, Map<Prefix, Long>> out = new TreeMap<>();
+    Map<String, Map<Prefix, ForwardConcrete>> out = new TreeMap<>();
     for (String r : network.slices.keySet()) {
       out.put(r, new TreeMap<>());
     }
@@ -835,42 +928,79 @@ public final class SliceContractBuilder {
           continue;
         }
         for (Prefix p : network.trackedPrefixes) {
-          if (out.get(r).containsKey(p)) {
-            continue;
-          }
           SliceEvalResult eval = conv.evalsByPrefix.get(p).get(r);
           if (eval == null || !eval.bestRoute.isPresent()) {
             continue;
           }
           BestRoute best = eval.bestRoute;
+          ForwardConcrete prev = out.get(r).get(p);
+          Long nextLen = prev != null ? prev.asPathLen : null;
+          ImmutableSortedSet<StandardCommunity> nextComms = prev != null ? prev.communities : null;
+
           if (best.locallyOriginated) {
-            out.get(r).put(p, best.exportBest.asPathLen());
-            changed = true;
-            continue;
-          }
-          if (best.selectedPeers().isEmpty()) {
-            continue;
-          }
-          Long agreedLen = null;
-          boolean allConcrete = true;
-          for (String w : best.selectedPeers()) {
-            Long wLen = concreteLenOf(out, w, p);
-            EdgeTransferResult er = eval.edgeResults.get(w);
-            if (wLen == null || er == null || !er.permitted) {
-              allConcrete = false;
-              break;
+            if (nextLen == null) {
+              nextLen = best.exportBest.asPathLen();
             }
-            long hopLen = wLen + er.totalPrependDelta;
-            if (agreedLen == null) {
-              agreedLen = hopLen;
-            } else if (agreedLen != hopLen) {
-              allConcrete = false;
-              break;
+            if (nextComms == null) {
+              nextComms = ImmutableSortedSet.copyOf(best.exportBest.communities);
+            }
+          } else if (!best.selectedPeers().isEmpty()) {
+            if (nextLen == null) {
+              Long agreedLen = null;
+              boolean allLen = true;
+              for (String w : best.selectedPeers()) {
+                Long wLen = concreteLenOf(out, w, p);
+                EdgeTransferResult er = eval.edgeResults.get(w);
+                if (wLen == null || er == null || !er.permitted) {
+                  allLen = false;
+                  break;
+                }
+                long hopLen = wLen + er.totalPrependDelta;
+                if (agreedLen == null) {
+                  agreedLen = hopLen;
+                } else if (agreedLen != hopLen) {
+                  allLen = false;
+                  break;
+                }
+              }
+              if (allLen && agreedLen != null) {
+                nextLen = agreedLen;
+              }
+            }
+            if (nextComms == null) {
+              ImmutableSortedSet<StandardCommunity> agreedComms = null;
+              boolean allComms = true;
+              for (String w : best.selectedPeers()) {
+                ImmutableSortedSet<StandardCommunity> wComms = concreteCommsOf(out, w, p);
+                EdgeTransferResult er = eval.edgeResults.get(w);
+                if (wComms == null || er == null || !er.permitted || er.importedRoute == null) {
+                  allComms = false;
+                  break;
+                }
+                ImmutableSortedSet<StandardCommunity> hopComms =
+                    ImmutableSortedSet.copyOf(er.importedRoute.communities);
+                if (agreedComms == null) {
+                  agreedComms = hopComms;
+                } else if (!agreedComms.equals(hopComms)) {
+                  allComms = false;
+                  break;
+                }
+              }
+              if (allComms && agreedComms != null) {
+                nextComms = agreedComms;
+              }
             }
           }
-          if (allConcrete && agreedLen != null) {
-            out.get(r).put(p, agreedLen);
-            changed = true;
+
+          if (nextLen != null || nextComms != null) {
+            boolean updated =
+                prev == null
+                    || (prev.asPathLen == null && nextLen != null)
+                    || (prev.communities == null && nextComms != null);
+            if (updated) {
+              out.get(r).put(p, new ForwardConcrete(nextLen, nextComms));
+              changed = true;
+            }
           }
         }
       }
@@ -879,10 +1009,24 @@ public final class SliceContractBuilder {
   }
 
   @javax.annotation.Nullable
-  private static Long concreteLenOf(
-      Map<String, Map<Prefix, Long>> concreteLen, String dev, Prefix p) {
-    Map<Prefix, Long> byP = concreteLen.get(dev);
+  private static ForwardConcrete concreteOf(
+      Map<String, Map<Prefix, ForwardConcrete>> concrete, String dev, Prefix p) {
+    Map<Prefix, ForwardConcrete> byP = concrete.get(dev);
     return byP != null ? byP.get(p) : null;
+  }
+
+  @javax.annotation.Nullable
+  private static Long concreteLenOf(
+      Map<String, Map<Prefix, ForwardConcrete>> concrete, String dev, Prefix p) {
+    ForwardConcrete fc = concreteOf(concrete, dev, p);
+    return fc != null ? fc.asPathLen : null;
+  }
+
+  @javax.annotation.Nullable
+  private static ImmutableSortedSet<StandardCommunity> concreteCommsOf(
+      Map<String, Map<Prefix, ForwardConcrete>> concrete, String dev, Prefix p) {
+    ForwardConcrete fc = concreteOf(concrete, dev, p);
+    return fc != null ? fc.communities : null;
   }
 
   private static boolean addConcreteAsPathLen(
@@ -895,18 +1039,52 @@ public final class SliceContractBuilder {
     return false;
   }
 
+  private static boolean addConcreteCommunities(
+      Map<String, Map<Prefix, PrefixDemands>> demands, String dev, Prefix p) {
+    PrefixDemands d = demandsFor(demands, dev, p);
+    if (!d.concreteCommunities) {
+      d.concreteCommunities = true;
+      return true;
+    }
+    return false;
+  }
+
+  private static Set<AffineConstraint> pruneRedundantCommAssumptions(
+      Set<AffineConstraint> assumptions) {
+    Set<String> exactCommKeys = new TreeSet<>();
+    for (AffineConstraint a : assumptions) {
+      if (a.getLhs().getField() == Field.COMMUNITIES && a.getOp() == Op.EQ) {
+        exactCommKeys.add(a.getLhs().getOwner() + "|" + a.getLhs().getRouteKey().getPrefix());
+      }
+    }
+    if (exactCommKeys.isEmpty()) {
+      return assumptions;
+    }
+    Set<AffineConstraint> out = new LinkedHashSet<>();
+    for (AffineConstraint a : assumptions) {
+      if (a.getLhs().getField() == Field.COMMUNITIES
+          && (a.getOp() == Op.CONTAINS || a.getOp() == Op.NOT_CONTAINS)
+          && exactCommKeys.contains(
+              a.getLhs().getOwner() + "|" + a.getLhs().getRouteKey().getPrefix())) {
+        continue;
+      }
+      out.add(a);
+    }
+    return out;
+  }
+
   private static Set<AffineConstraint> projectPeerUnaryConstraints(
       String peer,
       Prefix p,
       PrefixDemands peerDemands,
-      Map<String, Map<Prefix, Long>> concreteLen) {
+      Map<String, Map<Prefix, ForwardConcrete>> concrete) {
     Set<AffineConstraint> out = new LinkedHashSet<>();
     out.add(
         new AffineConstraint(
             ObservationRef.bestRoute(peer, p, Field.PRESENT), Op.EQ, Value.ofBool(true)));
     if (peerDemands != null) {
       if (peerDemands.concreteAsPathLen) {
-        Long pLen = concreteLenOf(concreteLen, peer, p);
+        Long pLen = concreteLenOf(concrete, peer, p);
         if (pLen != null) {
           out.add(
               new AffineConstraint(
@@ -915,19 +1093,29 @@ public final class SliceContractBuilder {
                   Value.ofLong(pLen, ConstantSource.PROTOCOL_SEMANTICS)));
         }
       }
-      for (StandardCommunity c : peerDemands.commPresent) {
+      ImmutableSortedSet<StandardCommunity> pComms =
+          peerDemands.concreteCommunities ? concreteCommsOf(concrete, peer, p) : null;
+      if (pComms != null) {
         out.add(
             new AffineConstraint(
                 ObservationRef.bestRoute(peer, p, Field.COMMUNITIES),
-                Op.CONTAINS,
-                Value.ofCommunity(c)));
-      }
-      for (StandardCommunity c : peerDemands.commAbsent) {
-        out.add(
-            new AffineConstraint(
-                ObservationRef.bestRoute(peer, p, Field.COMMUNITIES),
-                Op.NOT_CONTAINS,
-                Value.ofCommunity(c)));
+                Op.EQ,
+                Value.ofCommunitySet(pComms)));
+      } else {
+        for (StandardCommunity c : peerDemands.commPresent) {
+          out.add(
+              new AffineConstraint(
+                  ObservationRef.bestRoute(peer, p, Field.COMMUNITIES),
+                  Op.CONTAINS,
+                  Value.ofCommunity(c)));
+        }
+        for (StandardCommunity c : peerDemands.commAbsent) {
+          out.add(
+              new AffineConstraint(
+                  ObservationRef.bestRoute(peer, p, Field.COMMUNITIES),
+                  Op.NOT_CONTAINS,
+                  Value.ofCommunity(c)));
+        }
       }
     }
     return out;

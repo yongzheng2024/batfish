@@ -14,6 +14,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.batfish.datamodel.Prefix;
@@ -221,10 +222,10 @@ public final class SliceStarLoomTest {
     // G_r3 guarantees 2-way ECMP on 203.0.113.0/24 and ABSENT on 192.168.129.0/24!
     assertThat(r3.getBehaviorContract().getGuaranteedRouteCases().get(p203).size(), is(2));
     assertThat(r3.getBehaviorContract().getGuaranteedRouteCases().get(p129), is(empty()));
-    // A_r3 assumes strictly 1-hop concrete forward-propagated lengths on unchanged upstream
-    // (isp2=0 -> r2=1 -> r1=2 on 203.0.113.0/24; isp1/2=0 -> r1=1, r2=1 on 192/198) + 500:200!
+    // A_r3 assumes strictly 1-hop concrete forward-propagated lengths & communities on ALL
+    // unchanged upstream peers (isp2=0/{} -> r2=1/{500:200} -> r1=2/{500:200}; customer2=0/{})!
     assertTrue(
-        "A_r3 must assume concrete r1.best[203].len == 2 (forward-propagated from unchanged isp2->r2->r1)",
+        "A_r3 must assume concrete r1.best[203].len == 2",
         r3.getAssumptions()
             .contains(
                 new AffineConstraint(
@@ -232,7 +233,7 @@ public final class SliceStarLoomTest {
                     Op.EQ,
                     Value.ofLong(2L, ConstantSource.PROTOCOL_SEMANTICS))));
     assertTrue(
-        "A_r3 must assume concrete r2.best[203].len == 1 (forward-propagated from unchanged isp2->r2)",
+        "A_r3 must assume concrete r2.best[203].len == 1",
         r3.getAssumptions()
             .contains(
                 new AffineConstraint(
@@ -240,15 +241,31 @@ public final class SliceStarLoomTest {
                     Op.EQ,
                     Value.ofLong(1L, ConstantSource.PROTOCOL_SEMANTICS))));
     assertTrue(
-        "A_r3 must assume r2.best[203].communities contains 500:200",
+        "A_r3 must assume concrete r2.best[203].communities == [500:200]",
         r3.getAssumptions()
             .contains(
                 new AffineConstraint(
                     ObservationRef.bestRoute("r2", p203, Field.COMMUNITIES),
-                    Op.CONTAINS,
-                    Value.ofCommunity(comm500))));
+                    Op.EQ,
+                    Value.ofCommunitySet(Collections.singleton(comm500)))));
+    assertTrue(
+        "A_r3 must assume concrete customer2.best[129].len == 0",
+        r3.getAssumptions()
+            .contains(
+                new AffineConstraint(
+                    ObservationRef.bestRoute("customer2", p129, Field.AS_PATH_LEN),
+                    Op.EQ,
+                    Value.ofLong(0L, ConstantSource.PROTOCOL_SEMANTICS))));
+    assertTrue(
+        "A_r3 must assume concrete customer2.best[129].communities == []",
+        r3.getAssumptions()
+            .contains(
+                new AffineConstraint(
+                    ObservationRef.bestRoute("customer2", p129, Field.COMMUNITIES),
+                    Op.EQ,
+                    Value.ofCommunitySet(Collections.emptySet()))));
 
-    // 2. G_r1[203] discharges concrete r1.best == 2 and carries 500:200 for isp1 No-Transit!
+    // 2. G_r1[203] discharges concrete r1.best == 2 and COMM_SET:[500:200]!
     CertifiedContract r1 = bundle.getContractsByDevice().get("r1");
     assertFalse(r1.isModified());
     assertTrue(
@@ -263,10 +280,10 @@ public final class SliceStarLoomTest {
             .contains(
                 new AffineConstraint(
                     ObservationRef.bestRoute("r1", p203, Field.COMMUNITIES),
-                    Op.CONTAINS,
-                    Value.ofCommunity(comm500))));
+                    Op.EQ,
+                    Value.ofCommunitySet(Collections.singleton(comm500)))));
 
-    // 3. G_r2[203] discharges concrete r2.best == 1 and carries 500:200 (set by R2_IN_FROM_ISP2)!
+    // 3. G_r2[203] discharges concrete r2.best == 1 and COMM_SET:[500:200]!
     CertifiedContract r2 = bundle.getContractsByDevice().get("r2");
     assertFalse(r2.isModified());
     assertTrue(
@@ -274,8 +291,8 @@ public final class SliceStarLoomTest {
             .contains(
                 new AffineConstraint(
                     ObservationRef.bestRoute("r2", p203, Field.COMMUNITIES),
-                    Op.CONTAINS,
-                    Value.ofCommunity(comm500))));
+                    Op.EQ,
+                    Value.ofCommunitySet(Collections.singleton(comm500)))));
     assertTrue(
         r2.getGuarantees()
             .contains(
@@ -284,7 +301,7 @@ public final class SliceStarLoomTest {
                     Op.EQ,
                     Value.ofLong(1L, ConstantSource.PROTOCOL_SEMANTICS))));
 
-    // 4. Community pullback MUST STOP at r2: G_isp2[203] never demands 500:200, and discharges len == 0!
+    // 4. G_isp2[203] discharges local origination concrete len == 0 and COMM_SET:[]!
     CertifiedContract isp2 = bundle.getContractsByDevice().get("isp2");
     assertFalse(isp2.isModified());
     assertTrue(
@@ -294,11 +311,13 @@ public final class SliceStarLoomTest {
                     ObservationRef.bestRoute("isp2", p203, Field.AS_PATH_LEN),
                     Op.EQ,
                     Value.ofLong(0L, ConstantSource.PROTOCOL_SEMANTICS))));
-    for (AffineConstraint g : isp2.getGuarantees()) {
-      if (p203.equals(g.getLhs().getRouteKey().getPrefix())) {
-        assertFalse("G_isp2[203] must not demand 500:200: " + g, g.getLhs().getField() == Field.COMMUNITIES);
-      }
-    }
+    assertTrue(
+        isp2.getGuarantees()
+            .contains(
+                new AffineConstraint(
+                    ObservationRef.bestRoute("isp2", p203, Field.COMMUNITIES),
+                    Op.EQ,
+                    Value.ofCommunitySet(Collections.emptySet()))));
 
     // 5. StarLoom Component 3: Independent Repair Partitioning on r3!
     //    Must partition r3 cleanly into 2 strictly disjoint repair partitions:

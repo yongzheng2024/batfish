@@ -110,6 +110,7 @@ public final class SliceStarLoom {
               .append('\n');
         }
         sb.append("    guarantee (G_R) RouteCases:\n");
+        int ecmpIdx = 0;
         for (Map.Entry<Prefix, com.google.common.collect.ImmutableList<RouteCase>> e :
             cc.getBehaviorContract().getGuaranteedRouteCases().entrySet()) {
           sb.append("      ").append(cc.getOwner()).append(".best[").append(e.getKey()).append("]: ");
@@ -121,6 +122,16 @@ public final class SliceStarLoom {
                 sb.append(" OR ");
               }
               sb.append(e.getValue().get(i));
+            }
+            if (e.getValue().size() >= 2) {
+              ecmpIdx++;
+              sb.append("  [ECMP tie: AS-len=L_")
+                  .append(ecmpIdx)
+                  .append(", LP=P_")
+                  .append(ecmpIdx)
+                  .append(", MED=M_")
+                  .append(ecmpIdx)
+                  .append(", comm=*]");
             }
             sb.append('\n');
           }

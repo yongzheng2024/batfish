@@ -201,10 +201,15 @@ def translate_community_constraint(comm_expr, op, rhs, bit_map, width, *, other_
         mask = lookup_community_mask(vals, bit_map, width)
         return (comm_expr & mask) == zero
     if op in ('EQ', 'NE'):
-        vals = [v for v in rhs.get('values', []) if v in bit_map]
+        raw_vals = rhs.get('values', [])
+        vals = [v for v in raw_vals if v in bit_map]
         mask = lookup_community_mask(vals, bit_map, width)
-        emask = exact_bits_mask(bit_map, width)
-        eq = (comm_expr & emask) == mask
+        if len(vals) == len(raw_vals):
+            # Exact known community set (including empty set {} -> all bits 0, incl. OTHER bits)
+            eq = (comm_expr == mask)
+        else:
+            emask = exact_bits_mask(bit_map, width)
+            eq = (comm_expr & emask) == mask
         return eq if op == 'EQ' else z3.Not(eq)
     raise ValueError(f'Unsupported community operator: {op}')
 

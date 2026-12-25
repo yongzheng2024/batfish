@@ -947,6 +947,32 @@ public final class StarLoomHandoffExporter {
       guarantees.add(serializeAffineConstraint(g));
     }
     out.put("guarantees", guarantees);
+
+    List<Map<String, Object>> ecmpTies = new ArrayList<>();
+    int ecmpIdx = 0;
+    for (Map.Entry<Prefix, com.google.common.collect.ImmutableList<RouteCase>> e :
+        bc.getGuaranteedRouteCases().entrySet()) {
+      if (e.getValue().size() >= 2) {
+        ecmpIdx++;
+        List<String> nextHops = new ArrayList<>();
+        for (RouteCase rc : e.getValue()) {
+          if (rc.getViaPeer() != null) {
+            nextHops.add(rc.getViaPeer());
+          }
+        }
+        Map<String, String> sharedSyms = new LinkedHashMap<>();
+        sharedSyms.put("asPathLen", "L_" + ecmpIdx);
+        sharedSyms.put("localPref", "P_" + ecmpIdx);
+        sharedSyms.put("med", "M_" + ecmpIdx);
+        Map<String, Object> tie = new LinkedHashMap<>();
+        tie.put("prefix", e.getKey().toString());
+        tie.put("nextHops", nextHops);
+        tie.put("sharedSymbols", sharedSyms);
+        tie.put("independentFields", Collections.singletonList("communities"));
+        ecmpTies.add(tie);
+      }
+    }
+    out.put("ecmpTies", ecmpTies);
     return out;
   }
 
@@ -981,6 +1007,13 @@ public final class StarLoomHandoffExporter {
         break;
       case COMMUNITY:
         out.put("value", val.getCommunityValue().matchString());
+        break;
+      case COMMUNITY_SET:
+        List<String> comms = new ArrayList<>();
+        for (org.batfish.datamodel.bgp.community.StandardCommunity c : val.getCommunitySet()) {
+          comms.add(c.matchString());
+        }
+        out.put("values", comms);
         break;
       case STRING_SET:
         out.put("values", new ArrayList<>(val.getStringSet()));
@@ -1164,6 +1197,7 @@ public final class StarLoomHandoffExporter {
       sb.append('\n');
     }
     sb.append("  guarantee (G_R) — multipath best-route cases:\n");
+    int ecmpIdx = 0;
     for (Map.Entry<Prefix, com.google.common.collect.ImmutableList<RouteCase>> e :
         bc.getGuaranteedRouteCases().entrySet()) {
       sb.append("    ").append(bc.getOwner()).append(".best[").append(e.getKey()).append("]: ");
@@ -1175,6 +1209,16 @@ public final class StarLoomHandoffExporter {
             sb.append(" OR ");
           }
           sb.append(e.getValue().get(i));
+        }
+        if (e.getValue().size() >= 2) {
+          ecmpIdx++;
+          sb.append("  [ECMP tie: AS-len=L_")
+              .append(ecmpIdx)
+              .append(", LP=P_")
+              .append(ecmpIdx)
+              .append(", MED=M_")
+              .append(ecmpIdx)
+              .append(", comm=*]");
         }
       }
       sb.append('\n');

@@ -78,6 +78,18 @@ def _layer1_compositional_check(all_units, timeout_ms=30000):
             nh_cnt[k] = z3.Int(f"nhcnt__{d}__{p}")
         return nh_cnt[k]
 
+    # Collect universe of all community literals referenced across all contracts
+    all_comm_lits = set()
+    for u in all_units:
+        c = u["contracts"][0]
+        for item in c.get("assumptions", []) + c.get("guarantees", []):
+            rhs = item.get("rhs", {})
+            if rhs.get("kind") == "COMMUNITY":
+                all_comm_lits.add(rhs["value"])
+            elif rhs.get("kind") == "COMMUNITY_SET":
+                all_comm_lits.update(rhs.get("values", []))
+    all_comm_lits = sorted(all_comm_lits)
+
     def encode_constraint(c):
         lhs_pt = c.get("lhs", {})
         stage = lhs_pt.get("stage")
@@ -121,6 +133,15 @@ def _layer1_compositional_check(all_units, timeout_ms=30000):
                     return b
                 if op == "NOT_CONTAINS":
                     return z3.Not(b)
+            elif vkind == "COMMUNITY_SET" and op in ("EQ", "NE"):
+                present_set = set(val.get("values", []))
+                parts = [
+                    get_comm(dev, prefix, lit) if lit in present_set else z3.Not(get_comm(dev, prefix, lit))
+                    for lit in all_comm_lits
+                ]
+                parts.append(z3.Not(get_comm(dev, prefix, "__OTHER__")))
+                eq = z3.And(*parts) if len(parts) > 1 else parts[0]
+                return eq if op == "EQ" else z3.Not(eq)
 
         if stage == "FORWARDING" and field == "NEXT_HOP_COUNT":
             lhs = get_nh_cnt(dev, prefix)
