@@ -167,7 +167,14 @@ def _eval_closed_dst_sig(prefix_str, dst_ip, atoms, prefix_match_fn):
     return tuple(sig)
 
 
-def build_symbolic_context_batches(translator, prefix_roles_map=None, *, prefix_match_fn=None):
+def build_symbolic_context_batches(
+    translator,
+    prefix_roles_map=None,
+    *,
+    prefix_match_fn=None,
+    prefix_filter=None,
+    batch_prefix='C',
+):
     """Group a UnitTranslator's prefixes into exact symbolic context batches.
 
     Two prefixes share a batch iff they have:
@@ -183,13 +190,17 @@ def build_symbolic_context_batches(translator, prefix_roles_map=None, *, prefix_
 
     ag = translator._build_structured_ag()
     all_prefixes = ag['all_prefixes']
+    if prefix_filter is not None:
+        allowed = set(prefix_filter)
+        all_prefixes = [p for p in all_prefixes if p in allowed]
     roles_map = prefix_roles_map or {}
     closed_atoms = _extract_closed_dst_atoms(translator.problem, translator.dst_ip)
 
     env_terms_by_prefix = {p: list(ag['failure_clauses']) for p in all_prefixes}
     for ps in ag['peer_sections']:
         for p, _note, clist in ps['per_prefix']:
-            env_terms_by_prefix[p].extend(clist)
+            if p in env_terms_by_prefix:
+                env_terms_by_prefix[p].extend(clist)
     for p in all_prefixes:
         env_terms_by_prefix[p].extend(ag['relational_assumps'].get(p, []))
 
@@ -225,7 +236,7 @@ def build_symbolic_context_batches(translator, prefix_roles_map=None, *, prefix_
             )
             roles = [roles_map.get(p, 'PROTECTED') for p in sub_prefixes]
             batches.append({
-                'batch_id': f'C{idx}',
+                'batch_id': f'{batch_prefix}{idx}',
                 'prefixes': list(sub_prefixes),
                 'cover_cidrs': cover_cidrs,
                 'roles': roles,

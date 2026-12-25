@@ -33,9 +33,14 @@ from speclens.tools.starloom_to_query import (
     unit_prefixes_with_roles,
 )
 from speclens.utils.functional_subspec import Inconclusive, scalars, solve, walk
+from speclens.utils.partition_joint import discover_partition_minimal_joint_sets
 from speclens.utils.prefix_batching import (
     build_symbolic_context_batches,
     group_semantic_contracts,
+)
+from speclens.utils.reference_sites import (
+    discover_shared_reference_sites,
+    extract_shared_object_by_call_sites,
 )
 from speclens.utils.router_slicer import (
     parse_history_enums,
@@ -242,7 +247,8 @@ def summarize_readable_clause(clause):
     text = ' '.join(str(clause).split())
     text = re.sub(r'0_([A-Za-z0-9_-]+)_OVERALL_BEST_None_', r'\1.best.', text)
     text = re.sub(r'0_([A-Za-z0-9_-]+)_BGP_EXPORT_ENV-', r'\1.ENV_', text)
-    text = re.sub(r'Function_([A-Za-z0-9_-]+)_(prefix_list|route_map|community_list)_', r'\1:\2:', text)
+    text = re.sub(r'__at__[A-Za-z0-9_-]+?_(?:prefix_list|route_map|community_list)_', '@', text)
+    text = re.sub(r'Function_([A-Za-z0-9_-]+?)_(prefix_list|route_map|community_list)_', r'\1:\2:', text)
     return text
 
 
@@ -443,16 +449,114 @@ def main():
                 joint_fallback_objects = list(slice_repairable)
 
         # ------------------------------------------------------------------
-        # Stage 3: Symbolic Prefix Batching + Baseline Closed Consistency Check
+        # Stage 3: Independent Repair Partitions (StarLoom C3) + Per-Partition PEC Batching
         # ------------------------------------------------------------------
         t_batch = time.monotonic()
-        batches = build_symbolic_context_batches(translator, prefix_roles_map=prefix_roles_map)
+        raw_partitions = unit.get('repairPartitions') or []
+        skipped_intact_partitions = []
+        partition_plans = []
+        if raw_partitions and explicit_open_objects is None:
+            part_idx = 0
+            for raw_part in raw_partitions:
+                if not raw_part.get('hasRepair', True):
+                    skipped_intact_partitions.append({
+                        'partitionId': raw_part.get('partitionId', 'intact'),
+                        'protectedPrefixes': raw_part.get('protectedPrefixes', []),
+                        'activeEdges': raw_part.get('activeEdges', []),
+                        'objects': [
+                            f"{o['device']}:{o['kind']}:{o['name']}"
+                            for o in raw_part.get('objects', [])
+                        ],
+                    })
+                    continue
+                part_idx += 1
+                part_id = raw_part.get('partitionId', f'{device}#partition_{part_idx}')
+                part_prefix_set = set(raw_part.get('allPrefixes', []))
+                part_prefix_roles = [(p, r) for p, r in prefix_roles if p in part_prefix_set]
+                if not part_prefix_roles:
+                    continue
+                part_objs = []
+                for o in raw_part.get('objects', []):
+                    key = (o['device'], o['kind'], o['name'])
+                    if key in slice_obj_to_fn and key not in part_objs:
+                        part_objs.append(key)
+                if not part_objs:
+                    part_objs = list(candidate_objects)
+                part_aff_objs = []
+                for o in raw_part.get('affectedEdgeObjects', []):
+                    key = (o['device'], o['kind'], o['name'])
+                    if key in slice_obj_to_fn and key not in part_aff_objs:
+                        part_aff_objs.append(key)
+                part_batches = build_symbolic_context_batches(
+                    translator,
+                    prefix_roles_map=prefix_roles_map,
+                    prefix_filter=[p for p, _ in part_prefix_roles],
+                    batch_prefix=f'P{part_idx}C',
+                )
+                partition_plans.append({
+                    'partitionId': part_id,
+                    'activeEdges': raw_part.get('activeEdges', []),
+                    'affectedEdges': raw_part.get('affectedEdges', []),
+                    'objects': part_objs,
+                    'affectedEdgeObjects': part_aff_objs,
+                    'prefix_roles': part_prefix_roles,
+                    'batches': part_batches,
+                    'repairPrefixes': raw_part.get('repairPrefixes', []),
+                    'protectedPrefixes': raw_part.get('protectedPrefixes', []),
+                })
+
+        if not partition_plans:
+            default_batches = build_symbolic_context_batches(
+                translator, prefix_roles_map=prefix_roles_map
+            )
+            partition_plans = [{
+                'partitionId': f'{device}#all',
+                'activeEdges': [],
+                'affectedEdges': [],
+                'objects': list(candidate_objects),
+                'affectedEdgeObjects': [],
+                'prefix_roles': list(prefix_roles),
+                'batches': default_batches,
+                'repairPrefixes': [p for p, r in prefix_roles if r == 'REPAIR'],
+                'protectedPrefixes': [p for p, r in prefix_roles if r != 'REPAIR'],
+            }]
+
+        batches = []
+        obj_to_partition_batches = {}
+        batch_to_partition_objects = {}
+        active_candidate_objects = []
+        for plan in partition_plans:
+            for b in plan['batches']:
+                b['partition_id'] = plan['partitionId']
+                batches.append(b)
+                batch_to_partition_objects[b['batch_id']] = list(plan['objects'])
+            for obj_tuple in plan['objects']:
+                if obj_tuple not in active_candidate_objects:
+                    active_candidate_objects.append(obj_tuple)
+                obj_to_partition_batches.setdefault(obj_tuple, [])
+                for b in plan['batches']:
+                    if b not in obj_to_partition_batches[obj_tuple]:
+                        obj_to_partition_batches[obj_tuple].append(b)
+
+        candidate_objects = active_candidate_objects
         batch_s = time.monotonic() - t_batch
         print(
-            f"[Stage 3] Symbolic prefix batching for {unit_id}: "
-            f"{len(prefix_roles)} prefix(es) -> {len(batches)} symbolic context batch(es) "
-            f"({batch_s * 1000:.1f}ms)"
+            f"[Stage 3] Independent Repair Partitions for {unit_id}: "
+            f"{len(partition_plans)} active partition(s), {len(skipped_intact_partitions)} skipped intact partition(s) | "
+            f"{sum(len(p['prefix_roles']) for p in partition_plans)} active prefix(es) -> "
+            f"{len(batches)} symbolic batch(es) ({batch_s * 1000:.1f}ms)"
         )
+        for plan in partition_plans:
+            print(
+                f"  [{plan['partitionId']}] edges={plan['activeEdges']} | "
+                f"objects={[obj_key_str(k) for k in plan['objects']]} | "
+                f"prefixes={[p for p, _ in plan['prefix_roles']]} -> {[b['batch_id'] for b in plan['batches']]}"
+            )
+        for sk in skipped_intact_partitions:
+            print(
+                f"  [{sk['partitionId']}] INTACT_ONLY (skipped): "
+                f"prefixes={sk['protectedPrefixes']} objects={sk['objects']}"
+            )
 
         closed_modes = {fn: False for fn in slice_obj_to_fn.values()}
         closed_base = problem.modes({'modes': closed_modes})
@@ -478,23 +582,25 @@ def main():
                 closed_res_by_prefix[p] = closed_res
                 baseline_status_by_prefix[p] = bstatus
 
-        total_cells = len(candidate_objects) * len(prefix_roles)
-        total_batch_cells = len(candidate_objects) * len(batches)
+        total_cells = sum(len(plan['objects']) * len(plan['prefix_roles']) for plan in partition_plans)
+        total_batch_cells = sum(len(plan['objects']) * len(plan['batches']) for plan in partition_plans)
         consistency_rows = []
         consistency_txt = [
             f"Consistency Check Report for {unit_id}",
-            f"Symbolic prefix batching: {len(prefix_roles)} prefix(es) -> {len(batches)} batch(es)",
-            f"Candidate module objects in 2-stage slice ({len(candidate_objects)}): "
+            f"Independent Repair Partitions: {len(partition_plans)} active, {len(skipped_intact_partitions)} skipped intact-only",
+            f"Symbolic prefix batching: {sum(len(p['prefix_roles']) for p in partition_plans)} active prefix(es) -> {len(batches)} batch(es)",
+            f"Active module objects ({len(candidate_objects)}): "
             f"{[obj_key_str(k) for k in candidate_objects]}",
             "",
         ]
         for b in batches:
             consistency_txt.append(
-                f"  [{b['batch_id']}] {len(b['prefixes'])} prefix(es) cover={b['cover_cidrs']} "
+                f"  [{b['partition_id']} / {b['batch_id']}] {len(b['prefixes'])} prefix(es) cover={b['cover_cidrs']} "
                 f"| closed_violation={b['closed_violation_check']:5s} ({b['baseline_status']:6s})"
             )
             for p, role in zip(b['prefixes'], b['roles']):
                 consistency_rows.append({
+                    'partition_id': b['partition_id'],
                     'batch_id': b['batch_id'],
                     'prefix': p,
                     'role': role,
@@ -512,12 +618,12 @@ def main():
         (dev_s3 / 'consistency_check.txt').write_text('\n'.join(consistency_txt) + '\n')
 
         # ------------------------------------------------------------------
-        # Stage 4.1: Per-Object Single-Target Extraction (per symbolic batch)
+        # Stage 4.1: Per-Object Single-Target Extraction (per Repair Partition)
         # ------------------------------------------------------------------
         print(
             f"[Stage 4.1] Per-object functional subspec for {unit_id} "
-            f"({total_batch_cells} batch-cells across {len(candidate_objects)} objects "
-            f"x {len(batches)} batches; {total_cells} prefix-cells)..."
+            f"({total_batch_cells} partition-local batch-cells across {len(partition_plans)} partition(s); "
+            f"{total_cells} prefix-cells)..."
         )
         t_s4 = time.monotonic()
         matrix = {}
@@ -548,7 +654,72 @@ def main():
             repaired_broken_prefixes = []
             empty_prefixes = []
 
-            for b in batches:
+            ordered_batches = sorted(
+                obj_to_partition_batches[obj_tuple],
+                key=lambda b: (not b.get('has_repair', False), b['batch_id']),
+            )
+
+            # Partition-wide Gate 1 pre-check on REPAIR batches (~5ms each):
+            # If opening `obj_tuple` alone cannot satisfy ANY REPAIR batch in its partition,
+            # short-circuit immediately (no wasted QE on PROTECTED batches; every emitted
+            # singleton functional subspec is guaranteed to satisfy A -> G on ALL partition prefixes!).
+            part_repair_infeasible = False
+            if explicit_open_objects is None:
+                for b in ordered_batches:
+                    if not b.get('has_repair', False):
+                        continue
+                    bid = b['batch_id']
+                    b_prefixes = b['prefixes']
+                    b_roles = b['roles']
+                    b_label = f"{bid} {b['cover_cidrs']}"
+                    p_query = translator.build_query_from_batch(b, open_objects=[obj_tuple])
+                    guar_expr = problem.normalize(b['guar_expr'], p_query)
+                    feas = solve(z3.And(open_base, b['env_expr'], guar_expr), args.timeout_ms)
+                    if feas == z3.unsat:
+                        part_repair_infeasible = True
+                        for p, role in zip(b_prefixes, b_roles):
+                            empty_prefixes.append(p)
+                            rec = {
+                                'batch_id': bid,
+                                'prefix': p,
+                                'role': role,
+                                'status': 'EMPTY',
+                                'clauses': [],
+                                'extraction_seconds': 0.0,
+                            }
+                            matrix[obj_str][p] = rec
+                            obj_prefix_reports.append(rec)
+                        obj_readable.append(f"[{b_label}] -> EMPTY (cannot satisfy partition REPAIR prefix)")
+
+            if part_repair_infeasible:
+                for b in ordered_batches:
+                    bid = b['batch_id']
+                    for p, role in zip(b['prefixes'], b['roles']):
+                        if p in matrix[obj_str]:
+                            continue
+                        rec = {
+                            'batch_id': bid,
+                            'prefix': p,
+                            'role': role,
+                            'status': 'SKIPPED',
+                            'clauses': [],
+                            'extraction_seconds': 0.0,
+                        }
+                        matrix[obj_str][p] = rec
+                        obj_prefix_reports.append(rec)
+                obj_readable.append("(Remaining partition batches skipped: object cannot satisfy all partition REPAIR prefixes alone.)")
+                (obj_dir / 'readable.txt').write_text('\n'.join(obj_readable) + '\n')
+                per_object_reports.append({
+                    'object': obj_str,
+                    'function': fn_name,
+                    'repairs_broken_prefixes': [],
+                    'empty_prefixes': empty_prefixes,
+                    'grouped_contracts': [],
+                    'per_prefix': obj_prefix_reports,
+                })
+                continue
+
+            for b in ordered_batches:
                 bid = b['batch_id']
                 b_prefixes = b['prefixes']
                 b_roles = b['roles']
@@ -725,187 +896,430 @@ def main():
             })
 
         # ------------------------------------------------------------------
-        # Stage 4.2 & 4.3: Minimal Joint Fallback + CC Decomposition (per batch)
+        # Stage 4.1b: Shared-Object Per-Reference-Site Decomposition
+        #             (only when Stage 4.1 produced a non-empty CONSTRAINED subspec)
         # ------------------------------------------------------------------
-        joint_needed_batches = [
-            b for b in batches
-            if b['batch_id'] not in single_object_solvable_batches
+        shared_sites_map = discover_shared_reference_sites(sliced_smt, sliced_iface)
+        shared_ref_reports = []
+        for obj_tuple in candidate_objects:
+            fn_name = slice_obj_to_fn[obj_tuple]
+            if fn_name not in shared_sites_map:
+                continue
+            obj_str = obj_key_str(obj_tuple)
+            nonempty_batches = [
+                b for b in obj_to_partition_batches[obj_tuple]
+                if any(matrix[obj_str][p]['status'] == 'CONSTRAINED' for p in b['prefixes'])
+            ]
+            if not nonempty_batches:
+                continue
+            parent_objs = shared_sites_map[fn_name]
+            print(
+                f"[Stage 4.1b] Per-reference-site extraction for non-empty shared object "
+                f"{obj_str} on {len(nonempty_batches)} constrained batch(es) across "
+                f"{len(parent_objs)} call site(s): {[p['name'] for p in parent_objs]}..."
+            )
+            ref_res = extract_shared_object_by_call_sites(
+                sliced_smt,
+                sliced_iface,
+                fn_name,
+                parent_objs,
+                nonempty_batches,
+                clean_subspec_under_env,
+                repair_scalar_names,
+                timeout_ms=args.timeout_ms,
+            )
+
+            sites_json = []
+            ref_lines = [
+                "========================================================================",
+                f"Per-Reference-Site Functional Subspecs: {obj_str}",
+                "========================================================================",
+                "",
+            ]
+            for s in ref_res['sites']:
+                lbl = s['site_label']
+                grouped_site = group_semantic_contracts(
+                    ref_res['per_site_constrained'][lbl],
+                    dst_ip_name=dst_ip_name,
+                    timeout_ms=args.timeout_ms,
+                )
+                g_json = []
+                site_repair_prefixes = sorted({
+                    p
+                    for br in ref_res['batches']
+                    if br['per_site'][lbl]['status'] == 'CONSTRAINED'
+                    for p, role in zip(br['prefixes'], br['roles'])
+                    if role == 'REPAIR'
+                })
+                site_protected_prefixes = sorted({
+                    p
+                    for br in ref_res['batches']
+                    if br['per_site'][lbl]['status'] == 'CONSTRAINED'
+                    for p, role in zip(br['prefixes'], br['roles'])
+                    if role != 'REPAIR'
+                })
+                site_role_tag = (
+                    f"REPAIR={site_repair_prefixes}"
+                    if site_repair_prefixes
+                    else "INTACT / PROTECTED only"
+                )
+                ref_lines.append(f"### Call Site: {lbl}  ({site_role_tag})")
+                for g in grouped_site:
+                    g_clauses = [summarize_readable_clause(cl) for cl in flatten_and(g['template_expr'])]
+                    g_json.append({
+                        'prefixes': g['prefixes'],
+                        'cover_cidrs': g['cover_cidrs'],
+                        'clauses': g_clauses,
+                    })
+                    cover_note = f" (CIDR cover: {g['cover_cidrs']})" if g['cover_cidrs'] != g['prefixes'] else ""
+                    ref_lines.append(f"  prefixes={g['prefixes']}{cover_note}:")
+                    for idx, cl in enumerate(g_clauses, 1):
+                        ref_lines.append(f"    ({idx}) {cl}")
+                if not g_json:
+                    ref_lines.append("  (FREE — no obligations at this call site)")
+                ref_lines.append("")
+                sites_json.append({
+                    'site': lbl,
+                    'site_function': s['site_fn'],
+                    'repair_prefixes': site_repair_prefixes,
+                    'protected_prefixes': site_protected_prefixes,
+                    'grouped_contracts': g_json,
+                })
+
+            obj_dir = dev_s4 / 'by_object' / safe_obj_dirname(obj_tuple)
+            obj_dir.mkdir(parents=True, exist_ok=True)
+            (obj_dir / 'reference_sites.txt').write_text('\n'.join(ref_lines))
+            ref_entry = {
+                'object': obj_str,
+                'function': fn_name,
+                'overall_shared_status': ref_res['overall_shared_status'],
+                'sites': sites_json,
+            }
+            (obj_dir / 'reference_sites.json').write_text(json.dumps(ref_entry, indent=2) + '\n')
+            shared_ref_reports.append(ref_entry)
+
+        # ------------------------------------------------------------------
+        # Stage 4.2 & 4.3: Partition-Wide Repair Options (Singleton + MCS Minimal Joint + CC)
+        # ------------------------------------------------------------------
+        shared_status_by_obj = {
+            sr['object']: sr['overall_shared_status'] for sr in shared_ref_reports
+        }
+        fn_to_obj_tuple = {fn: obj for obj, fn in slice_obj_to_fn.items()}
+        joint_needed_batches = []
+        joint_reports = []
+        joint_readable = [
+            "========================================================================",
+            f"Partition-Wide Minimal Joint Functional Subspecs + CC Decomposition — {unit_id}",
+            "Triggered per partition when no single object satisfies A -> G across all prefixes",
+            "========================================================================",
+            "",
         ]
+        joint_dir = dev_s4 / 'joint'
+
+        for plan in partition_plans:
+            part_id = plan['partitionId']
+            part_prefixes = [p for p, _ in plan['prefix_roles']]
+            aff_set = set(plan.get('affectedEdgeObjects', []))
+            singleton_sols = []
+            for obj_tuple in plan['objects']:
+                obj_str = obj_key_str(obj_tuple)
+                if shared_status_by_obj.get(obj_str) == 'SPLIT_REQUIRED':
+                    continue
+                if all(
+                    matrix[obj_str][p]['status'] in ('CONSTRAINED', 'FREE')
+                    for p in part_prefixes
+                ):
+                    singleton_sols.append({
+                        'object': obj_str,
+                        'function': slice_obj_to_fn[obj_tuple],
+                        'on_affected_edge': obj_tuple in aff_set,
+                        'shared_status': shared_status_by_obj.get(obj_str),
+                    })
+            singleton_sols.sort(key=lambda s: (not s['on_affected_edge'], s['object']))
+            plan['singleton_solutions'] = singleton_sols
+            plan['joint_solutions'] = []
+
+            if singleton_sols:
+                continue
+
+            # No single object solves the entire partition -> discover minimal joint sets via
+            # StarLoom witness seed + DAG root pruning + multi-batch Enabled_O MCS + child narrowing!
+            part_obj_fns = [slice_obj_to_fn[k] for k in plan['objects']]
+            aff_fns = [slice_obj_to_fn[k] for k in plan.get('affectedEdgeObjects', [])]
+            minimal_joint_sets = discover_partition_minimal_joint_sets(
+                problem,
+                sliced_smt,
+                sliced_iface,
+                part_obj_fns,
+                plan['batches'],
+                singleton_solution_fns=[],
+                affected_edge_fns=aff_fns,
+                max_joint_sets=3,
+                timeout_ms=args.timeout_ms,
+            )
+            if not minimal_joint_sets:
+                continue
+
+            joint_dir.mkdir(parents=True, exist_ok=True)
+            print(
+                f"[Stage 4.2 & 4.3] Partition {part_id}: no singleton covers all {len(part_prefixes)} prefix(es) "
+                f"-> discovered {len(minimal_joint_sets)} minimal joint set(s) via MCS"
+            )
+            for opt_idx, jset in enumerate(minimal_joint_sets, 1):
+                p_joint_fns = list(jset['target_fns'])
+                p_joint_objs = [fn_to_obj_tuple[fn] for fn in p_joint_fns if fn in fn_to_obj_tuple]
+                p_joint_labels = [obj_key_str(k) for k in p_joint_objs]
+                p_joint_modes = {fn: (fn in p_joint_fns) for fn in slice_obj_to_fn.values()}
+                joint_open_base = problem.modes({'modes': p_joint_modes})
+                opt_tag = f"{part_id.replace('#', '_')}_opt{opt_idx}"
+                joint_readable.append(
+                    f"=== Partition {part_id} | Joint Option #{opt_idx} ({jset['source']}) "
+                    f"targets={p_joint_labels} ==="
+                )
+                opt_batches_json = []
+
+                for b in plan['batches']:
+                    bid = b['batch_id']
+                    if b not in joint_needed_batches:
+                        joint_needed_batches.append(b)
+                    b_label = f"{part_id} / {bid} {b['cover_cidrs']}"
+                    p_query = translator.build_query_from_batch(b, open_objects=p_joint_objs)
+                    env_expr = b['env_expr']
+                    guar_expr = problem.normalize(b['guar_expr'], p_query)
+
+                    feas = solve(z3.And(joint_open_base, env_expr, guar_expr), args.timeout_ms)
+                    if feas != z3.sat:
+                        b_rep = {
+                            'partition_id': part_id,
+                            'option_index': opt_idx,
+                            'source': jset['source'],
+                            'batch_id': bid,
+                            'prefixes': b['prefixes'],
+                            'status': 'EMPTY' if feas == z3.unsat else 'UNKNOWN',
+                            'objects': p_joint_labels,
+                            'components': [],
+                        }
+                        opt_batches_json.append(b_rep)
+                        joint_reports.append(b_rep)
+                        joint_readable.append(f"  [{b_label}] -> JOINT {feas}")
+                        continue
+
+                    impact = solve(z3.And(joint_open_base, env_expr, z3.Not(guar_expr)), args.timeout_ms)
+                    if impact == z3.unsat:
+                        b_rep = {
+                            'partition_id': part_id,
+                            'option_index': opt_idx,
+                            'source': jset['source'],
+                            'batch_id': bid,
+                            'prefixes': b['prefixes'],
+                            'status': 'FREE',
+                            'objects': p_joint_labels,
+                            'components': [],
+                        }
+                        opt_batches_json.append(b_rep)
+                        joint_reports.append(b_rep)
+                        joint_readable.append(f"  [{b_label}] -> FREE (no impact)")
+                        continue
+
+                    q_path = joint_dir / f'{opt_tag}_{bid}_query.json'
+                    q_path.write_text(json.dumps(p_query, indent=2) + '\n')
+                    p_out_dir = joint_dir / 'per_batch' / f'{opt_tag}_{bid}'
+                    p_out_dir.parent.mkdir(parents=True, exist_ok=True)
+                    try:
+                        rep = run(
+                            net_path, iface_path, q_path, p_out_dir,
+                            args.timeout_ms, emit_raw=args.emit_raw,
+                        )
+                    except Inconclusive as exc:
+                        b_rep = {
+                            'partition_id': part_id,
+                            'option_index': opt_idx,
+                            'source': jset['source'],
+                            'batch_id': bid,
+                            'prefixes': b['prefixes'],
+                            'status': 'UNKNOWN',
+                            'objects': p_joint_labels,
+                            'error': str(exc),
+                            'components': [],
+                        }
+                        opt_batches_json.append(b_rep)
+                        joint_reports.append(b_rep)
+                        joint_readable.append(f"  [{b_label}] -> JOINT UNKNOWN ({exc})")
+                        continue
+                    total_extract_s += rep['extraction_seconds']
+
+                    raw_func = z3.And(*z3.parse_smt2_string((p_out_dir / 'functional_subspec.smt2').read_text()))
+                    cleaned_expr, clean_verified, kept_clauses = clean_subspec_under_env(
+                        env_expr,
+                        raw_func,
+                        owned_fn_names=set(p_joint_fns),
+                        owned_scalar_names=repair_scalar_names,
+                        context_base=joint_open_base,
+                        timeout_ms=args.timeout_ms,
+                    )
+                    save_smt(p_out_dir / 'clean_subspec.smt2', cleaned_expr)
+
+                    comp_json = []
+                    if clean_verified:
+                        components = decompose_by_object_connectivity(kept_clauses, p_joint_fns)
+                        joint_readable.append(
+                            f"  [{b_label}]  (pos_cert={'YES' if 'positive projection' in rep['projection_compaction_certificate'] else 'NO'}, "
+                            f"clean_eq=VERIFIED, {rep['extraction_seconds']:.2f}s) "
+                            f"-> {len(components)} connected component(s):"
+                        )
+                        for c_idx, comp in enumerate(components, 1):
+                            labels = [short_fn_label(fn) for fn in comp['functions']]
+                            if comp['clauses']:
+                                save_smt(
+                                    p_out_dir / f'component_{c_idx}_{comp["status"].lower()}.smt2',
+                                    z3.And(*comp['clauses']) if len(comp['clauses']) > 1 else comp['clauses'][0],
+                                )
+                            c_entry = {
+                                'objects': labels,
+                                'separable': comp['separable'],
+                                'status': comp['status'],
+                                'unary': {
+                                    short_fn_label(fn): [summarize_readable_clause(cl) for cl in clist]
+                                    for fn, clist in comp['unary_by_fn'].items()
+                                },
+                                'coupling': [summarize_readable_clause(cl) for cl in comp['coupling_clauses']],
+                            }
+                            comp_json.append(c_entry)
+                            if comp['status'] == 'FREE':
+                                joint_readable.append(f"    Component {c_idx} [SEPARABLE / FREE]: {labels[0]}")
+                            elif comp['separable']:
+                                joint_readable.append(f"    Component {c_idx} [SEPARABLE -> INDEPENDENT]: {labels[0]}")
+                                for idx, rtext in enumerate(c_entry['unary'][labels[0]], 1):
+                                    joint_readable.append(f"      ({idx}) {rtext}")
+                            else:
+                                joint_readable.append(
+                                    f"    Component {c_idx} [INSEPARABLE COUPLED JOINT]: {' <-> '.join(labels)}"
+                                )
+                                for lbl, ulist in c_entry['unary'].items():
+                                    if ulist:
+                                        joint_readable.append(f"      Unary obligations on {lbl}:")
+                                        for rtext in ulist:
+                                            joint_readable.append(f"        - {rtext}")
+                                if c_entry['coupling']:
+                                    joint_readable.append("      Cross-object coupling constraints:")
+                                    for rtext in c_entry['coupling']:
+                                        joint_readable.append(f"        * {rtext}")
+                    else:
+                        joint_readable.append(
+                            f"  [{b_label}]  (clean_eq=RAW; bypassed CC decomposition, kept raw functional_subspec.smt2)"
+                        )
+                    joint_readable.append("")
+
+                    b_rep = {
+                        'partition_id': part_id,
+                        'option_index': opt_idx,
+                        'source': jset['source'],
+                        'batch_id': bid,
+                        'prefixes': b['prefixes'],
+                        'status': rep['contract_status'],
+                        'objects': p_joint_labels,
+                        'positive_projection_certified': 'positive projection' in rep['projection_compaction_certificate'],
+                        'clean_equivalence_verified': clean_verified,
+                        'extraction_seconds': round(rep['extraction_seconds'], 3),
+                        'components': comp_json,
+                    }
+                    opt_batches_json.append(b_rep)
+                    joint_reports.append(b_rep)
+
+                plan['joint_solutions'].append({
+                    'option_index': opt_idx,
+                    'source': jset['source'],
+                    'root_objects': [
+                        obj_key_str(fn_to_obj_tuple[fn]) for fn in jset['root_fns'] if fn in fn_to_obj_tuple
+                    ],
+                    'target_objects': p_joint_labels,
+                    'batches': opt_batches_json,
+                })
+
+        if joint_reports:
+            (joint_dir / 'joint_decomposed_readable.txt').write_text('\n'.join(joint_readable) + '\n')
+
         joint_needed_prefixes = [
             (p, role)
             for b in joint_needed_batches
             for p, role in zip(b['prefixes'], b['roles'])
         ]
-        joint_reports = []
-        if joint_needed_batches and len(joint_fallback_objects) >= 2:
-            print(
-                f"[Stage 4.2 & 4.3] Joint fallback + CC decomposition for {unit_id} on "
-                f"{len(joint_needed_batches)} batch(es): {[b['batch_id'] for b in joint_needed_batches]}"
-            )
-            joint_dir = dev_s4 / 'joint'
-            joint_dir.mkdir(parents=True, exist_ok=True)
-            joint_readable = [
-                "========================================================================",
-                f"Joint Functional Subspecs + CC Decomposition — {unit_id}",
-                f"Triggered only for batches with no verified singleton repair",
-                "========================================================================",
-                "",
-            ]
-
-            for b in joint_needed_batches:
-                bid = b['batch_id']
-                b_label = f"{bid} {b['cover_cidrs']}"
-                p_joint_objs = list(joint_fallback_objects)
-                p_joint_fns = [slice_obj_to_fn[k] for k in p_joint_objs]
-                p_joint_modes = {fn: (fn in p_joint_fns) for fn in slice_obj_to_fn.values()}
-                joint_open_base = problem.modes({'modes': p_joint_modes})
-
-                p_query = translator.build_query_from_batch(b, open_objects=p_joint_objs)
-                env_expr = b['env_expr']
-                guar_expr = problem.normalize(b['guar_expr'], p_query)
-
-                feas = solve(z3.And(joint_open_base, env_expr, guar_expr), args.timeout_ms)
-                if feas != z3.sat:
-                    joint_reports.append({
-                        'batch_id': bid,
-                        'prefixes': b['prefixes'],
-                        'status': 'EMPTY' if feas == z3.unsat else 'UNKNOWN',
-                        'objects': [obj_key_str(k) for k in p_joint_objs],
-                        'components': [],
-                    })
-                    joint_readable.append(f"[{b_label}] -> JOINT {feas}")
-                    continue
-
-                q_path = joint_dir / f'{bid}_query.json'
-                q_path.write_text(json.dumps(p_query, indent=2) + '\n')
-                p_out_dir = joint_dir / 'per_batch' / bid
-                p_out_dir.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    rep = run(
-                        net_path, iface_path, q_path, p_out_dir,
-                        args.timeout_ms, emit_raw=args.emit_raw,
-                    )
-                except Inconclusive as exc:
-                    joint_reports.append({
-                        'batch_id': bid,
-                        'prefixes': b['prefixes'],
-                        'status': 'UNKNOWN',
-                        'objects': [obj_key_str(k) for k in p_joint_objs],
-                        'error': str(exc),
-                        'components': [],
-                    })
-                    joint_readable.append(f"[{b_label}] -> JOINT UNKNOWN ({exc})")
-                    continue
-                total_extract_s += rep['extraction_seconds']
-
-                raw_func = z3.And(*z3.parse_smt2_string((p_out_dir / 'functional_subspec.smt2').read_text()))
-                cleaned_expr, clean_verified, kept_clauses = clean_subspec_under_env(
-                    env_expr,
-                    raw_func,
-                    owned_fn_names=set(p_joint_fns),
-                    owned_scalar_names=repair_scalar_names,
-                    context_base=joint_open_base,
-                    timeout_ms=args.timeout_ms,
-                )
-                save_smt(p_out_dir / 'clean_subspec.smt2', cleaned_expr)
-
-                # Only run CC decomposition if cleaning equivalence was verified!
-                comp_json = []
-                if clean_verified:
-                    components = decompose_by_object_connectivity(kept_clauses, p_joint_fns)
-                    joint_readable.append(
-                        f"[{b_label}]  (pos_cert={'YES' if 'positive projection' in rep['projection_compaction_certificate'] else 'NO'}, "
-                        f"clean_eq=VERIFIED, {rep['extraction_seconds']:.2f}s) "
-                        f"-> {len(components)} connected component(s):"
-                    )
-                    for c_idx, comp in enumerate(components, 1):
-                        labels = [short_fn_label(fn) for fn in comp['functions']]
-                        if comp['clauses']:
-                            save_smt(
-                                p_out_dir / f'component_{c_idx}_{comp["status"].lower()}.smt2',
-                                z3.And(*comp['clauses']) if len(comp['clauses']) > 1 else comp['clauses'][0],
-                            )
-                        c_entry = {
-                            'objects': labels,
-                            'separable': comp['separable'],
-                            'status': comp['status'],
-                            'unary': {
-                                short_fn_label(fn): [summarize_readable_clause(cl) for cl in clist]
-                                for fn, clist in comp['unary_by_fn'].items()
-                            },
-                            'coupling': [summarize_readable_clause(cl) for cl in comp['coupling_clauses']],
-                        }
-                        comp_json.append(c_entry)
-                        if comp['status'] == 'FREE':
-                            joint_readable.append(f"  Component {c_idx} [SEPARABLE / FREE]: {labels[0]}")
-                        elif comp['separable']:
-                            joint_readable.append(f"  Component {c_idx} [SEPARABLE -> INDEPENDENT]: {labels[0]}")
-                            for idx, rtext in enumerate(c_entry['unary'][labels[0]], 1):
-                                joint_readable.append(f"    ({idx}) {rtext}")
-                        else:
-                            joint_readable.append(
-                                f"  Component {c_idx} [INSEPARABLE COUPLED JOINT]: {' <-> '.join(labels)}"
-                            )
-                            for lbl, ulist in c_entry['unary'].items():
-                                if ulist:
-                                    joint_readable.append(f"    Unary obligations on {lbl}:")
-                                    for rtext in ulist:
-                                        joint_readable.append(f"      - {rtext}")
-                            if c_entry['coupling']:
-                                joint_readable.append("    Cross-object coupling constraints:")
-                                for rtext in c_entry['coupling']:
-                                    joint_readable.append(f"      * {rtext}")
-                else:
-                    joint_readable.append(
-                        f"[{b_label}]  (clean_eq=RAW; bypassed CC decomposition, kept raw functional_subspec.smt2)"
-                    )
-                joint_readable.append("")
-
-                joint_reports.append({
-                    'batch_id': bid,
-                    'prefixes': b['prefixes'],
-                    'status': rep['contract_status'],
-                    'objects': [obj_key_str(k) for k in p_joint_objs],
-                    'positive_projection_certified': 'positive projection' in rep['projection_compaction_certificate'],
-                    'clean_equivalence_verified': clean_verified,
-                    'extraction_seconds': round(rep['extraction_seconds'], 3),
-                    'components': comp_json,
-                })
-
-            (joint_dir / 'joint_decomposed_readable.txt').write_text('\n'.join(joint_readable) + '\n')
 
         # ------------------------------------------------------------------
-        # Stage 4 Summary Matrix (Object x Prefix + Grouped Contracts)
+        # Stage 4 Summary Matrix (Per Independent Repair Partition + Grouped Contracts)
         # ------------------------------------------------------------------
         stage4_wall_s = time.monotonic() - t_s4
         total_grouped_templates = sum(len(r['grouped_contracts']) for r in per_object_reports)
         col_w = 18
-        header = f"{'Module Object':40s} | " + " | ".join(
-            f"{p} [{r[0]}]".ljust(col_w) for p, r in prefix_roles
-        )
-        sep = "-" * len(header)
         matrix_lines = [
             "========================================================================",
             f"SpecLoom Per-Object Functional Subspec Matrix — {unit_id}",
-            f"  Symbolic batching: {len(prefix_roles)} prefix(es) -> {len(batches)} batch(es) "
-            f"| Grouped contract templates: {total_grouped_templates}",
-            "  Statuses: CONSTRAINED(k)=k clauses | FREE=no impact | EMPTY=unsat | UNKNOWN=timeout",
+            f"  Independent Repair Partitions: {len(partition_plans)} active, {len(skipped_intact_partitions)} skipped intact-only",
+            f"  Symbolic batching: {sum(len(p['prefix_roles']) for p in partition_plans)} active prefix(es) -> {len(batches)} batch(es) "
+            f"| Partition-local cells: {total_batch_cells} | Grouped templates: {total_grouped_templates}",
+            "  Statuses: CONSTRAINED(k)=k clauses | FREE=no impact | EMPTY=unsat | SKIPPED=failed partition [R] | UNKNOWN=timeout",
             "========================================================================",
             "",
-            header,
-            sep,
         ]
-        for obj_tuple in candidate_objects:
-            obj_str = obj_key_str(obj_tuple)
-            cells = []
-            for p, _role in prefix_roles:
-                st = matrix[obj_str][p]
-                if st['status'] == 'CONSTRAINED':
-                    cell = f"CONSTRAINED ({len(st['clauses'])})"
-                else:
-                    cell = st['status']
-                cells.append(cell.ljust(col_w))
-            matrix_lines.append(f"{obj_str:40s} | " + " | ".join(cells))
+        for plan in partition_plans:
+            part_pr = plan['prefix_roles']
+            aff_note = f"  affectedEdges={plan['affectedEdges']}" if plan.get('affectedEdges') else ""
+            matrix_lines.append(
+                f"### Partition {plan['partitionId']}  edges={plan['activeEdges']}{aff_note}  "
+                f"repair={plan['repairPrefixes']}  protected={plan['protectedPrefixes']}"
+            )
+            header = f"{'Module Object':40s} | " + " | ".join(
+                f"{p} [{r[0]}]".ljust(col_w) for p, r in part_pr
+            )
+            matrix_lines.append(header)
+            matrix_lines.append("-" * len(header))
+            for obj_tuple in plan['objects']:
+                obj_str = obj_key_str(obj_tuple)
+                cells = []
+                for p, _role in part_pr:
+                    st = matrix[obj_str][p]
+                    if st['status'] == 'CONSTRAINED':
+                        cell = f"CONSTRAINED ({len(st['clauses'])})"
+                    else:
+                        cell = st['status']
+                    cells.append(cell.ljust(col_w))
+                matrix_lines.append(f"{obj_str:40s} | " + " | ".join(cells))
+            if plan.get('singleton_solutions'):
+                sol_descs = []
+                for s in plan['singleton_solutions']:
+                    tags = []
+                    if s['on_affected_edge']:
+                        tags.append('StarLoom witness')
+                    if s.get('shared_status'):
+                        tags.append(s['shared_status'])
+                    tag_str = f" [{', '.join(tags)}]" if tags else ""
+                    sol_descs.append(f"{s['object']}{tag_str}")
+                matrix_lines.append(
+                    f"  => Partition-Wide Single-Object Repair Options (satisfy ALL {len(part_pr)} prefix(es)): "
+                    + " | ".join(sol_descs)
+                )
+            elif plan.get('joint_solutions'):
+                j_descs = [
+                    f"Option #{js['option_index']} ({js['source']}): {js['target_objects']}"
+                    for js in plan['joint_solutions']
+                ]
+                matrix_lines.append(
+                    f"  => Partition-Wide Minimal Joint Repair Options (satisfy ALL {len(part_pr)} prefix(es)): "
+                    + " | ".join(j_descs)
+                )
+            else:
+                matrix_lines.append(
+                    f"  => Partition-Wide Repair Options: NONE found in current object set"
+                )
+            matrix_lines.append("")
+
+        if skipped_intact_partitions:
+            matrix_lines.append("Skipped INTACT_ONLY Partitions (provably disjoint from all repairs):")
+            for sk in skipped_intact_partitions:
+                matrix_lines.append(
+                    f"  - {sk['partitionId']}: prefixes={sk['protectedPrefixes']} objects={sk['objects']}"
+                )
+            matrix_lines.append("")
 
         if joint_reports:
             matrix_lines.extend([
@@ -951,11 +1365,49 @@ def main():
                     matrix_lines.append(f"    ({idx}) {cl}")
             matrix_lines.append("")
 
+        if shared_ref_reports:
+            matrix_lines.extend([
+                "Shared-Object Per-Reference-Site Functional Subspecs:",
+                "",
+            ])
+            for sr in shared_ref_reports:
+                matrix_lines.append(f"### {sr['object']} (by reference site)")
+                for s in sr['sites']:
+                    tag = (
+                        f"fixes REPAIR={s['repair_prefixes']}"
+                        if s['repair_prefixes']
+                        else "INTACT / PROTECTED only"
+                    )
+                    matrix_lines.append(f"  @ {s['site']}  ({tag}):")
+                    for g in s['grouped_contracts']:
+                        cover_note = f" (CIDR cover: {g['cover_cidrs']})" if g['cover_cidrs'] != g['prefixes'] else ""
+                        matrix_lines.append(f"    prefixes={g['prefixes']}{cover_note}:")
+                        for idx, cl in enumerate(g['clauses'], 1):
+                            matrix_lines.append(f"      ({idx}) {cl}")
+                matrix_lines.append("")
+
         (dev_s4 / 'summary_matrix.txt').write_text('\n'.join(matrix_lines) + '\n')
 
         unit_report = {
             'unitId': unit_id,
             'prefix_count': len(prefix_roles),
+            'active_partition_count': len(partition_plans),
+            'skipped_intact_partitions': skipped_intact_partitions,
+            'repair_partitions': [
+                {
+                    'partitionId': p['partitionId'],
+                    'activeEdges': p['activeEdges'],
+                    'affectedEdges': p.get('affectedEdges', []),
+                    'objects': [obj_key_str(k) for k in p['objects']],
+                    'affectedEdgeObjects': [obj_key_str(k) for k in p.get('affectedEdgeObjects', [])],
+                    'repairPrefixes': p['repairPrefixes'],
+                    'protectedPrefixes': p['protectedPrefixes'],
+                    'batches': [b['batch_id'] for b in p['batches']],
+                    'singleton_solutions': p.get('singleton_solutions', []),
+                    'joint_solutions': p.get('joint_solutions', []),
+                }
+                for p in partition_plans
+            ],
             'batch_count': len(batches),
             'evaluated_objects': len(candidate_objects),
             'total_cells': total_cells,
@@ -975,6 +1427,7 @@ def main():
             'joint_fallback_prefixes': [p for p, _ in joint_needed_prefixes],
             'coverage_warnings': translator_warnings,
             'per_object': per_object_reports,
+            'shared_reference_sites': shared_ref_reports,
             'joint': joint_reports,
         }
         (dev_s4 / 'multi_prefix_report.json').write_text(json.dumps(unit_report, indent=2) + '\n')

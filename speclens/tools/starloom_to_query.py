@@ -806,7 +806,7 @@ class UnitTranslator:
                             if proto in ('CONNECTED', 'STATIC'):
                                 clauses.append(rec['metric'] == z3.IntVal(0))
                             else:
-                                clauses.append(rec['metric'] >= z3.IntVal(1))
+                                clauses.append(rec['metric'] >= z3.IntVal(0))
                                 clauses.append(rec['metric'] < z3.IntVal(256))
                         if 'community' in rec and self.comm_width > 0 and proto in ('CONNECTED', 'STATIC'):
                             clauses.append(rec['community'] == z3.BitVecVal(0, self.comm_width))
