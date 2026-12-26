@@ -54,8 +54,9 @@ _SMT2_KEYWORDS = {
 _RE_BIN_CONST = re.compile(r'#b[0-1]+$')
 _RE_HEX_CONST = re.compile(r'#[xX][0-9a-fA-F]+$')
 _RE_DEC_CONST = re.compile(r'\d+$')
-_SSA_DEFINITION_ASSERT_RE = re.compile(r"^\(assert \(= (SSA_[A-Z]+\d+) ")
-_SSA_VARIABLE_RE = re.compile(r"\b(SSA_[A-Z]+\d+)\b")
+_SSA_NAME = r"SSA_[A-Z]+(?:-[A-Z]+)*\d+"
+_SSA_DEFINITION_ASSERT_RE = re.compile(rf"^\(assert \(= ({_SSA_NAME}) ")
+_SSA_VARIABLE_RE = re.compile(rf"\b({_SSA_NAME})\b")
 _CONFIG_EQUALITY_ASSERT_RE = re.compile(
     r"^;?\s*\(assert \(= (Config_\S+) (\S+)\)\)"
 )

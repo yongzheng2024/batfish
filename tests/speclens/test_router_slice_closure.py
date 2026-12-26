@@ -39,6 +39,12 @@ class FixedPointBuilder(stage2.RouterLocalEncodingBuilder):
 
 
 class RouterClosureTest(unittest.TestCase):
+    def test_path_ssa_names_are_indexed_with_their_dependencies(self):
+        expr = '(assert (= SSA_AS-PATH-MEMBERS21 (ite SSA_RETURN4 SSA_AS-PATH-MEMBERS17 #b00)))'
+        self.assertEqual(stage2.match_ssa_definition_variable(expr), 'SSA_AS-PATH-MEMBERS21')
+        self.assertEqual(stage2.extract_ssa_variables(expr, exclude='SSA_AS-PATH-MEMBERS21'),
+                         {'SSA_RETURN4', 'SSA_AS-PATH-MEMBERS17'})
+
     def test_global_forwarding_properties_do_not_constrain_local_forwarding(self):
         for model_igp in (False, True):
             with self.subTest(model_igp=model_igp), tempfile.TemporaryDirectory() as tmp:
@@ -115,6 +121,22 @@ class RouterClosureTest(unittest.TestCase):
                     ]:
                         self.assertEqual(require_successful_z3_output(
                             run_z3_text(query + '\n(check-sat)'), kind), result)
+
+    def test_inlined_path_keeps_the_receivers_rib_out_of_peer_slices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for overlay in (False, True):
+                builder = stage2.RouterLocalEncodingBuilder(['a', 'b'], Path(tmp), overlay)
+                prefix = '0_SLICE-MAIN_' if overlay else '0_'
+                selected = f'|{prefix}a_OVERALL_BEST_None_asPathMembers|'
+                peer = f'|{prefix}b_OVERALL_BEST_None_asPathMembers|'
+                imported = f'|{prefix}a_BGP_IMPORT_from_b_permitted|'
+                export = f'|{prefix}b_BGP_EXPORT_to_a_permitted|'
+                path = f'(bvor {peer} #b10)'
+                select = f'(assert (=> {imported} (= {selected} {path})))'
+                inbound = f'(assert (= {imported} (and {export} (= ((_ extract 0 0) {path}) #b0))))'
+                merged = f'(assert (=> {export} (= {selected} {path})))'
+                for assertion in (select, inbound, merged):
+                    self.assertEqual(builder._local_owners(assertion), {'a'})
 
     def test_bgp_export_consumers_stop_at_receiver_boundary(self):
         # Sender b exports to a and c. Router a uses a filtered import.

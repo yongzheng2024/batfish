@@ -270,14 +270,16 @@ class RouterLocalEncodingBuilder:
         """Find the devices whose local decision this assertion constrains."""
         routes = list(self._local_route.finditer(line))
         if routes:
+            # An explicit import or a selection over imports belongs to the receiver.
+            # The peer's OVERALL_BEST can appear directly in an inlined AS path expression.
+            importers = {m.group("router") for m in routes if m.group("kind") == "BGP_IMPORT"}
+            if importers:
+                return importers
+            # A merged import reads the sender's export directly. Pull the policy
+            # into the receiver through its export dependency.
             owners = {m.group("router") for m in routes}
-            # The sender's best route is an input to the export policy. Pull
-            # that policy into each receiver through its export dependency.
             senders = {m.group("router") for m in self._bgp_export.finditer(line)}
-            if senders:
-                importers = {m.group("router") for m in routes if m.group("kind") == "BGP_IMPORT"}
-                owners -= senders - importers
-            return owners
+            return owners - senders
 
         for pattern in (self._forwarding, self._acl):
             owners = {match.group("router") for match in pattern.finditer(line)}
