@@ -366,6 +366,7 @@ public class SearchRoutePoliciesAnswererTest {
 
   @Test
   public void testMatchGeneralRegexCommunity() {
+    // TODO: Investigate the baseline BDD Input_Route mismatch with the expected 0:0 community.
     _policyBuilder.addStatement(
         new If(
             matchNamedCommunity(GENERAL_REGEX_COMMUNITY_NAME),
