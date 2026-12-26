@@ -184,6 +184,8 @@ class RouterLevelInputs:
     unused_control_forwarding: Set[str] = field(default_factory=set)
     history: HistoryEnumTables = field(default_factory=HistoryEnumTables)
     device_interfaces: Dict[str, Set[str]] = field(default_factory=dict)
+    # Lazily loaded per export, since older encodings omit these tables.
+    bgp_bit_indexes: Dict[str, Tuple[int, Dict[int, int]]] = field(default_factory=dict)
 
 
 # Router-level analysis results.
@@ -206,6 +208,7 @@ class RouteAttributes:
     communities: Mapping[str, str] = field(default_factory=dict)
     negated_community_constraint: Optional[str] = None
     bgp_state: Mapping[str, Union[int, str, bool]] = field(default_factory=dict)
+    as_path_cases: Tuple[Mapping[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

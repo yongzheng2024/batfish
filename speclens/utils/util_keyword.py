@@ -20,6 +20,7 @@ MODEL_IGP_FILE                      = "0_all_model_igp.txt"
 
 ISIS_PEERS_FILE                     = "0_sim_isis_peers.txt"
 HISTORY_ENUMS_FILE                  = "0_smt_history_enums.txt"
+AS_INDEXES_FILE                     = "0_smt_as_indexes.txt"
 CLUSTER_INDEXES_FILE                = "0_smt_cluster_indexes.txt"
 COMMUNITY_INDEXES_FILE              = "0_smt_community_indexes.txt"
 OVERALL_ATTRIBUTES_FILE             = "0_smt_overall_attributes.txt"
@@ -112,6 +113,8 @@ ATTR_CLIENT_ID                      = "clientId"
 ATTR_IGP_METRIC                     = "igpMetric"
 ATTR_NEXT_HOP                       = "nextHop"
 ATTR_ORIGINATOR                     = "originator"
+ATTR_AS_PATH_MEMBERS                = "asPathMembers"
+ATTR_FIRST_AS                       = "firstAs"
 ATTR_CLUSTERS                       = "clusters"
 ATTR_RECEIVED_FROM_CLIENT           = "receivedFromClient"
 ATTR_COMMUNITY                      = "community"
@@ -183,6 +186,8 @@ OVERALL_BEST_ATTRIBUTES = frozenset(
         ATTR_IGP_METRIC,
         ATTR_NEXT_HOP,
         ATTR_ORIGINATOR,
+        ATTR_AS_PATH_MEMBERS,
+        ATTR_FIRST_AS,
         ATTR_CLUSTERS,
         ATTR_RECEIVED_FROM_CLIENT,
         ATTR_COMMUNITY,

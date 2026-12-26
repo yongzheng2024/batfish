@@ -151,6 +151,16 @@ class SmtConstraintBuilder:
     def _equality(self, variable: str, value) -> SmtConstraint:
         return SmtConstraint(f"(= {variable} {self._literal(value)})")
 
+    def _as_path_constraint(self, router: str, attributes: RouteAttributes) -> str:
+        alternatives = []
+        for case in attributes.as_path_cases:
+            fields = [
+                self._equality(self.namer.overall_best(router, key), value).expression
+                for key, value in case.items()
+            ]
+            alternatives.append(_combine_smt_expressions(fields, "and", "true"))
+        return _combine_smt_expressions(alternatives, "or", "")
+
     def normal_route_constraints(
         self,
         router: str,
@@ -182,6 +192,9 @@ class SmtConstraintBuilder:
                     value,
                 )
             )
+
+        if attributes.as_path_cases:
+            constraints.append(SmtConstraint(self._as_path_constraint(router, attributes)))
 
         for variable, value in attributes.communities.items():
             if variable in _COMBINED_COMMUNITY_KEYS:
@@ -224,6 +237,8 @@ class SmtConstraintBuilder:
             )
         for attribute, value in _route_attribute_values(attributes):
             mismatches.append(self._mismatch(router, attribute, value))
+        if attributes.as_path_cases:
+            mismatches.append(f"(not {self._as_path_constraint(router, attributes)})")
         if attributes.negated_community_constraint:
             mismatches.append(attributes.negated_community_constraint)
 

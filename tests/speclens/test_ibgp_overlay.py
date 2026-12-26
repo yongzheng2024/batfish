@@ -13,8 +13,8 @@ import unittest
 from pipeline_test_utils import stage1, stage2
 from utils import util_keyword as k
 from utils.util_file import _parse_bgp_route, load_overall_attributes
-from utils.util_route_attributes import _bgp_state
-from utils.util_data import RouteProtocol, Route, RouterLevelInputs
+from utils.util_route_attributes import _as_path_cases, _bgp_state
+from utils.util_data import RouteAttributes, RouteProtocol, Route, RouterLevelInputs
 from utils.util_smt import run_z3_text, require_successful_z3_output
 
 
@@ -138,10 +138,50 @@ class OverlayContractTest(unittest.TestCase):
             self.assertFalse(default['receivedFromClient'])
             self.assertFalse(default['bgpInternal'])
 
+    def test_as_path_boundary_uses_layout_and_counts_repeats_only_in_length(self):
+        class Context:
+            def get_overall_attributes(self, device):
+                return {'asPathMembers', 'firstAs'}
+            def get_as_indexes(self):
+                return 4, {65100: 3, 65000: 0}
+        row, _ = _parse_bgp_route(
+            'c default 203.0.113.0/24 ibgp 10.0.0.1 [65100, 65100, 99, 65000] [] 100 0 0'.split())
+        self.assertEqual(row.aspath_length, 4)
+        other, _ = _parse_bgp_route(
+            'c default 203.0.113.0/24 ibgp 10.0.0.2 [65000, 99, 99, 99] [] 100 0 0'.split())
+        cases = _as_path_cases(Context(), 'c', [row, row, other])
+        self.assertEqual(cases, (
+            {'asPathMembers': '(_ bv9 4)', 'firstAs': '(_ bv65100 32)'},
+            {'asPathMembers': '(_ bv1 4)', 'firstAs': '(_ bv65000 32)'}))
+        self.assertEqual(_as_path_cases(Context(), 'c'),
+                         ({'asPathMembers': '(_ bv0 4)', 'firstAs': '(_ bv0 32)'},))
+        builder = stage1.SmtConstraintBuilder(stage1.SmtVariableNamer(False))
+        attrs = RouteAttributes(RouteProtocol.IBGP, None, None, as_path_cases=cases)
+        normal, = builder.normal_route_constraints('c', attrs)
+        negated, = builder.negated_route_constraints('c', attrs)
+        self.assertTrue(normal.expression.startswith('(or (and '))
+        self.assertEqual(negated.expression, f'(not {normal.expression})')
+
+    def test_bit_layouts_are_cached_per_input_and_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            analyzer = stage1.RouterLevelSubspecAnalyzer.__new__(stage1.RouterLevelSubspecAnalyzer)
+            analyzer.work_dir = Path(directory)
+            analyzer.inputs = RouterLevelInputs()
+            as_file = analyzer.work_dir / k.AS_INDEXES_FILE
+            as_file.write_text('2\n65001: 1\n')
+            (analyzer.work_dir / k.CLUSTER_INDEXES_FILE).write_text('1\n100: 0\n')
+            self.assertEqual(analyzer.get_as_indexes(), (2, {65001: 1}))
+            self.assertEqual(analyzer.get_cluster_indexes(), (1, {100: 0}))
+            as_file.write_text('1\n65002: 0\n')
+            self.assertEqual(analyzer.get_as_indexes(), (2, {65001: 1}))
+            analyzer.inputs = RouterLevelInputs()
+            self.assertEqual(analyzer.get_as_indexes(), (1, {65002: 0}))
+
     def test_invalid_cluster_layout_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             analyzer = stage1.RouterLevelSubspecAnalyzer.__new__(stage1.RouterLevelSubspecAnalyzer)
             analyzer.work_dir = Path(directory)
+            analyzer.inputs = RouterLevelInputs()
             for layout in ('', '0\n', '1\n1: 1\n', '2\n1: 0\n2: 0\n', '2\n1: 0\n1: 1\n'):
                 (analyzer.work_dir / k.CLUSTER_INDEXES_FILE).write_text(layout)
                 with self.assertRaises(ValueError):
@@ -205,6 +245,8 @@ class ActualExportTest(unittest.TestCase):
         report = analyzer.build_report()
         self.assertEqual(report.routers['a'].control_forwarding.active_interfaces, frozenset({'external'}))
         self.assertEqual(report.routers['a'].route_attributes.bgp_state, {})
+        self.assertEqual(report.routers['a'].route_attributes.as_path_cases,
+                         ({'asPathMembers': '(_ bv2 2)'},))
         self.assertTrue(report.routers['a'].normal_route_constraints)
         self.assertFalse(any('SLICE-MAIN' in constraint.render()
                              for constraint in report.routers['a'].normal_route_constraints))

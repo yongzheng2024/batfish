@@ -499,19 +499,28 @@ class RouterLevelSubspecAnalyzer:
         return selected
 
     def get_cluster_indexes(self) -> Tuple[int, Dict[int, int]]:
-        """Read the encoder's cluster bit layout; no inferred bit positions."""
-        path = self.work_dir / util_keyword.CLUSTER_INDEXES_FILE
+        return self._read_bit_indexes(util_keyword.CLUSTER_INDEXES_FILE)
+
+    def get_as_indexes(self) -> Tuple[int, Dict[int, int]]:
+        return self._read_bit_indexes(util_keyword.AS_INDEXES_FILE)
+
+    def _read_bit_indexes(self, filename: str) -> Tuple[int, Dict[int, int]]:
+        """Use exactly the bit positions assigned by the encoder."""
+        layouts = self.inputs.bgp_bit_indexes
+        if filename in layouts:
+            return layouts[filename]
+        path = self.work_dir / filename
         lines = [
             line.strip()
             for line in path.read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.lstrip().startswith("#")
         ]
         if not lines:
-            raise ValueError(f"Empty BGP cluster layout in {path}")
+            raise ValueError(f"Empty BGP bit layout in {path}")
         width = int(lines[0])
         indexes = {
-            int(cluster): int(bit)
-            for cluster, bit in (line.split(":") for line in lines[1:])
+            int(identifier): int(bit)
+            for identifier, bit in (line.split(":") for line in lines[1:])
         }
         if (
             width < 1
@@ -519,8 +528,9 @@ class RouterLevelSubspecAnalyzer:
             or len(set(indexes.values())) != len(indexes)
             or any(bit < 0 or bit >= width for bit in indexes.values())
         ):
-            raise ValueError(f"Invalid BGP cluster layout in {path}")
-        return width, indexes
+            raise ValueError(f"Invalid BGP bit layout in {path}")
+        layouts[filename] = (width, indexes)
+        return layouts[filename]
 
     def _selected_bgp_sessions(self, device: str, route: Route) -> Set[str]:
         """Identify the advertising session, independently of route NEXT_HOP."""
@@ -868,7 +878,12 @@ class RouterLevelSubspecAnalyzer:
             constraints = self.constraint_builder.normal_route_constraints(
                 device, attributes
             )
-            origins = tuple(self._compute_route_from(device, [route]))
+            # Only legacy exports relied on overriding a peer's true forwarding decision.
+            # New imports check the advertised AS_PATH directly.
+            origins = (
+                () if attributes.as_path_cases
+                else tuple(self._compute_route_from(device, [route]))
+            )
             key = (
                 tuple(item.expression for item in constraints),
                 origins,

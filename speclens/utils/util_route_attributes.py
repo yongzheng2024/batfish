@@ -52,6 +52,8 @@ class RouteAttributeContext(Protocol):
 
     def get_overall_attributes(self, device: str) -> Set[str]: ...
 
+    def get_as_indexes(self) -> Tuple[int, Dict[int, int]]: ...
+
     def get_cluster_indexes(self) -> Tuple[int, Dict[int, int]]: ...
 
     def generate_community_variables(
@@ -223,6 +225,31 @@ class _AttributeResolver:
         )
 
 
+def _as_path_cases(
+    context: RouteAttributeContext,
+    device: str,
+    routes: Optional[Sequence[BgpRoute]] = None,
+) -> Tuple[Mapping[str, str], ...]:
+    """One path per ECMP alternative. Preserve the pairing of membership and first AS."""
+    used = context.get_overall_attributes(device)
+    if util_keyword.ATTR_AS_PATH_MEMBERS not in used:
+        return ()
+    if routes is not None and not routes:
+        raise ValueError(f"Missing selected AS path for '{device}'")
+    width, indexes = context.get_as_indexes()
+    paths = [route.aspath for route in routes] if routes else [[]]
+    cases = []
+    for path in paths:
+        # Unknown ASNs only affect length. Repeated ASNs set their bit once.
+        mask = sum(1 << indexes[asn] for asn in set(path) if asn in indexes)
+        case = {util_keyword.ATTR_AS_PATH_MEMBERS: f"(_ bv{mask} {width})"}
+        if util_keyword.ATTR_FIRST_AS in used:
+            case[util_keyword.ATTR_FIRST_AS] = f"(_ bv{path[0] if path else 0} 32)"
+        if case not in cases:
+            cases.append(case)
+    return tuple(cases)
+
+
 def _bgp_state(
     context: RouteAttributeContext,
     device: str,
@@ -319,6 +346,7 @@ class DefaultRouteAttributeHandler:
         route = routes[0]
         communities, negated_community = resolver.communities(routes)
         return RouteAttributes(
+            as_path_cases=_as_path_cases(context, device),
             bgp_state=_bgp_state(context, device, self.protocol),
             protocol=self.protocol,
             permitted=True,
@@ -398,6 +426,7 @@ class BgpRouteAttributeHandler:
             else util_keyword.HISTORY_KEY_BGP
         )
         return RouteAttributes(
+            as_path_cases=_as_path_cases(context, device, bgp_routes),
             bgp_state=_bgp_state(context, device, self.protocol, bgp_routes),
             protocol=self.protocol,
             permitted=True,
@@ -552,6 +581,7 @@ class OspfRouteAttributeHandler:
 
         communities, negated_community = resolver.communities(routes)
         return RouteAttributes(
+            as_path_cases=_as_path_cases(context, device),
             bgp_state=_bgp_state(context, device, protocol),
             protocol=protocol,
             permitted=True,
