@@ -140,7 +140,7 @@ public class IsisEncodingTest {
         e.getCtx()
             .mkAnd(
                 best(e, router).getPermitted(),
-                e.getCtx().mkEq(best(e, router).getMetric(), e.getCtx().mkInt(value))));
+                e.getCtx().mkEq(best(e, router).getIsisMetric(), e.getCtx().mkInt(value))));
   }
 
   private void hop(Encoder e, String router, String peer, boolean expected) {
@@ -616,7 +616,7 @@ public class IsisEncodingTest {
     try {
       SymbolicRouteBV isis = e.getMainSlice().getBestNeighborPerProtocol("b", Protocol.ISIS_L2);
       must(e, isis.getPermitted());
-      must(e, e.getCtx().mkEq(isis.getMetric(), e.getCtx().mkInt(20)));
+      must(e, e.getCtx().mkEq(isis.getIsisMetric(), e.getCtx().mkInt(20)));
       must(e, best(e, "b").getProtocolHistory().checkIfValue(Protocol.STATIC));
     } finally {
       e.getCtx().close();
@@ -733,7 +733,7 @@ public class IsisEncodingTest {
       must(e, best(e, "a").getProtocolHistory().checkIfValue(Protocol.OSPF));
       SymbolicRouteBV isis = e.getMainSlice().getBestNeighborPerProtocol("a", Protocol.ISIS_L2);
       must(e, isis.getPermitted());
-      must(e, e.getCtx().mkEq(isis.getMetric(), e.getCtx().mkInt(30)));
+      must(e, e.getCtx().mkEq(isis.getIsisMetric(), e.getCtx().mkInt(30)));
     } finally {
       e.getCtx().close();
     }

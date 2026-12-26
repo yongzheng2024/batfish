@@ -105,8 +105,9 @@ public class HeaderQuestion extends Question {
     _benchmark = false;
     _bgpRanking.add(BgpDecisionVariable.LOCALPREF);
     _bgpRanking.add(BgpDecisionVariable.PATHLEN);
-    _bgpRanking.add(BgpDecisionVariable.MED);
+    // Match BgpRib.comparePreference. An explicit question ranking still overrides this order.
     _bgpRanking.add(BgpDecisionVariable.EBGP_PREF_IBGP);
+    _bgpRanking.add(BgpDecisionVariable.MED);
     _bgpRanking.add(BgpDecisionVariable.IGPCOST);
   }
 

@@ -297,6 +297,7 @@ public class Encoder {
   private final Map<Ip, EncoderSlice> _nextHopSlices = new TreeMap<>();
   private final Map<GraphEdge, BoolExpr> _sessionReachability = new HashMap<>();
   private final Map<GraphEdge, BoolExpr> _sessionReplies = new HashMap<>();
+  private final AsPathLayout _asPathLayout;
   private final Map<Long, Integer> _clusterIndexes = new TreeMap<>();
 
   private HeaderQuestion _question;
@@ -430,6 +431,7 @@ public class Encoder {
       @Nullable String outputDirectory) {
     _outputDirectoryName = outputDirectory;
     _graph = graph;
+    _asPathLayout = new AsPathLayout(graph);
     SortedSet<Long> clusterIds = new TreeSet<>();
     graph
         .getConfigurations()
@@ -756,6 +758,10 @@ public class Encoder {
 
   boolean modelsIbgp() {
     return _modelIgp && !_graph.getIbgpNeighbors().isEmpty();
+  }
+
+  AsPathLayout getAsPathLayout() {
+    return _asPathLayout;
   }
 
   int getClusterWidth() {
@@ -1093,8 +1099,8 @@ public class Encoder {
               recordMap.put("local preference", x);
             }
           }
-          if (r.getMetric() != null) {
-            String x = valuation.get(r.getMetric());
+          if (r.getMetricSlot() != null) {
+            String x = valuation.get(r.getMetricSlot());
             if (x != null) {
               recordMap.put("protocol metric", x);
             }
@@ -1303,6 +1309,13 @@ public class Encoder {
 
     // Preserve each original assertion, including SSA definitions that are not registered in
     // _allVariables. A whole-solver string can dominate large overlay encodings and memory.
+    _smtWriter.println(
+        "; _metric = BGP AS path length, OSPF/IS-IS cost, static metric, or 0 for connected.");
+    _smtWriter.println(
+        "; OVERALL_BEST uses _history (0_smt_history_enums.txt) to select the meaning.");
+    _smtWriter.println(
+        "; _med = BGP RIB metric. _igpMetric = next-hop cost. _asPathMembers bits:"
+            + " 0_smt_as_indexes.txt");
     SmtEncodingWriter.write(_ctx, _solver.getAssertions(), _smtWriter);
     _smtWriter.println("(check-sat)");
     _smtWriter.println(";(get-model)");
@@ -1694,6 +1707,13 @@ public class Encoder {
     _ospfPeersWriter.close();
     _bgpPeersWriter.flush();
     _bgpPeersWriter.close();
+
+    try (PrintWriter writer =
+        new PrintWriter(new FileWriter(_outputDirectoryName + "/0_smt_as_indexes.txt"))) {
+      _asPathLayout.writeIndexes(writer);
+    } catch (IOException e) {
+      throw new IllegalStateException("Cannot export AS path indexes", e);
+    }
 
     // Publish the exact bit positions used by SymbolicBgpState.
     try (PrintWriter writer =

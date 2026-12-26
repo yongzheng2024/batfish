@@ -5,11 +5,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import org.batfish.common.BatfishException;
 import org.batfish.datamodel.BgpActivePeerConfig;
-import org.batfish.datamodel.BgpPeerConfig;
 import org.batfish.datamodel.BgpProcess;
 import org.batfish.datamodel.Configuration;
 import org.batfish.datamodel.GeneratedRoute;
@@ -18,6 +16,8 @@ import org.batfish.datamodel.LongSpace;
 import org.batfish.datamodel.Prefix;
 import org.batfish.datamodel.RouteFilterLine;
 import org.batfish.datamodel.bgp.AddressFamily;
+import org.batfish.datamodel.bgp.AddressFamilyCapabilities;
+import org.batfish.datamodel.bgp.AllowRemoteAsOutMode;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
 import org.batfish.datamodel.routing_policy.expr.CallExpr;
@@ -396,6 +396,37 @@ class Optimizations {
             });
   }
 
+  /** One eBGP export can serve all peers only when they receive the same advertisement. */
+  static boolean canShareBgpExport(Configuration conf) {
+    BgpProcess process = conf.getDefaultVrf().getBgpProcess();
+    Long senderAs = null;
+    AddressFamilyCapabilities previous = null;
+    for (BgpActivePeerConfig peer : process.getActiveNeighbors().values()) {
+      Long localAs = peer.getLocalAs();
+      AddressFamily family = peer.getIpv4UnicastAddressFamily();
+      if (localAs == null
+          || (senderAs != null && !senderAs.equals(localAs))
+          || peer.getRemoteAsns().equals(LongSpace.of(localAs))
+          || family == null) {
+        return false;
+      }
+      AddressFamilyCapabilities caps = family.getAddressFamilyCapabilities();
+      if (caps.getAllowRemoteAsOut() != AllowRemoteAsOutMode.ALWAYS
+          || !isDefaultBgpExport(conf, family)) {
+        return false;
+      }
+      // TransferSSA filters communities before running the export policy.
+      if (previous != null
+          && (previous.getSendCommunity() != caps.getSendCommunity()
+              || previous.getSendExtendedCommunity() != caps.getSendExtendedCommunity())) {
+        return false;
+      }
+      senderAs = localAs;
+      previous = caps;
+    }
+    return true;
+  }
+
   /*
    * Determines when we can merge export variables into a single copy.
    * This will be safe when there is no peer-specific export filter.
@@ -444,29 +475,12 @@ class Optimizations {
 
                 } else if (proto.isBgp()) {
 
-                  boolean acc = true;
-                  BgpProcess p = conf.getDefaultVrf().getBgpProcess();
-                  for (Map.Entry<Prefix, BgpActivePeerConfig> e :
-                      p.getActiveNeighbors().entrySet()) {
-                    BgpActivePeerConfig n = e.getValue();
-                    // If iBGP used, then don't merge
-                    if (n.getRemoteAsns().equals(LongSpace.of(n.getLocalAs()))) {
-                      acc = false;
-                      break;
-                    }
-                    // If not the default export policy, then don't merge
-                    if (!isDefaultBgpExport(conf, n)) {
-                      acc = false;
-                      break;
-                    }
-                  }
                   map.put(
                       proto,
                       noFailures
-                          && acc
+                          && ENABLE_EXPORT_MERGE_OPTIMIZATION
                           && !_encoderSlice.getEncoder().modelsIbgp()
-                          && ENABLE_EXPORT_MERGE_OPTIMIZATION);
-
+                          && canShareBgpExport(conf));
                 } else {
                   throw new BatfishException("Error: unkown protocol: " + proto.name());
                 }
@@ -585,25 +599,18 @@ class Optimizations {
   /*
    * Determine if a BGP neighbor uses the default export policy
    */
-  private boolean isDefaultBgpExport(Configuration conf, BgpPeerConfig n) {
-
-    // Check if valid neighbor
-    String exportPolicy =
-        Optional.ofNullable(n)
-            .map(BgpPeerConfig::getIpv4UnicastAddressFamily)
-            .map(AddressFamily::getExportPolicy)
-            .orElse(null);
+  private static boolean isDefaultBgpExport(Configuration conf, AddressFamily family) {
+    String exportPolicy = family.getExportPolicy();
     if (exportPolicy == null) {
       return true;
     }
 
     // Ensure a single if statement
     RoutingPolicy pol = conf.getRoutingPolicies().get(exportPolicy);
-    List<Statement> stmts = pol.getStatements();
-    if (stmts.size() != 1) {
+    if (pol == null || pol.getStatements().size() != 1) {
       return false;
     }
-    Statement s = stmts.get(0);
+    Statement s = pol.getStatements().get(0);
     if (!(s instanceof If)) {
       return false;
     }

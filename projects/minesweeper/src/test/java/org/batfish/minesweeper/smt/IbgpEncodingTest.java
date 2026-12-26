@@ -11,6 +11,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSortedSet;
 import com.microsoft.z3.BoolExpr;
+import com.microsoft.z3.Context;
 import com.microsoft.z3.Status;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +25,7 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import org.batfish.datamodel.AbstractRoute;
+import org.batfish.datamodel.AsPath;
 import org.batfish.datamodel.BgpActivePeerConfig;
 import org.batfish.datamodel.BgpProcess;
 import org.batfish.datamodel.Bgpv4Route;
@@ -49,6 +51,7 @@ import org.batfish.datamodel.Vrf;
 import org.batfish.datamodel.acl.MatchHeaderSpace;
 import org.batfish.datamodel.acl.TrueExpr;
 import org.batfish.datamodel.bgp.AddressFamilyCapabilities;
+import org.batfish.datamodel.bgp.AllowRemoteAsOutMode;
 import org.batfish.datamodel.bgp.Ipv4UnicastAddressFamily;
 import org.batfish.datamodel.bgp.community.StandardCommunity;
 import org.batfish.datamodel.ospf.OspfArea;
@@ -59,9 +62,12 @@ import org.batfish.datamodel.ospf.OspfTopologyUtils;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
 import org.batfish.datamodel.routing_policy.expr.Conjunction;
 import org.batfish.datamodel.routing_policy.expr.DestinationNetwork;
+import org.batfish.datamodel.routing_policy.expr.ExplicitAs;
 import org.batfish.datamodel.routing_policy.expr.ExplicitPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.IpNextHop;
+import org.batfish.datamodel.routing_policy.expr.LiteralAsList;
 import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
+import org.batfish.datamodel.routing_policy.expr.LiteralLong;
 import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
 import org.batfish.datamodel.routing_policy.expr.MatchPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.MatchProtocol;
@@ -69,6 +75,8 @@ import org.batfish.datamodel.routing_policy.expr.NextHopExpr;
 import org.batfish.datamodel.routing_policy.expr.SelfNextHop;
 import org.batfish.datamodel.routing_policy.statement.AddCommunity;
 import org.batfish.datamodel.routing_policy.statement.If;
+import org.batfish.datamodel.routing_policy.statement.PrependAsPath;
+import org.batfish.datamodel.routing_policy.statement.SetMetric;
 import org.batfish.datamodel.routing_policy.statement.SetNextHop;
 import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements;
@@ -245,6 +253,156 @@ public class IbgpEncodingTest {
     assertEquals(
         "Encoding must admit a stable state", Status.SATISFIABLE, encoder.getSolver().check());
     return encoder;
+  }
+
+  @Test
+  public void mixedRibUsesMedInsteadOfShorterAsPath() throws Exception {
+    checkMixedRib(40, RoutingProtocol.STATIC);
+  }
+
+  @Test
+  public void mixedRibPropagatesBgpOverBothIgps() throws Exception {
+    checkMixedRib(2, RoutingProtocol.BGP);
+  }
+
+  @Test
+  public void mixedRibConnectedWinsAndStartsAnEmptyPath() throws Exception {
+    checkMixedRib(2, RoutingProtocol.CONNECTED);
+  }
+
+  /** A learns a length-3 eBGP route and has an equal-AD static route with metric 9. */
+  private void checkMixedRib(int med, RoutingProtocol expected) throws Exception {
+    SortedMap<String, Configuration> configs = network(true, true, null);
+    configureOspfUnderlay(configs);
+    configureIsisUnderlay(configs);
+    Configuration a = configs.get("a");
+    if (expected == RoutingProtocol.CONNECTED) {
+      iface(a, "stub", "203.0.113.1/24");
+      String export =
+          a.getDefaultVrf()
+              .getBgpProcess()
+              .getActiveNeighbors()
+              .get(B.toPrefix())
+              .getIpv4UnicastAddressFamily()
+              .getExportPolicy();
+      a.getRoutingPolicies()
+          .get(export)
+          .setStatements(
+              ImmutableList.of(
+                  new If(
+                      new MatchProtocol(RoutingProtocol.CONNECTED),
+                      ImmutableList.of(
+                          new SetNextHop(SelfNextHop.getInstance()),
+                          Statements.ExitAccept.toStaticStatement())),
+                  Statements.ExitReject.toStaticStatement()));
+    }
+    a.getDefaultVrf()
+        .setStaticRoutes(
+            ImmutableSortedSet.of(
+                StaticRoute.testBuilder()
+                    .setNetwork(DESTINATION)
+                    .setAdministrativeCost(20)
+                    .setMetric(9)
+                    .setNextHopInterface("ac")
+                    .build()));
+    Configuration external = configs.get("external");
+    external
+        .getDefaultVrf()
+        .setStaticRoutes(
+            ImmutableSortedSet.of(
+                StaticRoute.testBuilder()
+                    .setNetwork(DESTINATION)
+                    .setAdministrativeCost(1)
+                    .setMetric(93)
+                    .setNextHopInterface("destination")
+                    .build()));
+    String policy =
+        external
+            .getDefaultVrf()
+            .getBgpProcess()
+            .getActiveNeighbors()
+            .get(Ip.parse("192.0.2.1").toPrefix())
+            .getIpv4UnicastAddressFamily()
+            .getExportPolicy();
+    external
+        .getRoutingPolicies()
+        .get(policy)
+        .setStatements(
+            ImmutableList.of(
+                new If(
+                    new MatchProtocol(RoutingProtocol.STATIC),
+                    ImmutableList.of(
+                        new SetMetric(new LiteralLong(med)),
+                        new PrependAsPath(
+                            new LiteralAsList(
+                                ImmutableList.of(new ExplicitAs(65101), new ExplicitAs(65101)))),
+                        Statements.ExitAccept.toStaticStatement())),
+                Statements.ExitReject.toStaticStatement()));
+
+    Batfish bf = BatfishTestUtils.getBatfish(configs, folder);
+    bf.computeDataPlane(bf.getSnapshot());
+    DataPlane dp = bf.loadDataPlane(bf.getSnapshot());
+    AbstractRoute installed =
+        dp.getRibs().get("a").get(DEFAULT_VRF_NAME).getRoutes().stream()
+            .filter(r -> r.getNetwork().equals(DESTINATION))
+            .findFirst()
+            .get()
+            .getAbstractRoute();
+    assertEquals(expected, installed.getProtocol());
+    Bgpv4Route concrete =
+        dp.getBgpRoutes().get("a", DEFAULT_VRF_NAME).stream()
+            .filter(r -> r.getNetwork().equals(DESTINATION))
+            .findFirst()
+            .get();
+    assertEquals(3, concrete.getAsPath().length());
+    assertEquals(med, concrete.getMetric().longValue());
+
+    Encoder e = encode(bf);
+    try {
+      EncoderSlice slice = e.getMainSlice();
+      SymbolicRouteBV best = slice.getSymbolicDecisions().getBestNeighbor().get("a");
+      SymbolicRouteBV bgp = slice.getBestNeighborPerProtocol("a", Protocol.BGP);
+      SymbolicRouteBV ospf = slice.getBestNeighborPerProtocol("a", Protocol.OSPF);
+      SymbolicRouteBV isis = slice.getBestNeighborPerProtocol("a", Protocol.ISIS_L2);
+      assertSame(bgp.getMetricSlot(), bgp.getAsPathLength());
+      assertSame(bgp.getMed(), bgp.getRibMetric());
+      assertSame(ospf.getMetricSlot(), ospf.getOspfCost());
+      assertSame(isis.getMetricSlot(), isis.getIsisMetric());
+      assertNull(ospf.getMed());
+      assertNull(isis.getAsPathLength());
+      must(e, bgp.getPermitted());
+      must(e, e.getCtx().mkEq(bgp.getAsPathLength(), e.getCtx().mkInt(3)));
+      must(e, e.getCtx().mkEq(bgp.getMed(), e.getCtx().mkInt(med)));
+      must(e, best.getProtocolHistory().checkIfValue(Protocol.fromRoutingProtocol(expected)));
+      must(e, e.getCtx().mkEq(best.getRibMetric(), e.getCtx().mkInt(installed.getMetric())));
+      must(e, e.getCtx().mkEq(best.getOspfCost(), e.getCtx().mkInt(0)));
+      must(
+          e,
+          e.getCtx()
+              .mkEq(
+                  best.getAsPathLength(),
+                  e.getCtx().mkInt(expected == RoutingProtocol.BGP ? 3 : 0)));
+
+      // A exports its main RIB to B. C learns the same path through reflection.
+      // Redistributed routes start with an empty path and use the installed metric as MED.
+      Bgpv4Route reflected =
+          dp.getBgpRoutes().get("c", DEFAULT_VRF_NAME).stream()
+              .filter(r -> r.getNetwork().equals(DESTINATION))
+              .findFirst()
+              .get();
+      assertEquals(expected == RoutingProtocol.BGP ? 3 : 0, reflected.getAsPath().length());
+      assertEquals(installed.getMetric(), reflected.getMetric());
+      SymbolicRouteBV received = slice.getBestNeighborPerProtocol("c", Protocol.BGP);
+      must(e, received.getPermitted());
+      must(
+          e,
+          e.getCtx()
+              .mkEq(received.getAsPathLength(), e.getCtx().mkInt(reflected.getAsPath().length())));
+      must(e, e.getCtx().mkEq(received.getMed(), e.getCtx().mkInt(reflected.getMetric())));
+      must(e, e.getCtx().mkEq(received.getNextHopIgpCost(), e.getCtx().mkInt(7)));
+    } finally {
+      e.getCtx().close();
+    }
   }
 
   @Test
@@ -571,7 +729,9 @@ public class IbgpEncodingTest {
                     e.getCtx().mkBV(expectedNextHop.asLong(), 32)));
         Bgpv4Route concrete = simulated.iterator().next();
         must(
-            e, e.getCtx().mkEq(route.getMetric(), e.getCtx().mkInt(concrete.getAsPath().length())));
+            e,
+            e.getCtx()
+                .mkEq(route.getAsPathLength(), e.getCtx().mkInt(concrete.getAsPath().length())));
         must(
             e,
             e.getCtx()
@@ -594,7 +754,7 @@ public class IbgpEncodingTest {
                 .mapToLong(r -> r.getAbstractRoute().getMetric())
                 .min()
                 .getAsLong();
-        must(e, e.getCtx().mkEq(route.getIgpMetric(), e.getCtx().mkInt(igpCost)));
+        must(e, e.getCtx().mkEq(route.getNextHopIgpCost(), e.getCtx().mkInt(igpCost)));
         for (GraphEdge edge : e.getGraph().getEdgeMap().get("c")) {
           if (!edge.isAbstract()) {
             BoolExpr forwards = slice.getSymbolicDecisions().getDataForwarding().get("c", edge);
@@ -703,6 +863,206 @@ public class IbgpEncodingTest {
     configs.get("c").getDefaultVrf().setStaticRoutes(ImmutableSortedSet.of());
     route(configs.get("c"), A, "10.1.0.9");
     compare(configs, null, null);
+  }
+
+  @Test
+  public void sharedEbgpExportRequiresMatchingCommunityFilters() {
+    Configuration router = node("a", A);
+    addExternalPeer(router, B, true, false);
+    addExternalPeer(router, C, true, false);
+    assertTrue(Optimizations.canShareBgpExport(router));
+
+    addExternalPeer(router, C, false, false);
+    assertFalse(Optimizations.canShareBgpExport(router));
+
+    addExternalPeer(router, C, true, true);
+    assertFalse(Optimizations.canShareBgpExport(router));
+  }
+
+  private void addExternalPeer(Configuration router, Ip ip, boolean standard, boolean extended) {
+    _nf.bgpNeighborBuilder()
+        .setBgpProcess(router.getDefaultVrf().getBgpProcess())
+        .setLocalAs(65000L)
+        .setRemoteAs(65100L)
+        .setLocalIp(A)
+        .setPeerAddress(ip)
+        .setIpv4UnicastAddressFamily(
+            Ipv4UnicastAddressFamily.builder()
+                .setAddressFamilyCapabilities(
+                    AddressFamilyCapabilities.builder()
+                        .setAllowRemoteAsOut(AllowRemoteAsOutMode.ALWAYS)
+                        .setSendCommunity(standard)
+                        .setSendExtendedCommunity(extended)
+                        .build())
+                .build())
+        .build();
+  }
+
+  private void configureAsChecks(
+      Configuration router, Ip neighbor, boolean allowIn, AllowRemoteAsOutMode allowOut) {
+    BgpProcess process = router.getDefaultVrf().getBgpProcess();
+    BgpActivePeerConfig old = process.getActiveNeighbors().get(neighbor.toPrefix());
+    Ipv4UnicastAddressFamily af = old.getIpv4UnicastAddressFamily();
+    _nf.bgpNeighborBuilder()
+        .setBgpProcess(process)
+        .setLocalAs(old.getLocalAs())
+        .setRemoteAs(old.getRemoteAsns().singletonValue())
+        .setLocalIp(old.getLocalIp())
+        .setPeerAddress(neighbor)
+        .setClusterId(old.getClusterId())
+        .setIpv4UnicastAddressFamily(
+            Ipv4UnicastAddressFamily.builder()
+                .setExportPolicy(af.getExportPolicy())
+                .setRouteReflectorClient(af.getRouteReflectorClient())
+                .setAddressFamilyCapabilities(
+                    AddressFamilyCapabilities.builder()
+                        .setAllowLocalAsIn(allowIn)
+                        .setAllowRemoteAsOut(allowOut)
+                        .build())
+                .build())
+        .build();
+  }
+
+  @Test
+  public void ebgpRejectsLocalAsInsidePath() throws Exception {
+    checkLocalAsIn(0);
+  }
+
+  @Test
+  public void ibgpRechecksLocalAsAfterEbgpException() throws Exception {
+    checkLocalAsIn(1);
+  }
+
+  @Test
+  public void reflectedPathRetainsLocalAsAndRepetitions() throws Exception {
+    checkLocalAsIn(3);
+  }
+
+  /** External advertises [65100, 42, 65000, 65000]. Each receiver needs its own exception. */
+  private void checkLocalAsIn(int exceptions) throws Exception {
+    SortedMap<String, Configuration> configs = network(true, true, null);
+    Configuration external = configs.get("external");
+    String policy =
+        external
+            .getDefaultVrf()
+            .getBgpProcess()
+            .getActiveNeighbors()
+            .get(Ip.parse("192.0.2.1").toPrefix())
+            .getIpv4UnicastAddressFamily()
+            .getExportPolicy();
+    external
+        .getRoutingPolicies()
+        .get(policy)
+        .setStatements(
+            ImmutableList.of(
+                new If(
+                    new MatchProtocol(RoutingProtocol.STATIC),
+                    ImmutableList.of(
+                        new PrependAsPath(
+                            new LiteralAsList(
+                                ImmutableList.of(
+                                    new ExplicitAs(42),
+                                    new ExplicitAs(65000),
+                                    new ExplicitAs(65000)))),
+                        Statements.ExitAccept.toStaticStatement())),
+                Statements.ExitReject.toStaticStatement()));
+    List<String> nodes = ImmutableList.of("a", "b", "c");
+    List<Ip> peers = ImmutableList.of(Ip.parse("192.0.2.2"), A, B);
+    for (int i = 0; i < exceptions; i++) {
+      configureAsChecks(configs.get(nodes.get(i)), peers.get(i), true, AllowRemoteAsOutMode.NEVER);
+    }
+    Batfish bf = BatfishTestUtils.getBatfish(configs, folder);
+    bf.computeDataPlane(bf.getSnapshot());
+    DataPlane dp = bf.loadDataPlane(bf.getSnapshot());
+    Encoder encoder = encode(bf);
+    try {
+      for (int i = 0; i < nodes.size(); i++) {
+        String node = nodes.get(i);
+        Set<Bgpv4Route> routes =
+            dp.getBgpRoutes().get(node, DEFAULT_VRF_NAME).stream()
+                .filter(r -> r.getNetwork().equals(DESTINATION))
+                .collect(Collectors.toSet());
+        assertEquals(node, i < exceptions ? 1 : 0, routes.size());
+        SymbolicRouteBV bgp = encoder.getMainSlice().getBestNeighborPerProtocol(node, Protocol.BGP);
+        assertNull(bgp.getFirstAs());
+        if (routes.isEmpty()) {
+          must(encoder, encoder.getCtx().mkNot(bgp.getPermitted()));
+        } else {
+          assertEquals(4, routes.iterator().next().getAsPath().length());
+          must(encoder, bgp.getPermitted());
+          must(encoder, encoder.getCtx().mkEq(bgp.getAsPathLength(), encoder.getCtx().mkInt(4)));
+          must(encoder, encoder.getCtx().mkEq(bgp.getAsPathMembers(), encoder.getCtx().mkBV(3, 2)));
+        }
+      }
+    } finally {
+      encoder.getCtx().close();
+    }
+  }
+
+  @Test
+  public void externalPathHasConsistentLengthMembershipAndFirstAs() throws Exception {
+    SortedMap<String, Configuration> configs = network(true, true, null);
+    configureAsChecks(
+        configs.get("a"), Ip.parse("192.0.2.2"), false, AllowRemoteAsOutMode.EXCEPT_FIRST);
+    Encoder encoder = encode(BatfishTestUtils.getBatfish(configs, folder));
+    Context ctx = encoder.getCtx();
+    try {
+      AsPathLayout layout = encoder.getAsPathLayout();
+      // A length-one sequence cannot include two ASNs, or omit its own leading AS.
+      must(encoder, ctx.mkNot(layout.validInput(ctx, ctx.mkInt(1), ctx.mkBV(3, 2), null)));
+      must(
+          encoder,
+          ctx.mkNot(layout.validInput(ctx, ctx.mkInt(2), ctx.mkBV(2, 2), ctx.mkBV(65000, 32))));
+      must(
+          encoder,
+          ctx.mkNot(layout.validInput(ctx, ctx.mkInt(1), ctx.mkBV(2, 2), ctx.mkBV(42, 32))));
+      must(encoder, layout.validInput(ctx, ctx.mkInt(2), ctx.mkBV(2, 2), ctx.mkBV(42, 32)));
+      SymbolicRouteBV input =
+          encoder.getMainSlice().getBestNeighborPerProtocol("a", Protocol.BGP).copy();
+      input.setFirstAs(ctx.mkBV(42, 32));
+      input.setAsPathMembers(ctx.mkBV(2, 2));
+      assertEquals(Status.SATISFIABLE, encoder.getSolver().check());
+      AsPath path = layout.witness(encoder.getSolver().getModel(), input, 3);
+      assertEquals(3, path.length());
+      assertTrue(path.getAsSets().get(0).containsAs(42L));
+      assertTrue(path.containsAs(65100L));
+      assertFalse(path.containsAs(65000L));
+    } finally {
+      ctx.close();
+    }
+  }
+
+  @Test
+  public void remoteAsOutChecksThePrePolicyPath() throws Exception {
+    for (AllowRemoteAsOutMode mode : AllowRemoteAsOutMode.values()) {
+      SortedMap<String, Configuration> configs = network(true, true, null);
+      configureAsChecks(configs.get("a"), Ip.parse("192.0.2.2"), false, mode);
+      Encoder encoder = encode(BatfishTestUtils.getBatfish(configs, folder));
+      try {
+        Graph graph = encoder.getMainSlice().getGraph();
+        GraphEdge edge =
+            graph.getEbgpNeighbors().keySet().stream()
+                .filter(g -> g.getRouter().equals("a"))
+                .findFirst()
+                .get();
+        SymbolicRouteBV route =
+            encoder.getMainSlice().getBestNeighborPerProtocol("a", Protocol.BGP);
+        AsPathLayout layout = encoder.getAsPathLayout();
+        BoolExpr allowed = layout.exportAllowed(encoder.getCtx(), graph, edge, route);
+        must(encoder, route.getPermitted());
+        must(
+            encoder,
+            mode == AllowRemoteAsOutMode.ALWAYS ? allowed : encoder.getCtx().mkNot(allowed));
+        if (mode == AllowRemoteAsOutMode.EXCEPT_FIRST) {
+          // Peer AS 65100 is still in the set, but no longer leading.
+          SymbolicRouteBV later = route.copy();
+          later.setFirstAs(encoder.getCtx().mkBV(42, 32));
+          must(encoder, layout.exportAllowed(encoder.getCtx(), graph, edge, later));
+        }
+      } finally {
+        encoder.getCtx().close();
+      }
+    }
   }
 
   @Test

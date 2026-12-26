@@ -30,6 +30,7 @@ import org.batfish.datamodel.ospf.OspfMetricType;
 import org.batfish.datamodel.routing_policy.RoutingPolicy;
 import org.batfish.datamodel.routing_policy.communities.MatchCommunities;
 import org.batfish.datamodel.routing_policy.communities.SetCommunities;
+import org.batfish.datamodel.routing_policy.expr.AsExpr;
 import org.batfish.datamodel.routing_policy.expr.AsPathListExpr;
 import org.batfish.datamodel.routing_policy.expr.BgpPeerAddressNextHop;
 import org.batfish.datamodel.routing_policy.expr.BooleanExpr;
@@ -41,6 +42,7 @@ import org.batfish.datamodel.routing_policy.expr.ConjunctionChain;
 import org.batfish.datamodel.routing_policy.expr.DecrementLocalPreference;
 import org.batfish.datamodel.routing_policy.expr.DecrementMetric;
 import org.batfish.datamodel.routing_policy.expr.Disjunction;
+import org.batfish.datamodel.routing_policy.expr.ExplicitAs;
 import org.batfish.datamodel.routing_policy.expr.ExplicitPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.FirstMatchChain;
 import org.batfish.datamodel.routing_policy.expr.IncrementLocalPreference;
@@ -51,6 +53,7 @@ import org.batfish.datamodel.routing_policy.expr.LiteralAsList;
 import org.batfish.datamodel.routing_policy.expr.LiteralCommunity;
 import org.batfish.datamodel.routing_policy.expr.LiteralInt;
 import org.batfish.datamodel.routing_policy.expr.LiteralLong;
+import org.batfish.datamodel.routing_policy.expr.LocalAs;
 import org.batfish.datamodel.routing_policy.expr.LongExpr;
 import org.batfish.datamodel.routing_policy.expr.MatchAsPath;
 import org.batfish.datamodel.routing_policy.expr.MatchCommunitySet;
@@ -65,6 +68,7 @@ import org.batfish.datamodel.routing_policy.expr.NamedPrefixSet;
 import org.batfish.datamodel.routing_policy.expr.NextHopExpr;
 import org.batfish.datamodel.routing_policy.expr.Not;
 import org.batfish.datamodel.routing_policy.expr.PrefixSetExpr;
+import org.batfish.datamodel.routing_policy.expr.RemoteAs;
 import org.batfish.datamodel.routing_policy.expr.SelfNextHop;
 import org.batfish.datamodel.routing_policy.expr.UnchangedNextHop;
 import org.batfish.datamodel.routing_policy.expr.WithEnvironmentExpr;
@@ -83,7 +87,6 @@ import org.batfish.datamodel.routing_policy.statement.Statement;
 import org.batfish.datamodel.routing_policy.statement.Statements.StaticStatement;
 import org.batfish.minesweeper.CommunityVar;
 import org.batfish.minesweeper.CommunityVar.Type;
-import org.batfish.minesweeper.Graph;
 import org.batfish.minesweeper.GraphEdge;
 import org.batfish.minesweeper.OspfType;
 import org.batfish.minesweeper.Protocol;
@@ -154,8 +157,6 @@ class TransferSSA {
 
   private List<Statement> _statements;
 
-  private Integer _addedCost;
-
   private Interface _iface;
 
   private GraphEdge _graphEdge;
@@ -173,7 +174,6 @@ class TransferSSA {
       SymbolicRouteBV current,
       Protocol proto,
       List<Statement> statements,
-      Integer addedCost,
       GraphEdge ge,
       boolean isExport,
       ImmutableMap<CommunityVar, Integer> commsIndex) {
@@ -183,7 +183,6 @@ class TransferSSA {
     _other = other;
     _proto = proto;
     _statements = statements;
-    _addedCost = addedCost;
     _graphEdge = ge;
     _iface = ge.getStart();
     _isExport = isExport;
@@ -736,14 +735,13 @@ class TransferSSA {
     }
     BitVecExpr x = null;
     if (!enableSmtVariable) {
-      x = createBitVecVariableWith(curP, "COMMUNITIES", _commsIndex.size(), commsBvNew);
+      x = createBitVecVariableWith(curP, "COMMUNITIES", commsBvNew);
     } else {
       // if (null == lineEnable) {
       //   throw new BatfishException("configCommunities: " +
       //       stmtName + " enable SMT variable but line enable flag is null");
       // }
-      BitVecExpr newX =
-          createBitVecVariableWith(curP, "COMMUNITIES", _commsIndex.size(), commsBvNew);
+      BitVecExpr newX = createBitVecVariableWith(curP, "COMMUNITIES", commsBvNew);
       BitVecExpr oldX = curP.getData().getCommunitiesBitVec();
       x = newX;
       // NOTE: symbolic encoding for the line enable
@@ -911,10 +909,7 @@ class TransferSSA {
         pCur.debug("MatchProtocol(" + rp.protocolName() + "): false");
         return fromExpr(_enc.mkFalse());
       }
-      BoolExpr protoMatch =
-          _other.getProtocolHistory() == null
-              ? _enc.mkBool(proto.equals(_proto))
-              : _other.getProtocolHistory().checkIfValue(proto);
+      BoolExpr protoMatch = _other.isProtocol(proto);
       if (rp == RoutingProtocol.BGP || rp == RoutingProtocol.IBGP) {
         BoolExpr internal = sourceIsInternal();
         protoMatch =
@@ -1108,24 +1103,78 @@ class TransferSSA {
     throw new BatfishException("Error[prependLength]: unreachable");
   }
 
-  private ArithExpr prependLengthVar (AsPathListExpr expr) {
+  private long resolveAs(AsExpr expr) {
+    if (expr instanceof ExplicitAs) {
+      return ((ExplicitAs) expr).getAs();
+    }
+    if (expr instanceof LocalAs) {
+      return getBgpNeighbor().getLocalAs();
+    }
+    if (expr instanceof RemoteAs) {
+      return AsPathLayout.remoteAs(_enc.getGraph(), _graphEdge);
+    }
+    throw new BatfishException("Unsupported AS expression " + expr);
+  }
+
+  /** Update the set once for repeated prepends. The separate count still includes repetitions. */
+  private TransferResult<BoolExpr, BoolExpr> prependAsPath(
+      TransferParam<SymbolicRouteBV> p,
+      TransferResult<BoolExpr, BoolExpr> result,
+      PrependAsPath stmt) {
+    AsPathListExpr expr = stmt.getExpr();
+    ArithExpr count =
+        stmt.getEnableSmtVariable() ? prependLengthVar(expr) : _enc.mkInt(prependLength(expr));
+    SymbolicRouteBV route = p.getData();
+    BoolExpr returned = result.getReturnAssignedValue();
+    ArithExpr original = route.getAsPathLength();
+    ArithExpr length =
+        createArithVariableWith(
+            p, "AS-PATH-LENGTH", _enc.mkIf(returned, original, _enc.mkSum(original, count)));
+    route.setAsPathLength(length);
+    result = result.addChangedVariable("AS-PATH-LENGTH", length);
+
+    List<AsExpr> prepends =
+        expr instanceof MultipliedAs
+            ? Collections.singletonList(((MultipliedAs) expr).getExpr())
+            : ((LiteralAsList) expr).getList();
+    if (prepends.isEmpty()) {
+      return result;
+    }
+    AsPathLayout layout = _enc.getEncoder().getAsPathLayout();
+    BitVecExpr old = route.getAsPathMembers();
+    BitVecExpr members = old;
+    BoolExpr applied = _enc.mkAnd(_enc.mkNot(returned), _enc.mkGt(count, _enc.mkInt(0)));
+    for (AsExpr as : prepends) {
+      members = layout.prepend(_enc.getCtx(), members, resolveAs(as));
+    }
+    if (members != old) {
+      members = createBitVecVariableWith(p, "AS-PATH-MEMBERS", _enc.mkIf(applied, members, old));
+      route.setAsPathMembers(members);
+      result = result.addChangedVariable("AS-PATH-MEMBERS", members);
+    }
+    if (route.getFirstAs() != null) {
+      BitVecExpr first = _enc.getCtx().mkBV(resolveAs(prepends.get(0)), 32);
+      first =
+          createBitVecVariableWith(p, "FIRST-AS", _enc.mkIf(applied, first, route.getFirstAs()));
+      route.setFirstAs(first);
+      result = result.addChangedVariable("FIRST-AS", first);
+    }
+    return result;
+  }
+
+  private ArithExpr prependLengthVar(AsPathListExpr expr) {
     if (!expr.getEnableSmtVariable()) {
       throw new BatfishException("Encoding[prependLengthVar]: unreachable");
     }
     return expr.getConfigVarPrepend();
   }
 
-  /*
-   * Get the BgpPeerConfig object given the current
-   * graph edge and protocol information
-   */
-  private BgpPeerConfig getBgpNeighbor() {
-    Graph g = _enc.getGraph();
-    if (_graphEdge.isAbstract()) {
-      return g.getIbgpNeighbors().get(_graphEdge);
-    } else {
-      return g.getEbgpNeighbors().get(_graphEdge);
-    }
+  private BgpActivePeerConfig getBgpNeighbor() {
+    return _enc.getGraph().findBgpNeighbor(_graphEdge);
+  }
+
+  private boolean isEbgpExport() {
+    return _isExport && _proto.isBgp() && !_graphEdge.isAbstract();
   }
 
   /** Match the input route on Cisco, and the output builder on Juniper, as in Environment. */
@@ -1170,119 +1219,90 @@ class TransferSSA {
                     SymbolicRouteBV.communitiesMask(_enc.getCtx(), _commsIndex, retained)));
   }
 
-  /*
-   * Relate the symbolic control plane route variables
-   */
+  /** Bind only attributes belonging to the destination protocol. */
   private BoolExpr relateVariables(
       TransferParam<SymbolicRouteBV> p, TransferResult<BoolExpr, BoolExpr> result) {
-
-    ArithExpr defaultLen = _enc.mkInt(_enc.defaultLength());
-    ArithExpr defaultAd = _enc.defaultAdminDistance(_conf, _proto, p.getData());
-    ArithExpr defaultMed = _enc.mkInt(_enc.defaultMed(_proto));
-    ArithExpr defaultLp = _enc.mkInt(_enc.defaultLocalPref());
-    ArithExpr defaultId = _enc.mkInt(_enc.defaultId());
-    ArithExpr defaultMet = _enc.mkInt(_enc.defaultMetric());
-
-    // TODO: remove all isChanged calls with actual symbolic values that test for a change
-
-    boolean isIbgp = _graphEdge.isAbstract() && _proto.isBgp();
-
-    // Update prefix length when aggregation
-    BoolExpr len =
-        _enc.safeEq(
-            _current.getPrefixLength(), getOrDefault(p.getData().getPrefixLength(), defaultLen));
-    BoolExpr per = _enc.safeEq(_current.getPermitted(), p.getData().getPermitted());
-
-    // Only update the router id for import edges
-    BoolExpr id = _enc.mkTrue();
-    if (!_isExport) {
-      id = _enc.safeEq(_current.getRouterId(), getOrDefault(p.getData().getRouterId(), defaultId));
-    }
-
-    // Update OSPF area id
-    BoolExpr area;
-    if (p.getData().getOspfArea() == null || _iface.getOspfAreaName() == null) {
-      area = _enc.mkTrue();
+    SymbolicRouteBV output = p.getData();
+    BoolExpr common =
+        _enc.mkAnd(
+            _enc.safeEq(_current.getPermitted(), output.getPermitted()),
+            _enc.safeEq(_current.getPrefixLength(), output.getPrefixLength()),
+            _enc.safeEq(
+                _current.getAdminDist(),
+                getOrDefault(
+                    output.getAdminDist(), _enc.defaultAdminDistance(_conf, _proto, output))),
+            _enc.equalHistories(_current, output));
+    BoolExpr valid;
+    BoolExpr attributes;
+    if (_proto.isBgp()) {
+      valid = noOverflow(output.getAsPathLength(), _proto);
+      if (!_isExport && _graphEdge.isAbstract() && output.getBgpState() != null) {
+        valid =
+            _enc.mkAnd(
+                valid,
+                _enc.nextHopResolved(_graphEdge.getRouter(), output.getBgpState().getNextHop()));
+      }
+      attributes = relateBgpAttributes(p);
+    } else if (_proto.isOspf()) {
+      valid = noOverflow(output.getOspfCost(), _proto);
+      attributes = relateOspfAttributes(output, result.isChanged("OSPF-TYPE"));
     } else {
-      area = _enc.safeEqEnum(_current.getOspfArea(), _iface.getOspfAreaName());
+      throw new BatfishException("Unsupported transfer protocol: " + _proto.name());
     }
+    return _enc.mkIf(valid, _enc.mkAnd(common, attributes), _enc.mkNot(_current.getPermitted()));
+  }
 
-    // Resolve NEXT_HOP from the receiving router's RIB, not from the sender's session IP.
-    BoolExpr igpMet = _enc.mkTrue();
-    SymbolicBgpState bgp = p.getData().getBgpState();
-    if (!_isExport && isIbgp && bgp != null) {
-      igpMet =
+  private BoolExpr relateBgpAttributes(TransferParam<SymbolicRouteBV> p) {
+    SymbolicRouteBV route = p.getData();
+    boolean internal = _graphEdge.isAbstract();
+    BoolExpr igpCost = _enc.mkTrue();
+    if (!_isExport && internal && route.getBgpState() != null) {
+      // Resolve the advertised NEXT_HOP in the receiver's RIB.
+      igpCost =
           _enc.safeEq(
-              _current.getIgpMetric(),
-              _enc.nextHopIgpMetric(_graphEdge.getRouter(), bgp.getNextHop()));
+              _current.getNextHopIgpCost(),
+              _enc.nextHopIgpMetric(_graphEdge.getRouter(), route.getBgpState().getNextHop()));
     }
-
-    // Set whether or not is iBGP or not on import
-    BoolExpr isInternal =
-        _enc.safeEq(_current.getBgpInternal(), _enc.mkBool(isIbgp)); // TODO: and !isExport?
-
-    // Update OSPF type
-    BoolExpr type;
-    if (result.isChanged("OSPF-TYPE")) {
-      type = _enc.safeEqEnum(_current.getOspfType(), p.getData().getOspfType());
-    } else {
-      boolean hasAreaIface = _iface.getOspfAreaName() != null;
-      boolean hasArea = p.getData().getOspfArea() != null;
-      boolean hasType = p.getData().getOspfType() != null;
-      boolean areaPossiblyChanged = hasType && hasArea && hasAreaIface;
-      // Check if area changed
-      if (areaPossiblyChanged) {
-        BoolExpr internal = p.getData().getOspfType().isInternal();
-        BoolExpr same = p.getData().getOspfArea().checkIfValue(_iface.getOspfAreaName());
-        BoolExpr update = _enc.mkAnd(internal, _enc.mkNot(same));
-        BoolExpr copyOld = _enc.safeEqEnum(_current.getOspfType(), p.getData().getOspfType());
-        type = _enc.mkIf(update, _current.getOspfType().checkIfValue(OspfType.OIA), copyOld);
-      } else {
-        type = _enc.safeEqEnum(_current.getOspfType(), p.getData().getOspfType());
+    // The sender AS goes in front of any explicit policy prepend.
+    BitVecExpr members = route.getAsPathMembers();
+    BitVecExpr first = route.getFirstAs();
+    if (isEbgpExport()) {
+      long localAs = getBgpNeighbor().getLocalAs();
+      members = _enc.getEncoder().getAsPathLayout().prepend(_enc.getCtx(), members, localAs);
+      if (first != null) {
+        first = _enc.getCtx().mkBV(localAs, 32);
       }
     }
+    // Only permitted records are consumed. Reuse the path expression across the two
+    // ends of a session instead of introducing two full-width equality constraints.
+    _current.setAsPathMembers(members);
+    _current.setFirstAs(first);
+    return _enc.mkAnd(
+        _enc.safeEq(_current.getAsPathLength(), route.getAsPathLength()),
+        _enc.safeEq(_current.getMed(), getOrDefault(route.getMed(), _enc.mkInt(_enc.defaultMed()))),
+        _enc.safeEq(
+            _current.getLocalPref(),
+            getOrDefault(route.getLocalPref(), _enc.mkInt(_enc.defaultLocalPref()))),
+        _enc.safeEq(_current.getBgpInternal(), _enc.mkBool(internal)),
+        _enc.safeEq(_current.getCommunitiesBitVec(), route.getCommunitiesBitVec()),
+        igpCost,
+        relateBgpState(p));
+  }
 
-    BoolExpr comms = _enc.safeEq(_current.getCommunitiesBitVec(), p.getData().getCommunitiesBitVec());
-
-    ArithExpr otherAd =
-        (p.getData().getAdminDist() == null ? defaultAd : p.getData().getAdminDist());
-    ArithExpr otherMed = (p.getData().getMed() == null ? defaultMed : p.getData().getMed());
-    ArithExpr otherLp = getOrDefault(p.getData().getLocalPref(), defaultLp);
-    ArithExpr otherMet = getOrDefault(p.getData().getMetric(), defaultMet);
-    // otherMet = applyMetricUpdate(otherMet);
-
-    BoolExpr ad = _enc.safeEq(_current.getAdminDist(), otherAd);
-    BoolExpr history = _enc.equalHistories(_current, p.getData());
-    BoolExpr med = _enc.safeEq(_current.getMed(), otherMed);
-    BoolExpr met = _enc.safeEq(_current.getMetric(), otherMet);
-    BoolExpr lp = _enc.safeEq(_current.getLocalPref(), otherLp);
-
-    BoolExpr bgpAttributes = relateBgpState(p);
-    BoolExpr resolvable =
-        !_isExport && isIbgp && bgp != null
-            ? _enc.nextHopResolved(_graphEdge.getRouter(), bgp.getNextHop())
-            : _enc.mkTrue();
-
-    BoolExpr updates =
-        _enc.mkAnd(
-            per,
-            len,
-            ad,
-            med,
-            lp,
-            met,
-            id,
-            type,
-            area,
-            comms,
-            history,
-            isInternal,
-            igpMet,
-            bgpAttributes);
-    BoolExpr noOverflow = noOverflow(otherMet, _proto);
-
-    return _enc.mkIf(
-        _enc.mkAnd(noOverflow, resolvable), updates, _enc.mkNot(_current.getPermitted()));
+  private BoolExpr relateOspfAttributes(SymbolicRouteBV route, boolean typeChanged) {
+    BoolExpr area = _enc.mkTrue();
+    BoolExpr type = _enc.safeEqEnum(_current.getOspfType(), route.getOspfType());
+    if (route.getOspfArea() != null && _iface.getOspfAreaName() != null) {
+      area = _enc.safeEqEnum(_current.getOspfArea(), _iface.getOspfAreaName());
+      if (!typeChanged && _current.getOspfType() != null && route.getOspfType() != null) {
+        BoolExpr crossesArea =
+            _enc.mkAnd(
+                route.getOspfType().isInternal(),
+                _enc.mkNot(route.getOspfArea().checkIfValue(_iface.getOspfAreaName())));
+        type = _enc.mkIf(crossesArea, _current.getOspfType().checkIfValue(OspfType.OIA), type);
+      }
+    }
+    return _enc.mkAnd(_enc.safeEq(_current.getOspfCost(), route.getOspfCost()), area, type);
   }
 
   /*
@@ -1306,52 +1326,51 @@ class TransferSSA {
         .addChangedVariable("FALLTHROUGH", newFallthrough);
   }
 
-  // private void collectMatchLineEnables(BooleanExpr expr, List<BoolExpr> enables) {
-  //   if (expr instanceof MatchPrefixSet) {
-  //     MatchPrefixSet mps = (MatchPrefixSet) expr;
-  //     if (mps.getEnableSmtVariable() && mps.getConfigLineEnable() != null) {
-  //       enables.add(mps.getConfigLineEnable());
-  //     }
-  //   } else if (expr instanceof MatchCommunitySet) {
-  //     MatchCommunitySet mcs = (MatchCommunitySet) expr;
-  //     if (mcs.getEnableSmtVariable() && mcs.getConfigLineEnable() != null) {
-  //       enables.add(mcs.getConfigLineEnable());
-  //     }
-  //   } else if (expr instanceof Conjunction) {
-  //     for (BooleanExpr conjunct : ((Conjunction) expr).getConjuncts()) {
-  //       collectMatchLineEnables(conjunct, enables);
-  //     }
-  //   } else if (expr instanceof Disjunction) {
-  //     for (BooleanExpr disjunct : ((Disjunction) expr).getDisjuncts()) {
-  //       collectMatchLineEnables(disjunct, enables);
-  //     }
-  //   } else if (expr instanceof Not) {
-  //     collectMatchLineEnables(((Not) expr).getExpr(), enables);
-  //   } else if (expr instanceof WithEnvironmentExpr) {
-  //     collectMatchLineEnables(((WithEnvironmentExpr) expr).getExpr(), enables);
-  //   }
-  // }
-
-  // private BoolExpr applyEntryEnable(BooleanExpr guardExpr, BoolExpr guard) {
-  //   List<BoolExpr> matchEnables = new ArrayList<>();
-  //   collectMatchLineEnables(guardExpr, matchEnables);
-  //   if (matchEnables.isEmpty()) {
-  //     return guard;
-  //   }
-  //   BoolExpr anyEnabled = _enc.mkFalse();
-  //   for (BoolExpr enable : matchEnables) {
-  //     anyEnabled = _enc.mkOr(anyEnabled, enable);
-  //   }
-  //   return _enc.mkAnd(guard, anyEnabled);
-  // }
+  private static Expr routeAttribute(SymbolicRouteBV route, String name) {
+    switch (name) {
+      case "AS-PATH-MEMBERS":
+        return route.getAsPathMembers();
+      case "FIRST-AS":
+        return route.getFirstAs();
+      case "NEXT-HOP":
+        return route.getBgpState().getNextHop();
+      case "AS-PATH-LENGTH":
+        return route.getAsPathLength();
+      case "OSPF-COST":
+        return route.getOspfCost();
+      case "MED":
+        return route.getMed();
+      case "PREFIX-LEN":
+        return route.getPrefixLength();
+      case "ADMIN-DIST":
+        return route.getAdminDist();
+      case "LOCAL-PREF":
+        return route.getLocalPref();
+      case "OSPF-TYPE":
+        return route.getOspfType().getBitVec();
+      case "COMMUNITIES":
+        return route.getCommunitiesBitVec();
+      default:
+        throw new BatfishException("Unknown route attribute " + name);
+    }
+  }
 
   private void updateSingleValue(TransferParam<SymbolicRouteBV> p, String variableName, Expr expr) {
     switch (variableName) {
+      case "AS-PATH-MEMBERS":
+        p.getData().setAsPathMembers((BitVecExpr) expr);
+        break;
+      case "FIRST-AS":
+        p.getData().setFirstAs((BitVecExpr) expr);
+        break;
       case "NEXT-HOP":
         p.getData().getBgpState().setNextHop((BitVecExpr) expr);
         break;
-      case "METRIC":
-        p.getData().setMetric((ArithExpr) expr);
+      case "AS-PATH-LENGTH":
+        p.getData().setAsPathLength((ArithExpr) expr);
+        break;
+      case "OSPF-COST":
+        p.getData().setOspfCost((ArithExpr) expr);
         break;
       case "MED":
         p.getData().setMed((ArithExpr) expr);
@@ -1369,22 +1388,12 @@ class TransferSSA {
         p.getData().getOspfType().setBitVec((BitVecExpr) expr);
         break;
       case "COMMUNITIES":
-        // NOTE: modified update community value (BoolExpr -> BitVecExpr communities)
         p.getData().setCommunitiesBitVec((BitVecExpr) expr);
         break;
       case "RETURN":
-        break;
       case "FALLTHROUGH":
         break;
       default:
-        // for (Map.Entry<CommunityVar, BoolExpr> entry : p.getData().getCommunities().entrySet()) {
-        //   CommunityVar cvar = entry.getKey();
-        //   if (variableName.equals(cvar.getRegex())) {
-        //     p.getData().getCommunities().put(cvar, (BoolExpr) expr);
-        //     return;
-        //   }
-        // }
-
         throw new BatfishException("Unimplemented: update for " + variableName);
     }
   }
@@ -1421,101 +1430,21 @@ class TransferSSA {
       return new MsPair<>(ret, retAss);
     }
 
-    if (variableName.equals("NEXT-HOP")) {
-      BitVecExpr original = p.getData().getBgpState().getNextHop();
-      BitVecExpr t = trueBranch == null ? original : (BitVecExpr) trueBranch;
-      BitVecExpr f = falseBranch == null ? original : (BitVecExpr) falseBranch;
-      BitVecExpr value = _enc.mkIf(r.getReturnAssignedValue(), original, _enc.mkIf(guard, t, f));
-      BitVecExpr merged = createBitVecVariableWith(p, "NEXT-HOP", 32, value);
-      p.getData().getBgpState().setNextHop(merged);
-      return new MsPair<>(merged, null);
-    }
-
-    if (variableName.equals("PREFIX-LEN")) {
-      Expr t = (trueBranch == null ? p.getData().getPrefixLength() : trueBranch);
-      Expr f = (falseBranch == null ? p.getData().getPrefixLength() : falseBranch);
-      ArithExpr newValue = _enc.mkIf(guard, (ArithExpr) t, (ArithExpr) f);
-      newValue = _enc.mkIf(r.getReturnAssignedValue(), p.getData().getPrefixLength(), newValue);
-      ArithExpr ret = createArithVariableWith(p, "PREFIX-LEN", newValue);
-      p.getData().setPrefixLength(ret);
-      return new MsPair<>(ret, null);
-    }
-    if (variableName.equals("ADMIN-DIST")) {
-      Expr t = (trueBranch == null ? p.getData().getAdminDist() : trueBranch);
-      Expr f = (falseBranch == null ? p.getData().getAdminDist() : falseBranch);
-      ArithExpr newValue = _enc.mkIf(guard, (ArithExpr) t, (ArithExpr) f);
-      newValue = _enc.mkIf(r.getReturnAssignedValue(), p.getData().getAdminDist(), newValue);
-      ArithExpr ret = createArithVariableWith(p, "ADMIN-DIST", newValue);
-      p.getData().setAdminDist(ret);
-      return new MsPair<>(ret, null);
-    }
-    if (variableName.equals("LOCAL-PREF")) {
-      Expr t = (trueBranch == null ? p.getData().getLocalPref() : trueBranch);
-      Expr f = (falseBranch == null ? p.getData().getLocalPref() : falseBranch);
-      ArithExpr newValue = _enc.mkIf(guard, (ArithExpr) t, (ArithExpr) f);
-      newValue = _enc.mkIf(r.getReturnAssignedValue(), p.getData().getLocalPref(), newValue);
-      ArithExpr ret = createArithVariableWith(p, "LOCAL-PREF", newValue);
-      p.getData().setLocalPref(ret);
-      return new MsPair<>(ret, null);
-    }
-    if (variableName.equals("METRIC")) {
-      Expr t = (trueBranch == null ? p.getData().getMetric() : trueBranch);
-      Expr f = (falseBranch == null ? p.getData().getMetric() : falseBranch);
-      ArithExpr newValue = _enc.mkIf(guard, (ArithExpr) t, (ArithExpr) f);
-      newValue = _enc.mkIf(r.getReturnAssignedValue(), p.getData().getMetric(), newValue);
-      ArithExpr ret = createArithVariableWith(p, "METRIC", newValue);
-      p.getData().setMetric(ret);
-      return new MsPair<>(ret, null);
-    }
-    if (variableName.equals("MED")) {
-      Expr t = (trueBranch == null ? p.getData().getMed() : trueBranch);
-      Expr f = (falseBranch == null ? p.getData().getMed() : falseBranch);
-      ArithExpr newValue = _enc.mkIf(guard, (ArithExpr) t, (ArithExpr) f);
-      newValue = _enc.mkIf(r.getReturnAssignedValue(), p.getData().getMed(), newValue);
-      ArithExpr ret = createArithVariableWith(p, "METRIC", newValue);
-      p.getData().setMed(ret);
-      return new MsPair<>(ret, null);
-    }
-    if (variableName.equals("OSPF-TYPE")) {
-      Expr t = (trueBranch == null ? p.getData().getOspfType().getBitVec() : trueBranch);
-      Expr f = (falseBranch == null ? p.getData().getOspfType().getBitVec() : falseBranch);
-      BitVecExpr newValue = _enc.mkIf(guard, (BitVecExpr) t, (BitVecExpr) f);
-      newValue =
-          _enc.mkIf(r.getReturnAssignedValue(), p.getData().getOspfType().getBitVec(), newValue);
-      BitVecExpr ret = createBitVecVariableWith(p, "OSPF-TYPE", 2, newValue);
-      p.getData().getOspfType().setBitVec(ret);
-      return new MsPair<>(ret, null);
-    }
-
-    // TODO: Improve this to avoid looping over all communities.
-    // for (Map.Entry<CommunityVar, BoolExpr> entry : p.getData().getCommunities().entrySet()) {
-    //   CommunityVar cvar = entry.getKey();
-    //   if (variableName.equals(cvar.getRegex())) {
-    //     Expr t = (trueBranch == null ? p.getData().getCommunities().get(cvar) : trueBranch);
-    //     Expr f = (falseBranch == null ? p.getData().getCommunities().get(cvar) : falseBranch);
-    //     BoolExpr newValue = _enc.mkIf(guard, (BoolExpr) t, (BoolExpr) f);
-    //     newValue =
-    //         _enc.mkIf(r.getReturnAssignedValue(), p.getData().getCommunities().get(cvar), newValue);
-    //     BoolExpr ret = createBoolVariableWith(p, cvar.getRegex(), newValue);
-    //     p.getData().getCommunities().put(cvar, ret);
-    //     return new MsPair<>(ret, null);
-    //   }
-    // }
-
-    // NOTE: modified join point for communities (BoolExpr -> BitVecExpr communities)
-    if (variableName.equals("COMMUNITIES")) {
-      Expr t = (trueBranch == null ? p.getData().getCommunitiesBitVec() : trueBranch);
-      Expr f = (falseBranch == null ? p.getData().getCommunitiesBitVec() : falseBranch);
-      BitVecExpr newValue = _enc.mkIf(guard, (BitVecExpr) t, (BitVecExpr) f);
-      newValue =
-          _enc.mkIf(r.getReturnAssignedValue(), p.getData().getCommunitiesBitVec(), newValue);
-      BitVecExpr ret =
-          createBitVecVariableWith(p, "COMMUNITIES", _commsIndex.size(), newValue);
-      p.getData().setCommunitiesBitVec(ret);
-      return new MsPair<>(ret, null);
-    }
-
-    throw new BatfishException("[joinPoint]: unhandled case for " + variableName);
+    // An untouched branch inherits the incoming value. A previous return freezes both branches.
+    Expr original = routeAttribute(p.getData(), variableName);
+    Expr selected =
+        _enc.getCtx()
+            .mkITE(
+                guard,
+                trueBranch == null ? original : trueBranch,
+                falseBranch == null ? original : falseBranch);
+    Expr value = _enc.getCtx().mkITE(r.getReturnAssignedValue(), original, selected);
+    Expr merged =
+        value instanceof BitVecExpr
+            ? createBitVecVariableWith(p, variableName, (BitVecExpr) value)
+            : createArithVariableWith(p, variableName, (ArithExpr) value);
+    updateSingleValue(p, variableName, merged);
+    return new MsPair<>(merged, null);
   }
 
   /*
@@ -1702,27 +1631,15 @@ class TransferSSA {
 
       } else if (stmt instanceof SetMetric) {
         curP.debug("SetMetric");
-        // TODO: what is the semantics for BGP? Is this MED?
-        // NOTE: SetMetric meaning set MED in BGP route-map.
-        if (!_current.getProto().isBgp()) {
-          SetMetric sm = (SetMetric) stmt;
-          LongExpr ie = sm.getMetric();
-          ArithExpr newValue = applyLongExprModification(curP.getData().getMetric(), ie);
-          newValue = _enc.mkIf(curResult.getReturnAssignedValue(), curP.getData().getMetric(), newValue);
-          ArithExpr x = createArithVariableWith(curP, "METRIC", newValue);
-          curP.getData().setMetric(x);
-          curResult = curResult.addChangedVariable("METRIC", x);
-        } else {
-          SetMetric sm = (SetMetric) stmt;
-          LongExpr ie = sm.getMetric();
-          ArithExpr newValue = applyLongExprModification(curP.getData().getMed(), ie);
-          newValue = _enc.mkIf(curResult.getReturnAssignedValue(), curP.getData().getMed(), newValue);
-          ArithExpr x = createArithVariableWith(curP, "MED", newValue);
-          curP.getData().setMed(x);
-          curResult = curResult.addChangedVariable("MED", x);
-
-          // TODO: symbolic encoding for the configuration and the line enable
-        }
+        // The output protocol determines what a policy "set metric" writes.
+        String field = _proto.isBgp() ? "MED" : "OSPF-COST";
+        ArithExpr original = (ArithExpr) routeAttribute(curP.getData(), field);
+        ArithExpr updated = applyLongExprModification(original, ((SetMetric) stmt).getMetric());
+        ArithExpr value =
+            createArithVariableWith(
+                curP, field, _enc.mkIf(curResult.getReturnAssignedValue(), original, updated));
+        updateSingleValue(curP, field, value);
+        curResult = curResult.addChangedVariable(field, value);
 
       } else if (stmt instanceof SetOspfMetricType) {
         curP.debug("SetOspfMetricType");
@@ -1740,7 +1657,7 @@ class TransferSSA {
                 curResult.getReturnAssignedValue(),
                 curP.getData().getOspfType().getBitVec(),
                 newValue);
-        BitVecExpr x = createBitVecVariableWith(curP, "OSPF-TYPE", 2, newValue);
+        BitVecExpr x = createBitVecVariableWith(curP, "OSPF-TYPE", newValue);
         curP.getData().getOspfType().setBitVec(x);
         curResult = curResult.addChangedVariable("OSPF-TYPE", x);
 
@@ -1974,34 +1891,9 @@ class TransferSSA {
         curResult = curResult.addChangedVariable("COMMUNITIES", x);
 
       } else if (stmt instanceof PrependAsPath) {
-        // TODO: modify metric to aspathLength.
-        curP.debug("PrependAsPath");
-        PrependAsPath pap = (PrependAsPath) stmt;
-
-        ArithExpr newValue = null;
-        if (!pap.getEnableSmtVariable()) {
-          int prependCost = prependLength(pap.getExpr());
-          newValue = _enc.mkSum(curP.getData().getMetric(), _enc.mkInt(prependCost));
-          newValue = _enc.mkIf(curResult.getReturnAssignedValue(), curP.getData().getMetric(), newValue);
-          ArithExpr x = createArithVariableWith(curP, "METRIC", newValue);
-          curP.getData().setMetric(x);
-          curResult = curResult.addChangedVariable("METRIC", x);
-        } else {
-          ArithExpr prependCost = prependLengthVar(pap.getExpr());
-          newValue = _enc.mkSum(curP.getData().getMetric(), prependCost);
-          newValue = _enc.mkIf(curResult.getReturnAssignedValue(), curP.getData().getMetric(), newValue);
-          ArithExpr x = createArithVariableWith(curP, "METRIC", newValue);
-          curP.getData().setMetric(x);
-          curResult = curResult.addChangedVariable("METRIC", x);
-          // NOTE: symbolic encoding for the line enable
-          // ArithExpr newX = createArithVariableWith(curP, "METRIC", newValue);
-          // ArithExpr oldX = curP.getData().getMetric();
-          // BoolExpr lineEnable = pap.getConfigLineEnable();
-          // ArithExpr x = _enc.mkIf(lineEnable, newX, oldX);
-          // curP.getData().setMetric(x);
-          // curResult = curResult.addChangedVariable("METRIC", x);
+        if (_proto.isBgp()) {
+          curResult = prependAsPath(curP, curResult, (PrependAsPath) stmt);
         }
-
 
       } else if (stmt instanceof SetOrigin) {
         curP.debug("SetOrigin");
@@ -2011,7 +1903,7 @@ class TransferSSA {
         curP.debug("SetNextHop");
         if (_proto.isBgp() && curP.getData().getBgpState() != null) {
           NextHopExpr expr = ((SetNextHop) stmt).getExpr();
-          BgpActivePeerConfig neighbor = _enc.getGraph().findBgpNeighbor(_graphEdge);
+          BgpActivePeerConfig neighbor = getBgpNeighbor();
           BitVecExpr old = curP.getData().getBgpState().getNextHop();
           BitVecExpr value;
           if (expr instanceof SelfNextHop) {
@@ -2034,7 +1926,7 @@ class TransferSSA {
             throw new BatfishException("Unsupported SMT BGP next-hop expression: " + expr);
           }
           value = _enc.mkIf(curResult.getReturnAssignedValue(), old, value);
-          BitVecExpr next = createBitVecVariableWith(curP, "NEXT-HOP", 32, value);
+          BitVecExpr next = createBitVecVariableWith(curP, "NEXT-HOP", value);
           curP.getData().getBgpState().setNextHop(next);
           curResult = curResult.addChangedVariable("NEXT-HOP", next);
         }
@@ -2129,17 +2021,14 @@ class TransferSSA {
   }
 
   private BitVecExpr createBitVecVariableWith(
-      TransferParam<SymbolicRouteBV> p, String name, int size, BitVecExpr e) {
-    // BitVecExpr simpleE = (BitVecExpr) e.simplify();
-    BitVecExpr simpleE = (BitVecExpr) e;
-    if (canInline(simpleE)) {
-      p.debug(name + "=", simpleE);
-      return simpleE;
+      TransferParam<SymbolicRouteBV> p, String name, BitVecExpr value) {
+    if (canInline(value)) {
+      p.debug(name + "=", value);
+      return value;
     }
     String s = "SSA_" + name + generateId();
-    BitVecExpr x = _enc.getCtx().mkBVConst(s, size);
-    // _enc.getAllVariables().add(x);
-    BoolExpr eq = _enc.mkEq(x, simpleE);
+    BitVecExpr x = _enc.getCtx().mkBVConst(s, value.getSortSize());
+    BoolExpr eq = _enc.mkEq(x, value);
     _enc.add(eq);
     p.debug(eq::toString);
     return x;
@@ -2170,32 +2059,25 @@ class TransferSSA {
     }
   }
 
-  private void applyMetricUpdate(TransferParam<SymbolicRouteBV> p) {
-    boolean updateOspf = (!_isExport && _proto.isOspf());  // import && OSPF, update metric ?
-    boolean updateBgp = (_isExport && _proto.isBgp());     // export && BGP, update metric ?
-    boolean updateMetric = updateOspf || updateBgp;
-    if (updateMetric) {
-      // If it is a BGP route learned from IGP, then we use metric 0
-      ArithExpr newValue;
-      ArithExpr cost = _enc.mkInt(_addedCost);
-      ArithExpr sum = _enc.mkSum(p.getData().getMetric(), cost);
-      if (_proto.isBgp()) {
-        BoolExpr isBGP;
-        String router = _conf.getHostname();
-        boolean hasProtocolVar = _other.getProtocolHistory() != null;
-        boolean onlyBGP = _enc.getOptimizations().getSliceHasSingleProtocol().contains(router);
-        if (hasProtocolVar) {
-          isBGP = _other.getProtocolHistory().checkIfValue(Protocol.BGP);
-        } else if (onlyBGP) {
-          isBGP = _enc.mkTrue();
-        } else {
-          isBGP = _enc.mkFalse();
-        }
-        newValue = _enc.mkIf(isBGP, sum, cost);
-      } else {  // _proto.isOspf()
-        newValue = sum;
+  /** Initialize the output view without mutating the source used by MatchProtocol. */
+  private void initializeProtocolAttributes(SymbolicRouteBV output) {
+    if (_proto.isBgp()) {
+      // The AS path is empty for locally originated and redistributed non-BGP routes.
+      ArithExpr length = getOrDefault(output.getAsPathLength(), _enc.mkInt(0));
+      boolean isEbgp = isEbgpExport();
+      output.setAsPathLength(isEbgp ? _enc.mkSum(length, _enc.mkInt(1)) : length);
+      if (isEbgp || output.getLocalPref() == null) {
+        output.setLocalPref(_enc.mkInt(_enc.defaultLocalPref()));
       }
-      p.getData().setMetric(newValue);
+      if (_isExport) {
+        output.setMed(_other.getExportMed(isEbgp));
+      }
+    } else if (_proto.isOspf()) {
+      // An explicit redistribution metric can override this initial cost in the policy.
+      ArithExpr cost = getOrDefault(output.getOspfCost(), _enc.mkInt(0));
+      int interfaceCost = _isExport ? 0 : _iface.getOspfCost();
+      output.setOspfCost(interfaceCost == 0 ? cost : _enc.mkSum(cost, _enc.mkInt(interfaceCost)));
+      output.setAdminDist(_enc.defaultAdminDistance(_conf, Protocol.OSPF, output));
     }
   }
 
@@ -2208,7 +2090,7 @@ class TransferSSA {
     if (!_proto.isBgp() || state == null) {
       return;
     }
-    BgpActivePeerConfig neighbor = _enc.getGraph().findBgpNeighbor(_graphEdge);
+    BgpActivePeerConfig neighbor = getBgpNeighbor();
     if (_isExport) {
       BitVecExpr local = _enc.getCtx().mkBV(neighbor.getLocalIp().asLong(), 32);
       // Batfish's post-export default: preserve an iBGP next hop, otherwise use local IP.
@@ -2229,7 +2111,7 @@ class TransferSSA {
     if (!_proto.isBgp() || output == null || input == null) {
       return _enc.mkTrue();
     }
-    BgpActivePeerConfig neighbor = _enc.getGraph().findBgpNeighbor(_graphEdge);
+    BgpActivePeerConfig neighbor = getBgpNeighbor();
     BitVecExpr originator = input.getOriginator();
     BitVecExpr clusters = input.getClusters();
     BoolExpr fromClient = input.getReceivedFromClient();
@@ -2264,30 +2146,7 @@ class TransferSSA {
         _enc.mkEq(output.getReceivedFromClient(), fromClient));
   }
 
-  private void setDefaultLocalPref(TransferParam<SymbolicRouteBV> p, boolean isEbgp) {
-    // must be the case that it is an environment variable
-    if (p.getData().getLocalPref() == null) {
-      p.getData().setLocalPref(_enc.mkInt(_enc.defaultLocalPref()));
-    }
-    if (isEbgp) {
-      p.getData().setLocalPref(_enc.mkInt(_enc.defaultLocalPref()));
-    }
-  }
-
-  private void setDefaultMed(TransferParam<SymbolicRouteBV> p, boolean isEbgp) {
-    if (p.getData().getMed() == null) {
-      p.getData().setMed(_enc.mkInt(_enc.defaultMed()));
-    }
-    if (isEbgp) {
-      p.getData().setMed(_enc.mkInt(_enc.defaultMed()));
-    }
-  }
-
   public BoolExpr compute() {
-    return compute(false);
-  }
-
-  public BoolExpr compute(boolean isEbgp) {
     SymbolicRouteBV o = new SymbolicRouteBV(_other);
     TransferParam<SymbolicRouteBV> p = new TransferParam<>(o, Encoder.ENABLE_DEBUGGING);
 
@@ -2307,16 +2166,7 @@ class TransferSSA {
                           _graphEdge.isAbstract() ? RoutingProtocol.IBGP : RoutingProtocol.BGP)));
     }
 
-    // update metric
-    //   + export & OSPF, originalMetric + addedCost
-    //   + export & BGP, learned from BGP -> originalMetric + addedCost
-    //                   learned from IGP -> 0 + addedCost
-    applyMetricUpdate(p);
-
-    // set default local prefence to 100
-    setDefaultLocalPref(p, isEbgp);
-    // set default med to 0
-    setDefaultMed(p, isEbgp);
+    initializeProtocolAttributes(o);
 
     TransferResult<BoolExpr, BoolExpr> result = compute(_statements, p, initialResult());
     return result.getReturnValue();

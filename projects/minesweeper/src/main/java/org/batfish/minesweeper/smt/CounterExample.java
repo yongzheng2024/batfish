@@ -1,6 +1,5 @@
 package org.batfish.minesweeper.smt;
 
-import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.ImmutableSortedSet;
@@ -23,7 +22,6 @@ import java.util.TreeSet;
 import org.apache.commons.lang3.StringUtils;
 import org.batfish.common.BatfishException;
 import org.batfish.datamodel.AsPath;
-import org.batfish.datamodel.AsSet;
 import org.batfish.datamodel.BgpActivePeerConfig;
 import org.batfish.datamodel.BgpAdvertisement;
 import org.batfish.datamodel.BgpAdvertisement.BgpAdvertisementType;
@@ -174,7 +172,7 @@ class CounterExample {
           SymbolicPacket pkt = slice.getSymbolicPacket();
           Flow flow = buildFlow(pkt, routerName);
           Prefix pfx = buildPrefix(symbolicRoute, flow);
-          int pathLength = intVal(symbolicRoute.getMetric());
+          int pathLength = intVal(record.getAsPathLength());
 
           // Create dummy information
           BgpActivePeerConfig n = slice.getGraph().getEbgpNeighbors().get(logicalEdge.getEdge());
@@ -182,12 +180,7 @@ class CounterExample {
           Ip zeroIp = Ip.create(0);
           Ip dstIp = n.getLocalIp();
 
-          // Recover AS path
-          ImmutableList.Builder<AsSet> b = ImmutableList.builder();
-          for (int i = 0; i < pathLength; i++) {
-            b.add(AsSet.of(-1L));
-          }
-          AsPath path = AsPath.of(b.build());
+          AsPath path = enc.getAsPathLayout().witness(_model, record, pathLength);
 
           // Recover communities
           // ImmutableSortedSet.Builder<Community> communities = ImmutableSortedSet.naturalOrder();

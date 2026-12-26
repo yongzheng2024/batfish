@@ -637,7 +637,7 @@ final class IsisSpfEncoder {
               slice.mkAnd(
                   available,
                   slice.mkEq(best.getPrefixLength(), length),
-                  slice.mkEq(best.getMetric(), metric));
+                  slice.mkEq(best.getIsisMetric(), metric));
           permitted = slice.mkOr(permitted, available);
           witness = slice.mkOr(witness, selected);
           slice.add(
@@ -647,7 +647,7 @@ final class IsisSpfEncoder {
                       slice.mkGt(best.getPrefixLength(), length),
                       slice.mkAnd(
                           slice.mkEq(best.getPrefixLength(), length),
-                          slice.mkLe(best.getMetric(), metric)))));
+                          slice.mkLe(best.getIsisMetric(), metric)))));
           if (!router.equals(origin.router)) {
             for (GraphEdge edge : edges(router)) {
               if (!adjacent(edge, level)
@@ -683,17 +683,6 @@ final class IsisSpfEncoder {
                         Protocol.toRoutingProtocol(level)
                             .getDefaultAdministrativeCost(
                                 config(router).getConfigurationFormat())))));
-        // The single-protocol optimization aliases this record with OVERALL, which may
-        // retain generic MED/local-pref fields even though IS-IS has no such attributes.
-        slice.add(slice.mkImplies(permitted, slice.safeEq(best.getMed(), slice.mkInt(0))));
-        slice.add(slice.mkImplies(permitted, slice.safeEq(best.getLocalPref(), slice.mkInt(100))));
-        if (best.getCommunitiesBitVec() != null) {
-          slice.add(
-              SymbolicRouteBV.communitiesEmpty(
-                  slice.getCtx(),
-                  best.getCommunitiesBitVec(),
-                  slice.getGraph().getAllCommunitiesIndex().size()));
-        }
       }
     }
     return forwarding;

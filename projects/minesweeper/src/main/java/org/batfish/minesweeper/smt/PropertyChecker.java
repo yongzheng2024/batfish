@@ -245,7 +245,7 @@ public class PropertyChecker {
         break;
       case SANE:
         for (SymbolicRouteBV vars : lg.getEnvironmentVars().values()) {
-          enc.add(ctx.mkLe(vars.getMetric(), ctx.mkInt(50)));
+          enc.add(ctx.mkLe(vars.getAsPathLength(), ctx.mkInt(50)));
         }
         break;
       default:

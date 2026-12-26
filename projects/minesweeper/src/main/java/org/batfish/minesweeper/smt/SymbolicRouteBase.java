@@ -1,6 +1,7 @@
 package org.batfish.minesweeper.smt;
 
 import com.microsoft.z3.ArithExpr;
+import com.microsoft.z3.BitVecExpr;
 import com.microsoft.z3.BoolExpr;
 import com.microsoft.z3.Context;
 import com.microsoft.z3.Expr;
@@ -45,25 +46,54 @@ public abstract class SymbolicRouteBase {
 
   protected ArithExpr _adminDist;
 
-  protected ArithExpr _metric;
+  // A record holds one selected route. Share one integer across mutually exclusive protocol
+  // variants, including OVERALL_BEST. Keep the serialized "_metric" name for existing consumers.
+  // This is storage only. Selection and transfer use the typed views below.
+  private final ArithExpr _metricSlot;
+  private final BgpAttributes _bgp;
+  private final OspfAttributes _ospf;
 
-  protected ArithExpr _med;
+  private static final class BgpAttributes {
+    ArithExpr asPathLength;
+    BitVecExpr asPathMembers;
+    BitVecExpr firstAs;
+    ArithExpr med;
+    ArithExpr localPref;
+    BoolExpr internal;
+    ArithExpr nextHopIgpCost;
+    ArithExpr routerId;
+    SymbolicOriginatorId clientId;
+    SymbolicBgpState state;
 
-  protected ArithExpr _localPref;
+    BgpAttributes() {}
 
-  protected BoolExpr _bgpInternal;
+    BgpAttributes(BgpAttributes source) {
+      asPathLength = source.asPathLength;
+      asPathMembers = source.asPathMembers;
+      firstAs = source.firstAs;
+      med = source.med;
+      localPref = source.localPref;
+      internal = source.internal;
+      nextHopIgpCost = source.nextHopIgpCost;
+      routerId = source.routerId;
+      clientId = source.clientId;
+      state = source.state == null ? null : new SymbolicBgpState(source.state);
+    }
+  }
 
-  protected ArithExpr _igpMetric;
+  private static final class OspfAttributes {
+    ArithExpr cost;
+    SymbolicEnum<Long> area;
+    SymbolicOspfType type;
 
-  protected SymbolicOriginatorId _clientId;
+    OspfAttributes() {}
 
-  private SymbolicBgpState _bgpState;
-
-  protected SymbolicEnum<Long> _ospfArea;
-
-  protected SymbolicOspfType _ospfType;
-
-  protected ArithExpr _routerId;
+    OspfAttributes(OspfAttributes source) {
+      cost = source.cost;
+      area = source.area;
+      type = source.type == null ? null : new SymbolicOspfType(source.type);
+    }
+  }
 
   protected SymbolicEnum<Protocol> _protocolHistory;
 
@@ -76,19 +106,9 @@ public abstract class SymbolicRouteBase {
     _isBestOverall = false;
     _isEnv = false;
     _isExport = false;
-    _prefixLength = null;
-    _metric = null;
-    _adminDist = null;
-    _med = null;
-    _localPref = null;
-    _bgpInternal = null;
-    _clientId = null;
-    _igpMetric = null;
-    _routerId = null;
-    _permitted = null;
-    _ospfArea = null;
-    _ospfType = null;
-    _protocolHistory = null;
+    _metricSlot = null;
+    _bgp = new BgpAttributes();
+    _ospf = new OspfAttributes();
   }
 
   /*
@@ -104,18 +124,11 @@ public abstract class SymbolicRouteBase {
     _isEnv = other._isEnv;
     _isExport = other._isExport;
     _prefixLength = other._prefixLength;
-    _metric = other._metric;
+    _metricSlot = other._metricSlot;
     _adminDist = other._adminDist;
-    _med = other._med;
-    _localPref = other._localPref;
-    _bgpInternal = other._bgpInternal;
-    _clientId = other._clientId;
-    _bgpState = other._bgpState == null ? null : new SymbolicBgpState(other._bgpState);
-    _igpMetric = other._igpMetric;
-    _routerId = other._routerId;
+    _bgp = new BgpAttributes(other._bgp);
+    _ospf = new OspfAttributes(other._ospf);
     _permitted = other._permitted;
-    _ospfArea = other._ospfArea;
-    _ospfType = (other._ospfType == null ? null : new SymbolicOspfType(other._ospfType));
     _protocolHistory = other._protocolHistory;
   }
 
@@ -139,121 +152,74 @@ public abstract class SymbolicRouteBase {
     @SuppressWarnings("PMD.CloseResource")
     Context ctx = slice.getCtx();
 
-    boolean hasOspf = slice.getProtocols().get(router).contains(Protocol.OSPF);
-    boolean hasBgp = slice.getProtocols().get(router).contains(Protocol.BGP);
-    boolean multipleProtos = slice.getProtocols().get(router).size() > 1;
-    boolean modelAd =
-        !_isEnv
-            && ((_isBestOverall
-                    && (multipleProtos
-                        || slice.getProtocols().get(router).contains(Protocol.STATIC)))
-                || opts.getKeepAdminDist());
-    boolean modelIbgp = slice.isMainSlice() && opts.getNeedBgpInternal().contains(router);
-    boolean modelLp =
-        slice.isMainSlice()
-            && !_isEnv
-            && opts.getKeepLocalPref()
-            && (proto.isBgp() || _isBestOverall);
-
     _protocolHistory = h;
-    _ospfArea = null;
-    _ospfType = null;
-    _igpMetric = null;
+    _bgp = new BgpAttributes();
+    _ospf = new OspfAttributes();
+    List<Protocol> protocols = slice.getProtocols().get(router);
+    boolean usesBgp = proto.isBgp() || (proto.isBest() && protocols.contains(Protocol.BGP));
+    boolean usesOspf = proto.isOspf() || (proto.isBest() && protocols.contains(Protocol.OSPF));
+    boolean modelAd =
+        proto.isStatic()
+            || (!proto.isConnected()
+                && !_isEnv
+                && ((_isBestOverall
+                        && (protocols.size() > 1 || protocols.contains(Protocol.STATIC)))
+                    || opts.getKeepAdminDist()));
 
-    if (proto.isBest()) {
-      // NOTE: best routes may not have ASPath Length attribute if OSPF is the only protocol
-      _metric = ctx.mkIntConst(_name + "_metric");
-      _localPref = (modelLp ? ctx.mkIntConst(_name + "_localPref") : null);
-      _adminDist = (modelAd ? ctx.mkIntConst(_name + "_adminDist") : null);
-      _med = (opts.getKeepMed() ? ctx.mkIntConst(_name + "_med") : null);
-      _bgpInternal = (modelIbgp ? ctx.mkBoolConst(_name + "_bgpInternal") : null);
-      _igpMetric = (modelIbgp ? ctx.mkIntConst(_name + "_igpMetric") : null);
+    _prefixLength = ctx.mkIntConst(name + "_prefixLength");
+    _permitted = ctx.mkBoolConst(name + "_permitted");
+    _adminDist = modelAd ? ctx.mkIntConst(name + "_adminDist") : null;
+    _metricSlot = proto.isConnected() ? null : ctx.mkIntConst(name + "_metric");
+    initCommunities(slice, name, router, proto, opts, ctx, usesBgp);
 
-      if (hasOspf && opts.getKeepOspfType()) {
-        _ospfType = new SymbolicOspfType(slice, _name + "_ospfType");
-      }
-
-      // Set OSPF area only for best OSPF or OVERALL choice
-      if (hasOspf && (_isBestOverall || _name.contains("_OSPF_"))) {
-        List<Long> areaIds = new ArrayList<>(slice.getGraph().getAreaIds().get(router));
-        if (areaIds.size() > 1) {
-          _ospfArea = new SymbolicEnum<>(slice, areaIds, _name + "_ospfArea");
+    if (usesBgp) {
+      _bgp.asPathLength = projectMetric(Protocol.BGP);
+      // Only decision points and external inputs need independent AS path variables.
+      // TransferSSA supplies the derived expressions on import and export records.
+      if (_isBest || _isEnv) {
+        AsPathLayout layout = slice.getEncoder().getAsPathLayout();
+        _bgp.asPathMembers = ctx.mkBVConst(name + "_asPathMembers", layout.width());
+        if (layout.trackFirst()) {
+          _bgp.firstAs = ctx.mkBVConst(name + "_firstAs", 32);
         }
       }
-
-    } else if (proto.isConnected()) {
-      _metric = null;
-      _localPref = null;
-      _adminDist = null;
-      _med = null;
-      _bgpInternal = null;
-      _ospfArea = null;
-      _ospfType = null;
-
-    } else if (proto.isStatic()) {
-      // Static preference and metric are configured per route, not protocol constants.
-      _metric = ctx.mkIntConst(_name + "_metric");
-      _localPref = null;
-      _adminDist = ctx.mkIntConst(_name + "_adminDist");
-      _med = null;
-      _bgpInternal = null;
-      _ospfArea = null;
-      _ospfType = null;
-
-    } else if (proto.isBgp()) {
-      _metric = ctx.mkIntConst(_name + "_metric");
-      _localPref = (modelLp ? ctx.mkIntConst(_name + "_localPref") : null);
-      _adminDist = (modelAd ? ctx.mkIntConst(_name + "_adminDist") : null);
-      _med = (opts.getKeepMed() ? ctx.mkIntConst(_name + "_med") : null);
-      _bgpInternal = (modelIbgp ? ctx.mkBoolConst(_name + "_bgpInternal") : null);
-      _igpMetric =
-          ((_isBest && modelIbgp) || (isAbstract && !_isExport)
-              ? ctx.mkIntConst(_name + "_igpMetric")
-              : null);
-      _ospfArea = null;
-      _ospfType = null;
-
-    } else if (proto.isOspf()) {
-      _metric = ctx.mkIntConst(_name + "_metric");
-      _localPref = (modelLp ? ctx.mkIntConst(_name + "_localPref") : null);
-      _adminDist = (modelAd ? ctx.mkIntConst(_name + "_adminDist") : null);
-      _med = null;
-      _bgpInternal = null;
-
-      if (opts.getKeepOspfType()) {
-        _ospfType = new SymbolicOspfType(slice, _name + "_ospfType");
+      if (opts.getKeepMed()) {
+        _bgp.med = ctx.mkIntConst(name + "_med");
+      }
+      if (slice.isMainSlice() && !_isEnv && opts.getKeepLocalPref()) {
+        _bgp.localPref = ctx.mkIntConst(name + "_localPref");
+      }
+      boolean modelInternal = slice.isMainSlice() && opts.getNeedBgpInternal().contains(router);
+      if (modelInternal) {
+        _bgp.internal = ctx.mkBoolConst(name + "_bgpInternal");
+      }
+      if ((_isBest && modelInternal) || (isAbstract && !_isExport)) {
+        _bgp.nextHopIgpCost = ctx.mkIntConst(name + "_igpMetric");
+      }
+      if (_isBest && slice.isMainSlice() && opts.getNeedRouterId().contains(router)) {
+        _bgp.routerId = ctx.mkIntConst(name + "_routerID");
+      }
+      if (slice.isMainSlice() && slice.getEncoder().modelsIbgp()) {
+        _bgp.state =
+            new SymbolicBgpState(
+                ctx, name, slice.getEncoder().getClusterWidth(), slice.getAllVariables());
+      }
+      if (opts.getNeedOriginatorIds()) {
+        _bgp.clientId = new SymbolicOriginatorId(slice, name + "_clientId");
       }
     }
-
-    if (proto.isIsis()) {
-      _metric = ctx.mkIntConst(_name + "_metric");
-      _adminDist = modelAd ? ctx.mkIntConst(_name + "_adminDist") : null;
+    if (usesOspf) {
+      _ospf.cost = projectMetric(Protocol.OSPF);
+      if (opts.getKeepOspfType()) {
+        _ospf.type = new SymbolicOspfType(slice, name + "_ospfType");
+      }
+      if (_isBest) {
+        List<Long> areaIds = new ArrayList<>(slice.getGraph().getAreaIds().get(router));
+        if (areaIds.size() > 1) {
+          _ospf.area = new SymbolicEnum<>(slice, areaIds, name + "_ospfArea");
+        }
+      }
     }
-
-    boolean bestAndNeedId =
-        (_isBestOverall || _isBest && proto.isBgp()) && opts.getNeedRouterId().contains(router);
-    if (bestAndNeedId && _enc.isMainSlice()) {
-      _routerId = ctx.mkIntConst(_name + "_routerID");
-    } else {
-      _routerId = null;
-    }
-
-    _prefixLength = ctx.mkIntConst(_name + "_prefixLength");
-    _permitted = ctx.mkBoolConst(_name + "_permitted");
-
-    boolean usesBgp = (proto.isBgp() || (hasBgp && proto.isBest()));
-    initCommunities(slice, name, router, proto, opts, ctx, usesBgp);
-    if (usesBgp && slice.isMainSlice() && slice.getEncoder().modelsIbgp()) {
-      _bgpState =
-          new SymbolicBgpState(
-              ctx, name, slice.getEncoder().getClusterWidth(), slice.getAllVariables());
-    }
-
-    // client id
-    if (usesBgp && opts.getNeedOriginatorIds()) {
-      _clientId = new SymbolicOriginatorId(slice, _name + "_clientId");
-    }
-
     addExprs(slice);
   }
 
@@ -274,35 +240,41 @@ public abstract class SymbolicRouteBase {
     if (_adminDist != null) {
       all.put(_adminDist.toString(), _adminDist);
     }
-    if (_med != null) {
-      all.put(_med.toString(), _med);
+    if (_bgp.med != null) {
+      all.put(_bgp.med.toString(), _bgp.med);
     }
-    if (_localPref != null) {
-      all.put(_localPref.toString(), _localPref);
+    if (_bgp.localPref != null) {
+      all.put(_bgp.localPref.toString(), _bgp.localPref);
     }
-    if (_metric != null) {
-      all.put(_metric.toString(), _metric);
+    if (_metricSlot != null) {
+      all.put(_metricSlot.toString(), _metricSlot);
     }
     if (_prefixLength != null) {
       all.put(_prefixLength.toString(), _prefixLength);
     }
-    if (_routerId != null) {
-      all.put(_routerId.toString(), _routerId);
+    if (_bgp.routerId != null) {
+      all.put(_bgp.routerId.toString(), _bgp.routerId);
     }
-    if (_bgpInternal != null) {
-      all.put(_bgpInternal.toString(), _bgpInternal);
+    if (_bgp.internal != null) {
+      all.put(_bgp.internal.toString(), _bgp.internal);
     }
-    if (_ospfArea != null) {
-      all.put(_ospfArea.getBitVec().toString(), _ospfArea.getBitVec());
+    if (_ospf.area != null) {
+      all.put(_ospf.area.getBitVec().toString(), _ospf.area.getBitVec());
     }
-    if (_ospfType != null) {
-      all.put(_ospfType.getBitVec().toString(), _ospfType.getBitVec());
+    if (_ospf.type != null) {
+      all.put(_ospf.type.getBitVec().toString(), _ospf.type.getBitVec());
     }
-    if (_clientId != null) {
-      all.put(_clientId.getBitVec().toString(), _clientId.getBitVec());
+    if (_bgp.clientId != null) {
+      all.put(_bgp.clientId.getBitVec().toString(), _bgp.clientId.getBitVec());
     }
-    if (_igpMetric != null) {
-      all.put(_igpMetric.toString(), _igpMetric);
+    if (_bgp.nextHopIgpCost != null) {
+      all.put(_bgp.nextHopIgpCost.toString(), _bgp.nextHopIgpCost);
+    }
+    if (_bgp.asPathMembers != null) {
+      all.put(_bgp.asPathMembers.toString(), _bgp.asPathMembers);
+    }
+    if (_bgp.firstAs != null) {
+      all.put(_bgp.firstAs.toString(), _bgp.firstAs);
     }
     addCommunityExprs(all);
   }
@@ -310,7 +282,7 @@ public abstract class SymbolicRouteBase {
   protected abstract void addCommunityExprs(Map<String, Expr> all);
 
   SymbolicBgpState getBgpState() {
-    return _bgpState;
+    return _bgp.state;
   }
 
   boolean getIsUsed() {
@@ -337,20 +309,101 @@ public abstract class SymbolicRouteBase {
     _permitted = permitted;
   }
 
-  ArithExpr getMetric() {
-    return _metric;
+  BoolExpr isProtocol(Protocol protocol) {
+    return _protocolHistory == null
+        ? _enc.mkBool(protocol.equals(_proto))
+        : _protocolHistory.checkIfValue(protocol);
   }
 
-  public void setMetric(ArithExpr metric) {
-    _metric = metric;
+  // Do not let a source protocol's cost become an AS hop count (or vice versa) on redistribution.
+  private ArithExpr projectMetric(Protocol protocol) {
+    BoolExpr active = isProtocol(protocol);
+    if (active.isTrue()) {
+      return _metricSlot;
+    }
+    return active.isFalse() ? _enc.mkInt(0) : _enc.mkIf(active, _metricSlot, _enc.mkInt(0));
+  }
+
+  /** Raw record storage for binding, bounds and serialization only. */
+  ArithExpr getMetricSlot() {
+    return _metricSlot;
+  }
+
+  /** Batfish Main RIB compares MED for BGP and the native route cost otherwise. */
+  ArithExpr getRibMetric() {
+    return metricWithBgpValue(_bgp.med);
+  }
+
+  /** Redistribution copies the native metric. Existing BGP routes reset MED only on eBGP. */
+  ArithExpr getExportMed(boolean external) {
+    return metricWithBgpValue(external ? _enc.mkInt(0) : _bgp.med);
+  }
+
+  private ArithExpr metricWithBgpValue(ArithExpr bgpValue) {
+    if (_bgp.med == null) {
+      return _metricSlot == null ? _enc.mkInt(0) : _metricSlot;
+    }
+    if (_protocolHistory == null || _protocolHistory.getBitVec() == null) {
+      return bgpValue;
+    }
+    return _enc.mkIf(isProtocol(Protocol.BGP), bgpValue, _metricSlot);
+  }
+
+  BitVecExpr getAsPathMembers() {
+    return _bgp.asPathMembers;
+  }
+
+  void setAsPathMembers(BitVecExpr members) {
+    _bgp.asPathMembers = members;
+  }
+
+  BitVecExpr getFirstAs() {
+    return _bgp.firstAs;
+  }
+
+  void setFirstAs(BitVecExpr firstAs) {
+    _bgp.firstAs = firstAs;
+  }
+
+  ArithExpr getAsPathLength() {
+    return _bgp.asPathLength;
+  }
+
+  void setAsPathLength(ArithExpr length) {
+    _bgp.asPathLength = length;
+  }
+
+  ArithExpr getOspfCost() {
+    return _ospf.cost;
+  }
+
+  void setOspfCost(ArithExpr cost) {
+    _ospf.cost = cost;
+  }
+
+  ArithExpr getStaticMetric() {
+    return projectMetric(Protocol.STATIC);
+  }
+
+  ArithExpr getIsisMetric() {
+    if (_protocolHistory == null) {
+      return _proto.isIsis() ? _metricSlot : _enc.mkInt(0);
+    }
+    BoolExpr isis =
+        _enc.mkOr(
+            _protocolHistory.checkIfValue(Protocol.ISIS_L1),
+            _protocolHistory.checkIfValue(Protocol.ISIS_EL1),
+            _protocolHistory.checkIfValue(Protocol.ISIS_L2),
+            _protocolHistory.checkIfValue(Protocol.ISIS_EL2));
+    return _enc.mkIf(isis, _metricSlot, _enc.mkInt(0));
   }
 
   ArithExpr getLocalPref() {
-    return _localPref;
+    return _bgp.localPref;
   }
 
   public void setLocalPref(ArithExpr localPref) {
-    _localPref = localPref;
+    _bgp.localPref = localPref;
   }
 
   ArithExpr getAdminDist() {
@@ -362,15 +415,15 @@ public abstract class SymbolicRouteBase {
   }
 
   ArithExpr getMed() {
-    return _med;
+    return _bgp.med;
   }
 
   public void setMed(ArithExpr med) {
-    _med = med;
+    _bgp.med = med;
   }
 
   ArithExpr getRouterId() {
-    return _routerId;
+    return _bgp.routerId;
   }
 
   ArithExpr getPrefixLength() {
@@ -382,19 +435,19 @@ public abstract class SymbolicRouteBase {
   }
 
   SymbolicEnum<Long> getOspfArea() {
-    return _ospfArea;
+    return _ospf.area;
   }
 
   public void setOspfArea(SymbolicEnum<Long> ospfArea) {
-    _ospfArea = ospfArea;
+    _ospf.area = ospfArea;
   }
 
   SymbolicOspfType getOspfType() {
-    return _ospfType;
+    return _ospf.type;
   }
 
   public void setOspfType(SymbolicOspfType ospfType) {
-    _ospfType = ospfType;
+    _ospf.type = ospfType;
   }
 
   /** Bool-encoded routes only; see {@link SymbolicRoute} or use {@link SymbolicRoute#cast}. */
@@ -407,27 +460,27 @@ public abstract class SymbolicRouteBase {
   }
 
   public SymbolicOriginatorId getClientId() {
-    return _clientId;
+    return _bgp.clientId;
   }
 
   public void setClientId(SymbolicOriginatorId clientId) {
-    _clientId = clientId;
+    _bgp.clientId = clientId;
   }
 
   BoolExpr getBgpInternal() {
-    return _bgpInternal;
+    return _bgp.internal;
   }
 
   public void setBgpInternal(BoolExpr bgpInternal) {
-    _bgpInternal = bgpInternal;
+    _bgp.internal = bgpInternal;
   }
 
-  public ArithExpr getIgpMetric() {
-    return _igpMetric;
+  public ArithExpr getNextHopIgpCost() {
+    return _bgp.nextHopIgpCost;
   }
 
-  public void setIgpMetric(ArithExpr igpMetric) {
-    _igpMetric = igpMetric;
+  public void setNextHopIgpCost(ArithExpr igpMetric) {
+    _bgp.nextHopIgpCost = igpMetric;
   }
 
   Protocol getProto() {

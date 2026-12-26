@@ -11,7 +11,6 @@ import com.microsoft.z3.Solver;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -427,16 +426,6 @@ class EncoderSlice {
       acc = mkOr(acc, isRelevantFor(p, _symbolicPacket.getDstIp()));
     }
     return acc;
-  }
-
-  /*
-   * Get the added cost out an interface for a given routing protocol.
-   */
-  private Integer addedCost(Protocol proto, GraphEdge ge) {
-    if (proto.isOspf()) {
-      return ge.getStart().getOspfCost();
-    }
-    return 1;
   }
 
   /*
@@ -1035,11 +1024,11 @@ class EncoderSlice {
    * icmpType, protocol:  [0,2^8)
    * icmpCode:            [0,2^4)
    *
-   * prefix length:       [0,2^32)
+   * prefix length:       [0,32]
    * admin distance:      [0,2^8)
    * BGP med, local-pref: [0,2^32)
    * metric cost:         [0,2^8) if environment
-   * metric cost:         [0,2^32) for IS-IS/overall, [0,2^16) for legacy protocols
+   * metric storage:     [0,2^32) for static/IS-IS, [0,2^16) for path length/OSPF
    */
   private void addBoundConstraints() {
     ArithExpr upperBound4 = mkInt(1L << 4);
@@ -1064,8 +1053,6 @@ class EncoderSlice {
     add(mkGe(_symbolicPacket.getIcmpCode(), zero));
     add(mkLt(_symbolicPacket.getIcmpCode(), upperBound4));
 
-    boolean hasIsis =
-        getProtocols().values().stream().anyMatch(ps -> ps.stream().anyMatch(Protocol::isIsis));
     for (SymbolicRouteBV e : getAllSymbolicRecords()) {
       if (e.getRouterId() != null) {
         add(mkGe(e.getRouterId(), zero));
@@ -1083,17 +1070,16 @@ class EncoderSlice {
         add(mkGe(e.getLocalPref(), zero));
         add(mkLt(e.getLocalPref(), upperBound32));
       }
-      if (e.getMetric() != null) {
-        add(mkGe(e.getMetric(), zero));
-        if (e.isEnv()) {
-          add(mkLt(e.getMetric(), upperBound8));
-        }
-        // IS-IS wide path metrics exceed 16 bits. Overall records must hold them too.
-        boolean wideMetric = e.getProto().isIsis() || (e.getProto().isBest() && hasIsis);
-        add(mkLt(e.getMetric(), wideMetric ? upperBound32 : upperBound16));
+      if (e.getMetricSlot() != null) {
+        add(mkGe(e.getMetricSlot(), zero));
+        // OVERALL is constrained by its selected candidate, including wide IS-IS costs.
+        boolean narrow = e.getProto().isBgp() || e.getProto().isOspf();
+        add(
+            mkLt(
+                e.getMetricSlot(), e.isEnv() ? upperBound8 : narrow ? upperBound16 : upperBound32));
       }
-      if (e.getIgpMetric() != null) {
-        add(mkGe(e.getIgpMetric(), zero));
+      if (e.getNextHopIgpCost() != null) {
+        add(mkGe(e.getNextHopIgpCost(), zero));
       }
       if (e.getPrefixLength() != null) {
         add(mkGe(e.getPrefixLength(), zero));
@@ -1143,10 +1129,14 @@ class EncoderSlice {
 
   ArithExpr defaultAdminDistance(Configuration conf, Protocol proto, SymbolicRouteBV r) {
     ArithExpr def = mkInt(defaultAdminDistance(conf, proto));
-    if (r.getBgpInternal() == null) {
+    if (!proto.isBgp() || conf.getDefaultVrf().getBgpProcess() == null) {
       return def;
     }
-    return mkIf(r.getBgpInternal(), mkInt(200), def);
+    BgpProcess process = conf.getDefaultVrf().getBgpProcess();
+    ArithExpr external = mkInt(process.getAdminCost(RoutingProtocol.BGP));
+    return r.getBgpInternal() == null
+        ? external
+        : mkIf(r.getBgpInternal(), mkInt(process.getAdminCost(RoutingProtocol.IBGP)), external);
   }
 
   private int defaultAdminDistance(Configuration conf, Protocol proto) {
@@ -1163,13 +1153,6 @@ class EncoderSlice {
   }
 
   int defaultMed() {
-    return 0;
-  }
-
-  int defaultMed(Protocol proto) {
-    if (proto.isBgp()) {
-      return 100;
-    }
     return 0;
   }
 
@@ -1197,7 +1180,14 @@ class EncoderSlice {
   private SymbolicRouteBV correctVars(LogicalEdge e) {
     SymbolicRouteBV vars = e.getSymbolicRecord();
     if (!vars.getIsUsed()) {
-      return _logicalGraph.getOtherEnd().get(e).getSymbolicRecord();
+      SymbolicRouteBV export = _logicalGraph.getOtherEnd().get(e).getSymbolicRecord();
+      if (!export.getProto().isBgp()) {
+        return export;
+      }
+      // A policy-free import shares the advertisement, but acceptance is receiver-specific.
+      SymbolicRouteBV view = new SymbolicRouteBV(export);
+      view.setPermitted(mkAnd(export.getPermitted(), bgpImportAllowed(e.getEdge(), export)));
+      return view;
     }
     return vars;
   }
@@ -1210,16 +1200,7 @@ class EncoderSlice {
    * An assumption is that if best != null, then vars != null
    */
   private BoolExpr equalHelper(Expr best, Expr vars, Expr defaultVal) {
-    BoolExpr tru = mkTrue();
-    if (vars == null) {
-      if (best != null) {
-        return mkEq(best, defaultVal);
-      } else {
-        return tru;
-      }
-    } else {
-      return mkEq(best, vars);
-    }
+    return best == null ? mkTrue() : mkEq(best, vars == null ? defaultVal : vars);
   }
 
   /*
@@ -1250,11 +1231,7 @@ class EncoderSlice {
    * tags after accounting for null values introduced by optimizations
    */
   private BoolExpr equalBgpInternal(SymbolicRouteBV best, SymbolicRouteBV vars) {
-    if (best.getBgpInternal() == null || vars.getBgpInternal() == null) {
-      return mkTrue();
-    } else {
-      return mkEq(best.getBgpInternal(), vars.getBgpInternal());
-    }
+    return equalHelper(best.getBgpInternal(), vars.getBgpInternal(), mkFalse());
   }
 
   /*
@@ -1284,26 +1261,16 @@ class EncoderSlice {
    * tags after accounting for null values introduced by optimizations
    */
   private BoolExpr equalAreas(SymbolicRouteBV best, SymbolicRouteBV vars, @Nullable LogicalEdge e) {
-    BoolExpr equalOspfArea;
-    boolean hasBestArea = (best.getOspfArea() != null && best.getOspfArea().getBitVec() != null);
-    boolean hasVarsArea = (vars.getOspfArea() != null && vars.getOspfArea().getBitVec() != null);
-    if (e != null) {
-      if (hasBestArea) {
-        Interface iface = e.getEdge().getStart();
-        if (hasVarsArea) {
-          equalOspfArea = best.getOspfArea().mkEq(vars.getOspfArea());
-        } else if (iface.getOspfAreaName() != null) {
-          equalOspfArea = best.getOspfArea().checkIfValue(iface.getOspfAreaName());
-        } else {
-          equalOspfArea = best.getOspfArea().isDefaultValue();
-        }
-      } else {
-        equalOspfArea = mkTrue();
-      }
-    } else {
-      equalOspfArea = mkTrue();
+    if (best.getOspfArea() == null) {
+      return mkTrue();
     }
-    return equalOspfArea;
+    if (vars.getOspfArea() != null) {
+      return best.getOspfArea().mkEq(vars.getOspfArea());
+    }
+    if (vars.getProto().isOspf() && e != null && e.getEdge().getStart().getOspfAreaName() != null) {
+      return best.getOspfArea().checkIfValue(e.getEdge().getStart().getOspfAreaName());
+    }
+    return best.getOspfArea().isDefaultValue();
   }
 
   /*
@@ -1314,7 +1281,7 @@ class EncoderSlice {
     BoolExpr equalOspfType;
     boolean hasBestType = (best.getOspfType() != null && best.getOspfType().getBitVec() != null);
     boolean hasVarsType = (vars.getOspfType() != null && vars.getOspfType().getBitVec() != null);
-    if (hasVarsType) {
+    if (hasBestType && hasVarsType) {
       equalOspfType = best.getOspfType().mkEq(vars.getOspfType());
     } else if (hasBestType) {
       equalOspfType = best.getOspfType().isDefaultValue();
@@ -1332,8 +1299,10 @@ class EncoderSlice {
       SymbolicRouteBV best, SymbolicRouteBV vars, Protocol proto, @Nullable LogicalEdge e) {
     BoolExpr equalId;
     if (vars.getRouterId() == null) {
-      if (best.getRouterId() == null || e == null) {
+      if (best.getRouterId() == null) {
         equalId = mkTrue();
+      } else if (e == null || !proto.isBgp()) {
+        equalId = mkEq(best.getRouterId(), mkInt(defaultId()));
       } else {
         long peerId = getGraph().findRouterId(e.getEdge(), proto);
         equalId = mkEq(best.getRouterId(), mkInt(peerId));
@@ -1345,18 +1314,38 @@ class EncoderSlice {
   }
 
   private BoolExpr equalBgpState(SymbolicRouteBV best, SymbolicRouteBV candidate) {
-    SymbolicBgpState state = best.getBgpState();
-    if (state == null) {
+    if (best.getAsPathMembers() == null) {
       return mkTrue();
     }
-    return candidate.getBgpState() == null
-        ? state.isDefault(getCtx())
-        : state.equalTo(getCtx(), candidate.getBgpState());
+    SymbolicBgpState state = best.getBgpState();
+    BoolExpr reflection = mkTrue();
+    if (state != null) {
+      reflection =
+          candidate.getBgpState() == null
+              ? state.isDefault(getCtx())
+              : state.equalTo(getCtx(), candidate.getBgpState());
+    }
+    return mkAnd(
+        reflection,
+        equalHelper(
+            best.getAsPathMembers(),
+            candidate.getAsPathMembers(),
+            getCtx().mkBV(0, _encoder.getAsPathLayout().width())),
+        equalHelper(best.getFirstAs(), candidate.getFirstAs(), getCtx().mkBV(0, 32)));
+  }
+
+  private BoolExpr bgpImportAllowed(GraphEdge edge, SymbolicRouteBV advertisement) {
+    return _encoder
+        .getAsPathLayout()
+        .importAllowed(getCtx(), getGraph().findBgpNeighbor(edge), advertisement);
   }
 
   private BoolExpr bgpExportAllowed(SymbolicRouteBV route, GraphEdge edge) {
+    if (!edge.isAbstract()) {
+      return _encoder.getAsPathLayout().exportAllowed(getCtx(), getGraph(), edge, route);
+    }
     SymbolicBgpState state = route.getBgpState();
-    if (!edge.isAbstract() || state == null) {
+    if (state == null) {
       return mkTrue();
     }
     BgpActivePeerConfig peer = getGraph().getIbgpNeighbors().get(edge);
@@ -1403,27 +1392,13 @@ class EncoderSlice {
       result =
           mkIf(
               mkEq(nextHop, getCtx().mkBV(entry.getKey().asLong(), 32)),
-              route.getMetric() == null ? mkInt(0) : route.getMetric(),
+              route.getRibMetric(),
               result);
     }
     return result;
   }
 
   private BoolExpr equalCommunities(SymbolicRouteBV best, SymbolicRouteBV vars) {
-    // BoolExpr acc = null;
-    // for (Map.Entry<CommunityVar, BoolExpr> entry : best.getCommunities().entrySet()) {
-    //   CommunityVar cvar = entry.getKey();
-    //   BoolExpr var = entry.getValue();
-    //   BoolExpr other = vars.getCommunities().get(cvar);
-    //   if (other == null) {
-    //     acc = mkAnd(acc, mkNot(var));
-    //   } else {
-    //     acc = mkAnd(acc, mkEq(var, other));
-    //   }
-    // }
-    // return acc;
-
-    // NOTE: modified the community equality check (BoolExpr -> BitVecExpr communities)
     BitVecExpr bestComms = best.getCommunitiesBitVec();
     BitVecExpr varsComms = vars.getCommunitiesBitVec();
     int width = getGraph().getAllCommunitiesIndex().size();
@@ -1438,12 +1413,10 @@ class EncoderSlice {
     }
   }
 
-  /*
-   * Check for equality of a (best) symbolic record and another
-   * symbolic record (vars). It checks pairwise that all fields
-   * are equal, while filling in values missing due to optimizations
-   * with default values based on the protocol.
-   * If there is no corresponding edge e, then the value null can be used
+  /**
+   * Bind a candidate to a best route using protocol defaults for omitted fields. Selecting the
+   * advertised route also binds communities, AS path and reflection state. Equal-cost forwarding
+   * alternatives may differ in those attributes.
    */
   public BoolExpr equal(
       Configuration conf,
@@ -1451,46 +1424,39 @@ class EncoderSlice {
       SymbolicRouteBV best,
       SymbolicRouteBV vars,
       @Nullable LogicalEdge e,
-      boolean compareCommunities) {
+      boolean comparePathAttributes) {
 
     ArithExpr defaultLocal = mkInt(defaultLocalPref());
     ArithExpr defaultAdmin = defaultAdminDistance(conf, proto, vars);
     ArithExpr defaultMet = mkInt(defaultMetric());
-    ArithExpr defaultMed = mkInt(defaultMed(proto));
+    ArithExpr defaultMed = mkInt(defaultMed());
     ArithExpr defaultLen = mkInt(defaultLength());
     ArithExpr defaultIgp = mkInt(defaultIgpMetric());
 
-    BoolExpr equalLen;
-    BoolExpr equalAd;
-    BoolExpr equalLp;
-    BoolExpr equalMet;
-    BoolExpr equalMed;
-    BoolExpr equalOspfArea;
-    BoolExpr equalOspfType;
-    BoolExpr equalId;
-    BoolExpr equalHistory;
-    BoolExpr equalBgpInternal;
-    BoolExpr equalClientIds;
-    BoolExpr equalIgpMet;
-    BoolExpr equalCommunities;
+    BoolExpr equalLen = equalHelper(best.getPrefixLength(), vars.getPrefixLength(), defaultLen);
+    BoolExpr equalAd = equalHelper(best.getAdminDist(), vars.getAdminDist(), defaultAdmin);
+    BoolExpr equalLp = equalHelper(best.getLocalPref(), vars.getLocalPref(), defaultLocal);
+    BoolExpr equalMet = equalHelper(best.getMetricSlot(), vars.getMetricSlot(), defaultMet);
+    BoolExpr equalMed = equalHelper(best.getMed(), vars.getMed(), defaultMed);
+    BoolExpr equalIgpMet =
+        equalHelper(best.getNextHopIgpCost(), vars.getNextHopIgpCost(), defaultIgp);
 
-    equalLen = equalHelper(best.getPrefixLength(), vars.getPrefixLength(), defaultLen);
-    equalAd = equalHelper(best.getAdminDist(), vars.getAdminDist(), defaultAdmin);
-    equalLp = equalHelper(best.getLocalPref(), vars.getLocalPref(), defaultLocal);
-    equalMet = equalHelper(best.getMetric(), vars.getMetric(), defaultMet);
-    equalMed = equalHelper(best.getMed(), vars.getMed(), defaultMed);
-    equalIgpMet = equalHelper(best.getIgpMetric(), vars.getIgpMetric(), defaultIgp);
+    BoolExpr equalOspfType = equalTypes(best, vars);
+    BoolExpr equalOspfArea = equalAreas(best, vars, e);
 
-    equalOspfType = equalTypes(best, vars);
-    equalOspfArea = equalAreas(best, vars, e);
-
-    equalId = equalIds(best, vars, proto, e);
-    equalHistory = equalHistories(best, vars);
-    equalBgpInternal = equalBgpInternal(best, vars);
-    equalClientIds = equalClientIds(conf.getHostname(), best, vars);
-    equalCommunities = (compareCommunities ? equalCommunities(best, vars) : mkTrue());
+    BoolExpr equalId = equalIds(best, vars, proto, e);
+    BoolExpr equalHistory = equalHistories(best, vars);
+    BoolExpr equalBgpInternal = equalBgpInternal(best, vars);
+    BoolExpr equalClientIds = equalClientIds(conf.getHostname(), best, vars);
+    BoolExpr equalCommunities = comparePathAttributes ? equalCommunities(best, vars) : mkTrue();
 
     if (best.getName().contains("OVERALL_BEST")) {
+      if (best.getAsPathMembers() != null) {
+        _overallBestAttrs.add(best.getAsPathMembers().toString());
+      }
+      if (best.getFirstAs() != null) {
+        _overallBestAttrs.add(best.getFirstAs().toString());
+      }
       if (best.getBgpState() != null) {
         SymbolicBgpState state = best.getBgpState();
         _overallBestAttrs.add(state.getNextHop().toString());
@@ -1508,13 +1474,13 @@ class EncoderSlice {
         _overallBestAttrs.add(best.getLocalPref().toString());
       }
       if (!equalMet.isTrue()) {
-        _overallBestAttrs.add(best.getMetric().toString());
+        _overallBestAttrs.add(best.getMetricSlot().toString());
       }
       if (!equalMed.isTrue()) {
         _overallBestAttrs.add(best.getMed().toString());
       }
       if (!equalOspfArea.isTrue()) {
-        _overallBestAttrs.add(best.getOspfArea().toString());
+        _overallBestAttrs.add(best.getOspfArea().getBitVec().toString());
       }
       if (!equalOspfType.isTrue()) {
         _overallBestAttrs.add(best.getOspfType().getBitVec().toString());
@@ -1532,7 +1498,7 @@ class EncoderSlice {
         _overallBestAttrs.add(best.getClientId().toString());
       }
       if (!equalIgpMet.isTrue()) {
-        _overallBestAttrs.add(best.getIgpMetric().toString());
+        _overallBestAttrs.add(best.getNextHopIgpCost().toString());
       }
       if (!equalCommunities.isTrue()) {
         _overallBestAttrs.add(best.getCommunitiesBitVec().toString());
@@ -1540,7 +1506,7 @@ class EncoderSlice {
     }
 
     return mkAnd(
-        compareCommunities ? equalBgpState(best, vars) : mkTrue(),
+        comparePathAttributes ? equalBgpState(best, vars) : mkTrue(),
         equalLen,
         equalAd,
         equalLp,
@@ -1556,249 +1522,146 @@ class EncoderSlice {
         equalCommunities);
   }
 
-  /*
-   * Helper function to check if one expression is greater than
-   * another accounting for null values introduced by optimizations.
-   */
-  private BoolExpr geBetterHelper(
-      @Nullable Expr best, @Nullable Expr vars, Expr defaultVal, boolean less) {
-    BoolExpr fal = mkFalse();
-    if (vars == null) {
-      if (best != null) {
-        if (less) {
-          return mkLt(best, defaultVal);
-        } else {
-          return mkGt(best, defaultVal);
-        }
-      } else {
-        return fal;
-      }
-    } else {
-      assert (best != null);
-      if (less) {
-        return mkLt(best, vars);
-      } else {
-        return mkGt(best, vars);
-      }
+  /** Lexicographic step. Optimized-out fields have no effect on ranking. */
+  private BoolExpr prefer(
+      @Nullable Expr best, @Nullable Expr candidate, Expr fallback, boolean lower, BoolExpr tie) {
+    if (best == null) {
+      return tie;
     }
+    Expr other = candidate == null ? fallback : candidate;
+    return mkOr(lower ? mkLt(best, other) : mkGt(best, other), mkAnd(mkEq(best, other), tie));
   }
 
-  /*
-   * Helper function to check if one expression is equal to
-   * another accounting for null values introduced by optimizations.
-   */
-  private BoolExpr geEqualHelper(@Nullable Expr best, @Nullable Expr vars, Expr defaultVal) {
-    if (vars == null) {
-      if (best != null) {
-        return mkEq(best, defaultVal);
-      } else {
-        return mkTrue();
-      }
-    } else {
-      assert (best != null);
-      return mkEq(best, vars);
+  private BoolExpr rankBgp(SymbolicRouteBV best, SymbolicRouteBV route, LogicalEdge edge) {
+    BoolExpr rank = mkTrue();
+    if (best.getRouterId() != null) {
+      ArithExpr peerId =
+          route.getRouterId() != null
+              ? route.getRouterId()
+              : mkInt(getGraph().findRouterId(edge.getEdge(), Protocol.BGP));
+      rank = mkLe(best.getRouterId(), peerId);
     }
+    List<BgpDecisionVariable> order = _encoder.getQuestion().getBgpRanking();
+    for (int i = order.size() - 1; i >= 0; i--) {
+      switch (order.get(i)) {
+        case LOCALPREF:
+          rank =
+              prefer(
+                  best.getLocalPref(),
+                  route.getLocalPref(),
+                  mkInt(defaultLocalPref()),
+                  false,
+                  rank);
+          break;
+        case PATHLEN:
+          rank = prefer(best.getAsPathLength(), route.getAsPathLength(), mkInt(0), true, rank);
+          break;
+        case MED:
+          rank = prefer(best.getMed(), route.getMed(), mkInt(defaultMed()), true, rank);
+          break;
+        case EBGP_PREF_IBGP:
+          rank = prefer(best.getBgpInternal(), route.getBgpInternal(), mkFalse(), true, rank);
+          break;
+        case IGPCOST:
+          rank =
+              prefer(
+                  best.getNextHopIgpCost(),
+                  route.getNextHopIgpCost(),
+                  mkInt(defaultIgpMetric()),
+                  true,
+                  rank);
+          break;
+        default:
+          throw new IllegalArgumentException("Unknown BGP ranking criterion " + order.get(i));
+      }
+    }
+    return rank;
   }
 
-  /*
-   * Check if a (best) symbolic record is better than another
-   * symbolic record (vars). This is done using a recursive lexicographic
-   * encoding. The encoding is as follows:
-   *
-   * (best.length > vars.length) or
-   * (best.length = vars.length) and (
-   *    (best.adminDist < vars.adminDist) or
-   *    (best.adminDist = vars.adminDist) and (
-   *     ...
-   *    )
-   * )
-   *
-   * vector = [ e1 e2 e3 ... ]
-   * Maximum element
-   * max_element = MIN_INT;
-   * for (int i = 0; i < len(vector); ++i) {
-   *     if (max_element < vector[i]) {
-   *         max_element = vector[i]
-   *     }
-   * }
-   *
-   * This recursive encoding introduces a new variable for each subexpressions,
-   * which ends up being much more efficient than expanding out options.
-   */
-  private BoolExpr greaterOrEqual(
-      Configuration conf,
-      Protocol proto,
-      SymbolicRouteBV best,
-      SymbolicRouteBV vars,
-      @Nullable LogicalEdge e) {
-
-    ArithExpr defaultLocal = mkInt(defaultLocalPref());
-    ArithExpr defaultAdmin = defaultAdminDistance(conf, proto, vars);
-    ArithExpr defaultMet = mkInt(defaultMetric());
-    ArithExpr defaultMed = mkInt(defaultMed(proto));
-    ArithExpr defaultLen = mkInt(defaultLength());
-    ArithExpr defaultIgp = mkInt(defaultIgpMetric());
-    ArithExpr defaultId = mkInt(0);
-    BitVecExpr defaultOspfType = defaultOspfType();
-
-    BoolExpr betterLen =
-        geBetterHelper(best.getPrefixLength(), vars.getPrefixLength(), defaultLen, false);
-    BoolExpr equalLen = geEqualHelper(best.getPrefixLength(), vars.getPrefixLength(), defaultLen);
-
-    BoolExpr betterAd =
-        geBetterHelper(best.getAdminDist(), vars.getAdminDist(), defaultAdmin, true);
-    BoolExpr equalAd = geEqualHelper(best.getAdminDist(), vars.getAdminDist(), defaultAdmin);
-
-    BoolExpr betterLp =
-        geBetterHelper(best.getLocalPref(), vars.getLocalPref(), defaultLocal, false);
-    BoolExpr equalLp = geEqualHelper(best.getLocalPref(), vars.getLocalPref(), defaultLocal);
-
-    BoolExpr betterMet = geBetterHelper(best.getMetric(), vars.getMetric(), defaultMet, true);
-    BoolExpr equalMet = geEqualHelper(best.getMetric(), vars.getMetric(), defaultMet);
-
-    BoolExpr betterMed = geBetterHelper(best.getMed(), vars.getMed(), defaultMed, true);
-    BoolExpr equalMed = geEqualHelper(best.getMed(), vars.getMed(), defaultMed);
-
-    BitVecExpr bestType = (best.getOspfType() == null ? null : best.getOspfType().getBitVec());
-    BitVecExpr varsType = (vars.getOspfType() == null ? null : vars.getOspfType().getBitVec());
-
-    BoolExpr betterOspfType = geBetterHelper(bestType, varsType, defaultOspfType, true);
-    BoolExpr equalOspfType = geEqualHelper(bestType, varsType, defaultOspfType);
-
-    BoolExpr betterInternal =
-        geBetterHelper(best.getBgpInternal(), vars.getBgpInternal(), mkFalse(), true);
-    BoolExpr equalInternal = geEqualHelper(best.getBgpInternal(), vars.getBgpInternal(), mkFalse());
-
-    BoolExpr betterIgpMet =
-        geBetterHelper(best.getIgpMetric(), vars.getIgpMetric(), defaultIgp, true);
-    BoolExpr equalIgpMet = geEqualHelper(best.getIgpMetric(), vars.getIgpMetric(), defaultIgp);
-
-    BoolExpr tiebreak;
-
-    if (vars.getRouterId() != null) {
-      tiebreak = mkLe(best.getRouterId(), vars.getRouterId());
-    } else if (best.getRouterId() != null) {
-      if (e == null) {
-        tiebreak = mkLe(best.getRouterId(), defaultId);
-      } else {
-        long peerId = getGraph().findRouterId(e.getEdge(), proto);
-        tiebreak = mkLe(best.getRouterId(), mkInt(peerId));
-      }
-    } else {
-      tiebreak = mkTrue();
-    }
-
-    /* This creates two maps bgpRankingBetter and bgpRankingEq that associate each BGP path ranking
-    criterion with an SMT variable that denotes that the best route is better (resp. equal) than
-    another route (vars). To construct the final BoolExpr as described above,
-    we iterate the list (bgpRanks) of BgpDecisionVariable elemnts and only use the SMT variables
-    that are relevant as dictated by the list. */
-    EnumMap<BgpDecisionVariable, BoolExpr> bgpRankingBetter =
-        new EnumMap<>(BgpDecisionVariable.class);
-    EnumMap<BgpDecisionVariable, BoolExpr> bgpRankingEq = new EnumMap<>(BgpDecisionVariable.class);
-    bgpRankingBetter.put(BgpDecisionVariable.LOCALPREF, betterLp);
-    bgpRankingEq.put(BgpDecisionVariable.LOCALPREF, equalLp);
-    bgpRankingBetter.put(BgpDecisionVariable.PATHLEN, betterMet);
-    bgpRankingEq.put(BgpDecisionVariable.PATHLEN, equalMet);
-    bgpRankingBetter.put(BgpDecisionVariable.MED, betterMed);
-    bgpRankingEq.put(BgpDecisionVariable.MED, equalMed);
-    bgpRankingBetter.put(BgpDecisionVariable.EBGP_PREF_IBGP, betterInternal);
-    bgpRankingEq.put(BgpDecisionVariable.EBGP_PREF_IBGP, equalInternal);
-    bgpRankingBetter.put(BgpDecisionVariable.IGPCOST, betterIgpMet);
-    bgpRankingEq.put(BgpDecisionVariable.IGPCOST, equalIgpMet);
-
-    BoolExpr b = mkAnd(equalOspfType, tiebreak);
-    b = mkOr(betterOspfType, b);
-
-    List<BgpDecisionVariable> bgpRanks = new ArrayList<>(_encoder.getQuestion().getBgpRanking());
-    Collections.reverse(bgpRanks);
-    for (BgpDecisionVariable bgpVar : bgpRanks) {
-      b = mkAnd(bgpRankingEq.get(bgpVar), b);
-      b = mkOr(bgpRankingBetter.get(bgpVar), b);
-    }
-
-    if (proto.isIsis() && best.getProtocolHistory() != null) {
-      // At equal prefix/admin, L1 wins over L2 before metric (RFC 1195/5302).
-      if (proto.isIsisL1()) {
-        b =
-            mkAnd(
-                mkNot(
-                    mkOr(
-                        best.getProtocolHistory().checkIfValue(Protocol.ISIS_L2),
-                        best.getProtocolHistory().checkIfValue(Protocol.ISIS_EL2))),
-                b);
-      } else {
-        b =
-            mkOr(
-                best.getProtocolHistory().checkIfValue(Protocol.ISIS_L1),
-                best.getProtocolHistory().checkIfValue(Protocol.ISIS_EL1),
-                b);
-      }
-    }
-    b = mkAnd(equalAd, b);
-    b = mkOr(betterAd, b);
-    b = mkAnd(equalLen, b);
-    return mkOr(betterLen, b);
+  private BoolExpr rankPrefix(SymbolicRouteBV best, SymbolicRouteBV route, BoolExpr tie) {
+    return prefer(best.getPrefixLength(), route.getPrefixLength(), mkInt(0), false, tie);
   }
 
-  /*
-   * Constraints that specify that the best choice is
-   * better than all alternatives, and is at least one of the choices:
-   *
-   * (1) if no options are valid, then best is not valid
-   * (2) if some option is valid, then we have the following:
-   *
-   * (best <= best_prot1) and ... and (best <= best_protn)
-   * (best =  best_prot1) or  ... or  (best =  best_protn)
-   */
+  /** Protocol RIBs compare their own attributes, before administrative distance across RIBs. */
+  private BoolExpr rankWithinProtocol(
+      Protocol proto, SymbolicRouteBV best, SymbolicRouteBV route, LogicalEdge edge) {
+    BoolExpr rank = mkTrue();
+    if (proto.isBgp()) {
+      rank = rankBgp(best, route, edge);
+    } else if (proto.isOspf()) {
+      rank = mkLe(best.getOspfCost(), route.getOspfCost());
+      if (best.getOspfType() != null) {
+        rank =
+            prefer(
+                best.getOspfType().getBitVec(),
+                route.getOspfType() == null ? null : route.getOspfType().getBitVec(),
+                defaultOspfType(),
+                true,
+                rank);
+      }
+    } else if (proto.isStatic()) {
+      rank = mkLe(best.getStaticMetric(), route.getStaticMetric());
+      rank = prefer(best.getAdminDist(), route.getAdminDist(), mkInt(1), true, rank);
+    }
+    return rankPrefix(best, route, rank);
+  }
+
+  /** Longest prefix, then Batfish Rib.comparePreference: AD, then the installed route metric. */
+  private BoolExpr rankOverall(
+      Configuration conf, Protocol proto, SymbolicRouteBV best, SymbolicRouteBV route) {
+    BoolExpr rank = mkLe(best.getRibMetric(), route.getRibMetric());
+    rank = prefer(best.getAdminDist(), adminDistance(conf, proto, route), mkInt(0), true, rank);
+    return rankPrefix(best, route, rank);
+  }
+
+  /** At equal prefix and AD, IS-IS selects L1 before L2, before comparison with other RIBs. */
+  private BoolExpr mainRibCandidate(Configuration conf, Protocol proto, SymbolicRouteBV route) {
+    BoolExpr eligible = route.getPermitted();
+    if (!proto.isIsis() || proto.isIsisL1()) {
+      return eligible;
+    }
+    for (Protocol level : getProtocols().get(conf.getHostname())) {
+      if (!level.isIsisL1()) {
+        continue;
+      }
+      SymbolicRouteBV l1 = getBestNeighborPerProtocol(conf.getHostname(), level);
+      assert l1 != null;
+      BoolExpr shadowed =
+          mkAnd(
+              l1.getPermitted(),
+              mkEq(l1.getPrefixLength(), route.getPrefixLength()),
+              mkEq(adminDistance(conf, level, l1), adminDistance(conf, proto, route)));
+      eligible = mkAnd(eligible, mkNot(shadowed));
+    }
+    return eligible;
+  }
+
+  private ArithExpr adminDistance(Configuration conf, Protocol proto, SymbolicRouteBV route) {
+    return route.getAdminDist() == null
+        ? defaultAdminDistance(conf, proto, route)
+        : route.getAdminDist();
+  }
+
   private void addBestOverallConstraints() {
-    for (Entry<String, Configuration> entry : getGraph().getConfigurations().entrySet()) {
+    for (Entry<String, List<Protocol>> entry : getProtocols().entrySet()) {
       String router = entry.getKey();
-      Configuration conf = entry.getValue();
-      // These constraints will be added at the protocol-level when a single protocol
-      if (!_optimizations.getSliceHasSingleProtocol().contains(router)) {
-
-        boolean someProto = false;
-
-        BoolExpr acc = null;
-        BoolExpr somePermitted = null;
-        SymbolicRouteBV best = _symbolicDecisions.getBestNeighbor().get(router);
-
-        for (Protocol proto : getProtocols().get(router)) {
-          someProto = true;
-
-          SymbolicRouteBV bestVars = _symbolicDecisions.getBestVars(_optimizations, router, proto);
-          assert (bestVars != null);
-
-          if (somePermitted == null) {
-            somePermitted = bestVars.getPermitted();
-          } else {
-            somePermitted = mkOr(somePermitted, bestVars.getPermitted());
-          }
-
-          BoolExpr val =
-              mkAnd(bestVars.getPermitted(), equal(conf, proto, best, bestVars, null, true));
-          if (acc == null) {
-            acc = val;
-          } else {
-            acc = mkOr(acc, val);
-          }
-          add(
-              mkImplies(
-                  bestVars.getPermitted(), greaterOrEqual(conf, proto, best, bestVars, null)));
-        }
-
-        if (someProto) {
-          if (acc != null) {
-            // NOTE: OVERALL_BEST = BGP_BEST \/ OSPF_BEST \/ CONNECTED_BEST \/ STATIC_BEST
-            //       added by yongzheng2024 in 20250629
-            add(mkEq(somePermitted, best.getPermitted()));
-            add(mkImplies(somePermitted, acc));
-          }
-        } else {
-          add(mkNot(best.getPermitted()));
-        }
+      if (_optimizations.getSliceHasSingleProtocol().contains(router)) {
+        continue; // The protocol best is already the main RIB record.
       }
+      Configuration conf = getGraph().getConfigurations().get(router);
+      SymbolicRouteBV best = _symbolicDecisions.getBestNeighbor().get(router);
+      BoolExpr available = mkFalse();
+      BoolExpr selected = mkFalse();
+      for (Protocol proto : entry.getValue()) {
+        SymbolicRouteBV candidate = getBestNeighborPerProtocol(router, proto);
+        assert candidate != null;
+        BoolExpr eligible = mainRibCandidate(conf, proto, candidate);
+        available = mkOr(available, eligible);
+        selected = mkOr(selected, mkAnd(eligible, equal(conf, proto, best, candidate, null, true)));
+        add(mkImplies(eligible, rankOverall(conf, proto, best, candidate)));
+      }
+      add(mkEq(best.getPermitted(), available));
+      add(mkImplies(available, selected));
     }
   }
 
@@ -1837,7 +1700,7 @@ class EncoderSlice {
           } else {
             acc = mkOr(acc, v);
           }
-          add(mkImplies(vars.getPermitted(), greaterOrEqual(conf, proto, bestVars, vars, e)));
+          add(mkImplies(vars.getPermitted(), rankWithinProtocol(proto, bestVars, vars, e)));
         }
 
         if (acc != null) {
@@ -2125,9 +1988,7 @@ class EncoderSlice {
               mkAnd(
                   vars.getPermitted(),
                   safeEq(vars.getPrefixLength(), mkInt(prefix.getPrefixLength())),
-                  safeEq(vars.getAdminDist(), mkInt(0)),
-                  safeEq(vars.getLocalPref(), mkInt(0)),
-                  safeEq(vars.getMetric(), mkInt(0)));
+                  safeEq(vars.getAdminDist(), mkInt(0)));
           acc = mkIf(relevant, values, acc);
         }
         add(acc);
@@ -2185,9 +2046,8 @@ class EncoderSlice {
           BoolExpr per = vars.getPermitted();
           BoolExpr len = safeEq(vars.getPrefixLength(), mkInt(p.getPrefixLength()));
           BoolExpr ad = safeEq(vars.getAdminDist(), mkInt(sr.getAdministrativeCost()));
-          BoolExpr lp = safeEq(vars.getLocalPref(), mkInt(0));
-          BoolExpr met = safeEq(vars.getMetric(), mkInt(sr.getMetric()));
-          BoolExpr values = mkAnd(per, len, ad, lp, met);
+          BoolExpr met = safeEq(vars.getStaticMetric(), mkInt(sr.getMetric()));
+          BoolExpr values = mkAnd(per, len, ad, met);
           acc = mkIf(relevant, values, acc);
         }
         add(acc);
@@ -2206,19 +2066,9 @@ class EncoderSlice {
           BoolExpr receiveMessage =
               proto.isBgp() && ge.isAbstract() ? _encoder.sessionUp(ge) : notFailed;
 
-          // Take into account BGP loop prevention
-          // The path length will prevent any isolated loops
-          // TODO: I have not understand the relevant code about BGP loop prevention.
-          BoolExpr loop = mkFalse();
-          if (proto.isBgp() && !ge.isAbstract() && ge.getPeer() != null) {
-            String peer = ge.getPeer();
-            GraphEdge gePeer = getGraph().getOtherEnd().get(ge);
-            loop = getSymbolicDecisions().getControlForwarding().get(peer, gePeer);
-          }
-          assert (loop != null);
-
+          BoolExpr accepted = proto.isBgp() ? bgpImportAllowed(ge, varsOther) : mkTrue();
           BoolExpr usable =
-              mkAnd(mkNot(loop), active, varsOther.getPermitted(), receiveMessage, notFailedNode);
+              mkAnd(accepted, active, varsOther.getPermitted(), receiveMessage, notFailedNode);
 
           BoolExpr importFunction;
           // NOTE: find a RoutingPolicy (check origianl or updated ?)
@@ -2238,16 +2088,21 @@ class EncoderSlice {
             statements = pol.getStatements();
           }
 
-          // OSPF cost calculated based on incoming interface
-          Integer cost = proto.isOspf() ? addedCost(proto, ge) : 0;
-
-          TransferSSA f = new TransferSSA(
-              this, conf, varsOther, vars, proto, statements, cost, ge, false,
-              _logicalGraph.getGraph().getAllCommunitiesIndex());
+          TransferSSA f =
+              new TransferSSA(
+                  this,
+                  conf,
+                  varsOther,
+                  vars,
+                  proto,
+                  statements,
+                  ge,
+                  false,
+                  _logicalGraph.getGraph().getAllCommunitiesIndex());
           importFunction = f.compute();
 
           // IF
-          //   not control forwarding to ebgp neighbor to prevent loop /\
+          //   the advertisement passes the AS path check /\
           //   interface active (ospf enabled if protocol is ospf) /\
           //   other symbolicRoute's permitted is true /\
           //   receive message from the neighbor /\
@@ -2326,17 +2181,9 @@ class EncoderSlice {
 
       if (proto.isOspf() || proto.isBgp()) {
 
-        // BGP cost based on export
-        int cost = proto.isBgp() ? addedCost(proto, ge) : 0;
-
         BoolExpr val = mkNot(vars.getPermitted());
         BoolExpr active = interfaceActive(iface, proto);
 
-        // The overlay does not add an AS hop. Reflection depends on the selected route's
-        // received-from relationship, not just whether the outgoing neighbor is internal.
-        if (proto.isBgp() && ge.isAbstract()) {
-          cost = 0;
-        }
         BoolExpr doExport = proto.isBgp() ? bgpExportAllowed(varsOther, ge) : mkTrue();
 
         BoolExpr acc;
@@ -2365,18 +2212,18 @@ class EncoderSlice {
                   : pol.getStatements());
         }
 
-        // Configure (recover) default MED and LocalPref for eBGP edge.
-        boolean isEbgp = getGraph().getEbgpNeighbors().get(ge) != null;
-        // boolean isEbgpEdge = getGraph().getEbgpNeighbors().get(ge) != null;
-        // if (isEbgpEdge) {
-        //   varsOther.setMed(mkInt(defaultMed());
-        //   varsOther.setLocalPref(mkInt(defaultLocalPref()));
-        // }
-
-        TransferSSA f = new TransferSSA(
-            this, conf, varsOther, vars, proto, statements, cost, ge, true,
-            _logicalGraph.getGraph().getAllCommunitiesIndex());
-        acc = f.compute(isEbgp);
+        TransferSSA f =
+            new TransferSSA(
+                this,
+                conf,
+                varsOther,
+                vars,
+                proto,
+                statements,
+                ge,
+                true,
+                _logicalGraph.getGraph().getAllCommunitiesIndex());
+        acc = f.compute();
 
         BoolExpr usable =
             mkAnd(active, doExport, varsOther.getPermitted(), notFailed, notFailedNode);
@@ -2388,14 +2235,22 @@ class EncoderSlice {
         // will maintain the same preference when adding to the cost.
         if (ospfRedistribVars != null) {
           assert overallBest != null;
-          f = new TransferSSA(
-              this, conf, overallBest, ospfRedistribVars, proto, statements, cost, ge, true,
-              _logicalGraph.getGraph().getAllCommunitiesIndex());
+          f =
+              new TransferSSA(
+                  this,
+                  conf,
+                  overallBest,
+                  ospfRedistribVars,
+                  proto,
+                  statements,
+                  ge,
+                  true,
+                  _logicalGraph.getGraph().getAllCommunitiesIndex());
           BoolExpr acc2 = f.compute();
           add(acc2);
           BoolExpr usable2 =
               mkAnd(active, doExport, ospfRedistribVars.getPermitted(), notFailed, notFailedNode);
-          BoolExpr geq = greaterOrEqual(conf, proto, ospfRedistribVars, varsOther, e);
+          BoolExpr geq = rankWithinProtocol(proto, ospfRedistribVars, varsOther, e);
           BoolExpr isBetter = mkNot(mkAnd(ospfRedistribVars.getPermitted(), geq));
           BoolExpr usesOspf = mkAnd(varsOther.getPermitted(), isBetter);
           BoolExpr eq = equal(conf, proto, ospfRedistribVars, vars, e, false);
@@ -2417,25 +2272,13 @@ class EncoderSlice {
             int prefixLength = p.getPrefixLength();
 
             BoolExpr per = vars.getPermitted();
-            BoolExpr lp = safeEq(vars.getLocalPref(), mkInt(0));
             BoolExpr ad = safeEq(vars.getAdminDist(), mkInt(adminDistance));
-            BoolExpr met = safeEq(vars.getMetric(), mkInt(cost));
-            BoolExpr med = safeEq(vars.getMed(), mkInt(100));
+            // OSPF interface cost is added on import.
+            BoolExpr met = safeEq(vars.getOspfCost(), mkInt(0));
             BoolExpr len = safeEq(vars.getPrefixLength(), mkInt(prefixLength));
             BoolExpr type = safeEqEnum(vars.getOspfType(), OspfType.O);
             BoolExpr area = safeEqEnum(vars.getOspfArea(), iface.getOspfAreaName());
-            BoolExpr internal = safeEq(vars.getBgpInternal(), mkFalse());
-            BoolExpr igpMet = safeEq(vars.getIgpMetric(), mkInt(0));
-            // BoolExpr comms = mkTrue();
-            // for (Map.Entry<CommunityVar, BoolExpr> entry : vars.getCommunities().entrySet()) {
-            //   comms = mkAnd(comms, mkNot(entry.getValue()));
-            // }
-            // NOTE: modified the empty community encoding (BoolExpr -> BitVecExpr communities)
-            BoolExpr comms =
-                SymbolicRouteBV.communitiesEmpty(
-                    _encoder.getCtx(), vars.getCommunitiesBitVec(), getGraph().getAllCommunitiesIndex().size());
-            BoolExpr values =
-                mkAnd(per, lp, ad, met, med, len, type, area, internal, igpMet, comms);
+            BoolExpr values = mkAnd(per, ad, met, len, type, area);
 
             // Don't originate OSPF route when there is a better redistributed route
             if (ospfRedistribVars != null) {
@@ -2468,7 +2311,7 @@ class EncoderSlice {
    * for both import and export constraints by relating different collections
    * of variables.
    */
-  private void addTransferFunction() {
+  private void addTransferFunction(EdgeType phase) {
     for (Entry<String, Configuration> entry : getGraph().getConfigurations().entrySet()) {
       String router = entry.getKey();
       Configuration conf = entry.getValue();
@@ -2485,6 +2328,9 @@ class EncoderSlice {
 
         for (ArrayList<LogicalEdge> eList : les) {
           for (LogicalEdge e : eList) {
+            if (e.getEdgeType() != phase) {
+              continue;
+            }
             GraphEdge ge = e.getEdge();
 
             // Skip unused edges
@@ -2544,7 +2390,7 @@ class EncoderSlice {
           }
         }
         // If no edge used, then just set the best record to be false for that protocol
-        if (!hasEdge) {
+        if (phase == EdgeType.IMPORT && !hasEdge) {
           SymbolicRouteBV protoBest;
           if (_optimizations.getSliceHasSingleProtocol().contains(router)) {
             protoBest = _symbolicDecisions.getBestNeighbor().get(router);
@@ -2583,11 +2429,21 @@ class EncoderSlice {
     for (SymbolicRouteBV vars : getAllSymbolicRecords()) {
 
       BoolExpr notPermitted = mkNot(vars.getPermitted());
+      ArithExpr zero = mkInt(0);
+      if (vars.isBest() && vars.getAsPathMembers() != null) {
+        add(
+            mkImplies(
+                notPermitted,
+                mkEq(
+                    vars.getAsPathMembers(),
+                    getCtx().mkBV(0, _encoder.getAsPathLayout().width()))));
+        if (vars.getFirstAs() != null) {
+          add(mkImplies(notPermitted, mkEq(vars.getFirstAs(), getCtx().mkBV(0, 32))));
+        }
+      }
       if (vars.getBgpState() != null) {
         add(mkImplies(notPermitted, vars.getBgpState().isDefault(getCtx())));
       }
-      ArithExpr zero = mkInt(0);
-
       if (vars.getAdminDist() != null) {
         add(mkImplies(notPermitted, mkEq(vars.getAdminDist(), zero)));
       }
@@ -2600,8 +2456,8 @@ class EncoderSlice {
       if (vars.getPrefixLength() != null) {
         add(mkImplies(notPermitted, mkEq(vars.getPrefixLength(), zero)));
       }
-      if (vars.getMetric() != null) {
-        add(mkImplies(notPermitted, mkEq(vars.getMetric(), zero)));
+      if (vars.getMetricSlot() != null) {
+        add(mkImplies(notPermitted, mkEq(vars.getMetricSlot(), zero)));
       }
       if (vars.getOspfArea() != null) {
         add(mkImplies(notPermitted, vars.getOspfArea().isDefaultValue()));
@@ -2618,8 +2474,8 @@ class EncoderSlice {
       if (vars.getClientId() != null) {
         add(mkImplies(notPermitted, vars.getClientId().isDefaultValue()));
       }
-      if (vars.getIgpMetric() != null) {
-        add(mkImplies(notPermitted, mkEq(vars.getIgpMetric(), zero)));
+      if (vars.getNextHopIgpCost() != null) {
+        add(mkImplies(notPermitted, mkEq(vars.getNextHopIgpCost(), zero)));
       }
       if (vars.getRouterId() != null) {
         add(mkImplies(notPermitted, mkEq(vars.getRouterId(), zero)));
@@ -2651,6 +2507,11 @@ class EncoderSlice {
    */
   private void addEnvironmentConstraints() {
     for (SymbolicRouteBV vars : getLogicalGraph().getEnvironmentVars().values()) {
+      add(
+          _encoder
+              .getAsPathLayout()
+              .validInput(
+                  getCtx(), vars.getAsPathLength(), vars.getAsPathMembers(), vars.getFirstAs()));
       // Environment messages are not internal
       if (vars.getBgpInternal() != null) {
         add(mkNot(vars.getBgpInternal()));
@@ -2670,7 +2531,10 @@ class EncoderSlice {
     _isisForwarding = _encoder.getIsisSpf(this).encodeRoutes(this);
     addBoundConstraints();
     addCommunityConstraints();
-    addTransferFunction();
+    // Define each advertised path expression before any receiver reads it. The BEST
+    // records remain symbolic, so no topological ordering of routers is necessary.
+    addTransferFunction(EdgeType.EXPORT);
+    addTransferFunction(EdgeType.IMPORT);
     addHistoryConstraints();
 
     addBestPerProtocolConstraints();
